@@ -27,8 +27,8 @@ GRANT SELECT ON TABLE
   public.tags
 TO authenticated;
 
--- Two authenticated users produce two independent accounts via the normal
--- signup trigger. Their fixed UUIDs make cursor and tenant assertions clear.
+-- Signup is pending-only after RBAC lockdown. Explicit memberships below
+-- provision the two isolated organizations used by this contract.
 INSERT INTO auth.users (
   instance_id,
   id,
@@ -78,6 +78,13 @@ SELECT pg_temp.assert_true(
    )) = 2,
   'signup fixtures must create both profiles'
 );
+
+INSERT INTO public.accounts(id, name, owner_user_id) VALUES
+  ('aaaaaaaa-1111-4000-8000-000000000001', 'Inbox fixture A', 'aaaaaaaa-0000-0000-0000-000000000001'),
+  ('bbbbbbbb-1111-4000-8000-000000000001', 'Inbox fixture B', 'bbbbbbbb-0000-0000-0000-000000000001');
+INSERT INTO public.account_members(account_id, user_id, membership_role) VALUES
+  ('aaaaaaaa-1111-4000-8000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'admin'),
+  ('bbbbbbbb-1111-4000-8000-000000000001', 'bbbbbbbb-0000-0000-0000-000000000001', 'admin');
 
 SELECT set_config(
   'phase2b.account_a',
@@ -336,7 +343,8 @@ BEGIN
       'last_message_at',
       'last_message_text',
       'status',
-      'unread_count'
+      'unread_count',
+      'whatsapp_config_id'
     ],
     'conversation payload must contain only audited fields'
   );

@@ -32,6 +32,8 @@ export const PRIVATE_APP_PATHS = [
   '/notifications',
   '/pipelines',
   '/settings',
+  '/platform',
+  '/waiting',
 ] as const;
 
 /** Public, data-free auth shells may retain the short anti-staleness policy. */

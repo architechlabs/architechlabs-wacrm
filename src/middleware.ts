@@ -196,6 +196,8 @@ export async function middleware(request: NextRequest) {
 
   // Protected pages - redirect to login if not authenticated
   const protectedPaths = [
+    '/platform',
+    '/waiting',
     '/dashboard',
     '/inbox',
     '/contacts',

@@ -14,6 +14,7 @@
 DO $$
 DECLARE
   missing_columns text;
+  rbac_table text;
 BEGIN
   -- The core tables, from 001.
   IF to_regclass('public.messages') IS NULL THEN
@@ -152,6 +153,37 @@ BEGIN
       AND i.indisunique AND i.indisvalid AND i.indisready
   ) THEN
     RAISE EXCEPTION 'Broadcast idempotency index is missing or invalid';
+  END IF;
+
+  -- Additive RBAC foundation (060-063). Existing tenant policies and data
+  -- remain on the legacy model until the separately approved cutover.
+  FOREACH rbac_table IN ARRAY ARRAY[
+    'platform_owner', 'audit_log', 'permissions', 'organization_roles',
+    'role_permissions', 'account_members', 'member_permission_overrides',
+    'member_line_grants', 'invitation_line_grants'
+  ]
+  LOOP
+    IF to_regclass('public.' || rbac_table) IS NULL THEN
+      RAISE EXCEPTION 'RBAC table % is missing', rbac_table;
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_class WHERE oid = to_regclass('public.' || rbac_table) AND relrowsecurity
+    ) THEN
+      RAISE EXCEPTION 'RLS must be enabled on RBAC table %', rbac_table;
+    END IF;
+    IF has_table_privilege('authenticated', 'public.' || rbac_table, 'INSERT,UPDATE,DELETE,TRUNCATE')
+       OR has_table_privilege('anon', 'public.' || rbac_table, 'INSERT,UPDATE,DELETE,TRUNCATE') THEN
+      RAISE EXCEPTION 'RBAC table % permits direct client writes', rbac_table;
+    END IF;
+  END LOOP;
+  IF to_regprocedure('public.is_platform_owner()') IS NULL
+     OR to_regprocedure('public.is_active_member(uuid)') IS NULL
+     OR to_regprocedure('public.has_permission(uuid,text)') IS NULL
+     OR to_regprocedure('public.can_access_line(uuid,uuid)') IS NULL THEN
+    RAISE EXCEPTION 'RBAC authorization helpers are missing';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.permissions WHERE btrim(name) = '' OR btrim(description) = '') THEN
+    RAISE EXCEPTION 'Permission registry has unnamed or undocumented permissions';
   END IF;
 
   RAISE NOTICE 'schema verification passed';

@@ -52,6 +52,12 @@ export async function findActiveKeyByHash(
   if (data.expires_at && new Date(data.expires_at).getTime() <= Date.now()) {
     return null;
   }
+  const { data: account, error: accountError } = await supabaseAdmin()
+    .from('accounts')
+    .select('status')
+    .eq('id', data.account_id)
+    .maybeSingle();
+  if (accountError || account?.status !== 'active') return null;
 
   return data as ApiKeyRow;
 }

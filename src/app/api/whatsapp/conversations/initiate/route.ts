@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
-import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import { requirePermission, toErrorResponse } from '@/lib/auth/account';
+import { requireLine } from '@/lib/auth/permissions';
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -25,7 +26,8 @@ function publicSendError(error: SendMessageError): string {
  */
 export async function POST(request: Request) {
   try {
-    const { supabase, accountId, userId } = await requireRole('agent');
+    const ctx = await requirePermission('inbox.send');
+    const { supabase, accountId, userId } = ctx;
     const limit = checkRateLimit(`initiate:${userId}`, RATE_LIMITS.send);
     if (!limit.success) return rateLimitResponse(limit);
 
@@ -35,6 +37,18 @@ export async function POST(request: Request) {
     } catch {
       return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
     }
+
+    // Line-grant check BEFORE anything reaches Meta: a new conversation is
+    // created on the account's default line, so the caller must hold a grant
+    // for it. Admins pass unconditionally; members without the grant 403
+    // before a contact/conversation is created or a message is sent.
+    const { data: defaultLine } = await supabase
+      .from('whatsapp_config')
+      .select('id')
+      .eq('account_id', accountId)
+      .eq('is_default', true)
+      .maybeSingle();
+    await requireLine(ctx, defaultLine?.id ?? null);
 
     try {
       const result = await initiateConversationWithTemplate(supabase, {

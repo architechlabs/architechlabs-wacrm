@@ -4,15 +4,20 @@ const h = vi.hoisted(() => ({
   roleAllowed: true,
   initiate: vi.fn(),
   requireRole: vi.fn(),
+  requireLine: vi.fn(),
 }));
 
 vi.mock('@/lib/auth/account', () => ({
-  requireRole: (...args: unknown[]) => h.requireRole(...args),
+  requirePermission: (...args: unknown[]) => h.requireRole(...args),
   toErrorResponse: (error: { status?: number; message?: string }) =>
     Response.json(
       { error: error.message ?? 'Internal server error' },
       { status: error.status ?? 500 }
     ),
+}));
+
+vi.mock('@/lib/auth/permissions', () => ({
+  requireLine: (...args: unknown[]) => h.requireLine(...args),
 }));
 
 vi.mock('@/lib/rate-limit', () => ({
@@ -49,14 +54,20 @@ beforeEach(() => {
     if (!h.roleAllowed) {
       throw Object.assign(new Error('Insufficient role'), { status: 403 });
     }
+    const lineQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn(async () => ({ data: { id: 'line-1' }, error: null })),
+    };
     return {
-      supabase: { from: vi.fn() },
+      supabase: { from: vi.fn(() => lineQuery) },
       accountId: 'account-1',
       userId: 'user-1',
       role: 'agent',
       minimum,
     };
   });
+  h.requireLine.mockResolvedValue(undefined);
   h.initiate.mockResolvedValue({
     conversationId: 'conversation-1',
     contactId: 'contact-1',
@@ -72,7 +83,7 @@ describe('POST /api/whatsapp/conversations/initiate', () => {
   it('requires agent-or-higher authorization server-side', async () => {
     const response = await POST(request());
     expect(response.status).toBe(200);
-    expect(h.requireRole).toHaveBeenCalledWith('agent');
+    expect(h.requireRole).toHaveBeenCalledWith('inbox.send');
     expect(h.initiate).toHaveBeenCalledTimes(1);
   });
 
