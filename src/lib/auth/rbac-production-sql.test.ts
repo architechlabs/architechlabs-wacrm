@@ -61,7 +61,7 @@ describe('RBAC cutover SQL', () => {
       GRANT USAGE ON SCHEMA auth TO authenticated, anon, service_role;
       CREATE TYPE account_role_enum AS ENUM ('owner','admin','agent','viewer');
       CREATE TABLE accounts(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, owner_user_id uuid REFERENCES auth.users(id), default_currency text DEFAULT 'USD', created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
-      CREATE TABLE profiles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid UNIQUE REFERENCES auth.users(id), full_name text NOT NULL, email text NOT NULL, account_id uuid NOT NULL REFERENCES accounts(id), account_role account_role_enum NOT NULL, role text, avatar_url text, beta_features text[] DEFAULT '{}');
+      CREATE TABLE profiles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid UNIQUE REFERENCES auth.users(id), full_name text NOT NULL, email text NOT NULL, account_id uuid NOT NULL REFERENCES accounts(id), account_role account_role_enum NOT NULL, role text, avatar_url text, beta_features text[] DEFAULT '{}', created_at timestamptz DEFAULT now());
       CREATE TABLE whatsapp_config(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL REFERENCES accounts(id), phone_number_id text, access_token text, display_phone_number text);
       CREATE TABLE account_invitations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL REFERENCES accounts(id), token_hash text UNIQUE NOT NULL, role account_role_enum NOT NULL, created_by_user_id uuid, expires_at timestamptz NOT NULL, created_at timestamptz DEFAULT now(), accepted_at timestamptz, accepted_by_user_id uuid);
       CREATE FUNCTION set_member_role(uuid, account_role_enum) RETURNS void LANGUAGE sql AS $$ SELECT $$;
@@ -310,5 +310,40 @@ describe('RBAC cutover SQL', () => {
         ])
       ).rows
     ).toHaveLength(1);
+  });
+  it('transfers ownership atomically and protects the Owner row from other changes', async () => {
+    // member -> owner is impossible without a transfer; admin cannot transfer.
+    await as(admin, () =>
+      fails(() => manage('transfer_ownership', member, {}))
+    );
+    // Make admin the owner directly (fixture shortcut), then transfer to member.
+    await db.query(
+      "UPDATE account_members SET membership_role = 'owner' WHERE account_id = $1 AND user_id = $2",
+      [a, admin]
+    );
+    await as(admin, () => manage('transfer_ownership', member, {}));
+    const rows = (
+      await db.query<{
+        user_id: string;
+        membership_role: string;
+      }>('SELECT user_id, membership_role FROM account_members WHERE account_id = $1 ORDER BY user_id', [a])
+    ).rows;
+    const byUser = Object.fromEntries(rows.map((r) => [r.user_id, r.membership_role]));
+    expect(byUser[member]).toBe('owner');
+    expect(byUser[admin]).toBe('admin');
+    // The new Owner row is immutable through the other management actions.
+    await as(admin, async () => {
+      await fails(() => manage('status', member, { status: 'deactivated' }));
+      await fails(() => manage('role', member, { membership_role: 'member', role_id: role }));
+    });
+    // Admins cannot manage other admins; only the owner can.
+    await as(admin, () =>
+      fails(() => manage('status', admin, { status: 'deactivated' }))
+    );
+    await as(member, () => manage('status', admin, { status: 'deactivated' }));
+    const ownerAccount = (
+      await db.query('SELECT owner_user_id FROM accounts WHERE id = $1', [a])
+    ).rows[0] as { owner_user_id: string };
+    expect(ownerAccount.owner_user_id).toBe(member);
   });
 });

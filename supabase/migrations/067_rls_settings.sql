@@ -58,6 +58,20 @@ $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA rbac_private FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON ALL TABLES IN SCHEMA rbac_private FROM PUBLIC, anon, authenticated, service_role;
 
+-- Table-level DML privileges for the browser role. RLS decides WHICH rows;
+-- these grants only decide whether the role may attempt the operation at
+-- all. Production historically inherited them from Supabase default
+-- privileges (which only cover tables created by the postgres role) — the
+-- explicit grants remove that environment dependency. Governance tables
+-- are re-restricted immediately after.
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO service_role;
+REVOKE INSERT, UPDATE, DELETE ON public.account_members, public.member_permission_overrides,
+  public.member_line_grants, public.invitation_line_grants, public.account_invitations,
+  public.audit_log, public.permissions, public.organization_roles, public.role_permissions
+  FROM authenticated;
+REVOKE ALL ON public.platform_owner, public.platform_settings FROM authenticated;
+
 SELECT rbac_private.module_policies('settings', 'tags', 'account_id', 'settings', 'manage', 'manage', 'manage');
 SELECT rbac_private.module_policies('settings', 'custom_fields', 'account_id', 'settings', 'manage', 'manage', 'manage');
 SELECT rbac_private.install('settings', 'pipelines',

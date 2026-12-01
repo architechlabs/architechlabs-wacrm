@@ -125,7 +125,8 @@ describe('additive RBAC schema (060-063)', () => {
       );
       CREATE TABLE profiles (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid UNIQUE REFERENCES auth.users(id),
-        account_id uuid NOT NULL REFERENCES accounts(id), account_role text NOT NULL
+        account_id uuid NOT NULL REFERENCES accounts(id), account_role text NOT NULL,
+        created_at timestamptz DEFAULT now()
       );
       CREATE TABLE whatsapp_config (
         id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), phone_number_id text UNIQUE
@@ -246,7 +247,7 @@ describe('additive RBAC schema (060-063)', () => {
     }
   });
 
-  it('requires a singleton owner and forbids combining owner and membership identities', async () => {
+  it('requires a singleton owner and allows dual owner/membership identities', async () => {
     await fails(
       () =>
         db.query('INSERT INTO platform_owner(user_id) VALUES ($1)', [pending]),
@@ -260,21 +261,16 @@ describe('additive RBAC schema (060-063)', () => {
         ),
       '23514'
     );
-    await fails(
-      () => db.query('UPDATE platform_owner SET user_id = $1', [memberA]),
-      '23514'
+    // Dual role is allowed: the same account may be Platform Owner and hold
+    // an organization membership, in either assignment order.
+    await db.query(
+      "INSERT INTO account_members(account_id, user_id, membership_role) VALUES ($1, $2, 'admin')",
+      [orgA, owner]
     );
-    await fails(
-      () =>
-        db.query(
-          "INSERT INTO account_members(account_id, user_id, membership_role) VALUES ($1, $2, 'admin')",
-          [orgA, owner]
-        ),
-      '23514'
-    );
+    await db.query('UPDATE platform_owner SET user_id = $1', [memberA]);
     expect(
       await asUser(
-        owner,
+        memberA,
         async () =>
           (await db.query<{ ok: boolean }>('SELECT is_platform_owner() ok'))
             .rows[0].ok

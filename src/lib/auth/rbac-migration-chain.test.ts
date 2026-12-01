@@ -76,7 +76,7 @@ describe('complete SQL migration chain with RBAC backfill', () => {
       )
     ).rows;
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ membership_role: 'admin', role_id: null });
+    expect(rows[0]).toMatchObject({ membership_role: 'owner', role_id: null });
     expect(rows[1].membership_role).toBe('member');
     expect((await db.query('SELECT id FROM accounts')).rows).toHaveLength(2);
   });

@@ -7,9 +7,9 @@ AS $$
     WHERE m.user_id = (SELECT auth.uid()) AND m.account_id = target_account_id
       AND m.status = 'active' AND a.status = 'active'
       AND CASE min_role
-        WHEN 'owner' THEN m.membership_role = 'admin' AND a.owner_user_id = m.user_id
-        WHEN 'admin' THEN m.membership_role = 'admin'
-        WHEN 'agent' THEN m.membership_role = 'admin' OR EXISTS (
+        WHEN 'owner' THEN m.membership_role = 'owner'
+        WHEN 'admin' THEN m.membership_role IN ('owner', 'admin')
+        WHEN 'agent' THEN m.membership_role IN ('owner', 'admin') OR EXISTS (
           SELECT 1 FROM public.permissions p WHERE p.key = ANY(m.effective_permissions)
             AND p.action <> 'view' AND NOT p.platform_only
         )
@@ -27,9 +27,7 @@ AS $$
 BEGIN
   UPDATE public.profiles SET account_id = NEW.account_id,
     account_role = CASE
-      WHEN NEW.membership_role = 'admin' AND EXISTS (
-        SELECT 1 FROM public.accounts a WHERE a.id = NEW.account_id AND a.owner_user_id = NEW.user_id
-      ) THEN 'owner'::public.account_role_enum
+      WHEN NEW.membership_role = 'owner' THEN 'owner'::public.account_role_enum
       WHEN NEW.membership_role = 'admin' THEN 'admin'::public.account_role_enum
       WHEN EXISTS (
         SELECT 1 FROM public.permissions p WHERE p.key = ANY(NEW.effective_permissions) AND p.action <> 'view'

@@ -42,11 +42,11 @@ AS $$
       AND NOT EXISTS (
         SELECT 1 FROM unnest(keys) k LEFT JOIN public.permissions p ON p.key = k
         WHERE p.key IS NULL OR p.platform_only OR NOT p.delegable
-          OR (m.membership_role <> 'admin' AND NOT p.key = ANY(m.effective_permissions))
+          OR (m.membership_role NOT IN ('owner', 'admin') AND NOT p.key = ANY(m.effective_permissions))
       )
       AND NOT EXISTS (
         SELECT 1 FROM unnest(lines) l LEFT JOIN public.whatsapp_config w ON w.id = l AND w.account_id = account
-        WHERE w.id IS NULL OR (m.membership_role <> 'admin' AND NOT EXISTS (
+        WHERE w.id IS NULL OR (m.membership_role NOT IN ('owner', 'admin') AND NOT EXISTS (
           SELECT 1 FROM public.member_line_grants g
           WHERE g.account_id = account AND g.user_id = actor AND g.whatsapp_config_id = l
         ))
@@ -99,7 +99,7 @@ DECLARE
   required text;
   desired_role text;
 BEGIN
-  IF auth.uid() IS NULL OR public.is_platform_owner() THEN
+  IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'Organization membership required' USING ERRCODE = '42501';
   END IF;
   IF jsonb_typeof(p_payload) <> 'object' OR octet_length(p_payload::text) > 65536 THEN
@@ -111,6 +111,7 @@ BEGIN
     WHEN 'role' THEN 'members.permissions' WHEN 'overrides' THEN 'members.permissions'
     WHEN 'lines' THEN 'members.permissions'
     WHEN 'save_role' THEN 'members.permissions' WHEN 'delete_role' THEN 'members.permissions'
+    WHEN 'transfer_ownership' THEN 'members.permissions'
     ELSE NULL END;
   IF required IS NULL THEN RAISE EXCEPTION 'Unknown management action' USING ERRCODE = '22023'; END IF;
   -- Same serialization point as the membership and last-Admin triggers.
@@ -119,23 +120,41 @@ BEGIN
   IF NOT public.has_permission(p_account, required) THEN
     RAISE EXCEPTION 'Permission denied' USING ERRCODE = '42501';
   END IF;
+  -- Scope definition management is strictly tier-gated: even members holding a
+  -- delegated members.permissions grant may not define or edit role scopes.
+  IF p_action IN ('save_role', 'delete_role') AND actor.membership_role NOT IN ('owner', 'admin') THEN
+    RAISE EXCEPTION 'Only Admins may manage permission scopes' USING ERRCODE = '42501';
+  END IF;
   IF p_action IN ('role', 'overrides', 'lines', 'status') THEN
     SELECT * INTO target FROM public.account_members WHERE account_id = p_account AND user_id = p_target FOR UPDATE;
     IF target.user_id IS NULL OR p_target = auth.uid() THEN
       RAISE EXCEPTION 'Cannot change yourself or a non-member' USING ERRCODE = '42501';
     END IF;
-    IF target.membership_role = 'admin' AND (
-      actor.membership_role <> 'admin' OR EXISTS (SELECT 1 FROM public.platform_owner)
-    ) THEN
-      RAISE EXCEPTION 'Only Platform Owner may change an Org Admin' USING ERRCODE = '42501';
+    -- The Owner row is immutable here: ownership moves only through the
+    -- explicit transfer action. Admin-tier rows may only be changed by the
+    -- organization Owner (or by the Platform Owner's audited platform path).
+    IF target.membership_role = 'owner' THEN
+      RAISE EXCEPTION 'The Owner cannot be changed; transfer ownership instead' USING ERRCODE = '42501';
+    END IF;
+    IF target.membership_role = 'admin' AND actor.membership_role <> 'owner' THEN
+      RAISE EXCEPTION 'Only the Owner may change an Org Admin' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  IF p_action = 'transfer_ownership' THEN
+    SELECT * INTO target FROM public.account_members WHERE account_id = p_account AND user_id = p_target FOR UPDATE;
+    IF target.user_id IS NULL OR target.status <> 'active' OR p_target = auth.uid() THEN
+      RAISE EXCEPTION 'Transfer target must be another active member of the organization' USING ERRCODE = '42501';
+    END IF;
+    IF actor.membership_role <> 'owner' THEN
+      RAISE EXCEPTION 'Only the Owner may transfer ownership' USING ERRCODE = '42501';
     END IF;
   END IF;
   IF p_action IN ('role', 'invite') THEN
     desired_role := COALESCE(p_payload->>'membership_role', 'member');
     IF desired_role NOT IN ('admin', 'member') THEN RAISE EXCEPTION 'Invalid membership role' USING ERRCODE = '22023'; END IF;
     IF desired_role = 'admin' THEN
-      IF actor.membership_role <> 'admin' OR EXISTS (SELECT 1 FROM public.platform_owner) THEN
-        RAISE EXCEPTION 'Admin appointment requires Platform Owner' USING ERRCODE = '42501';
+      IF actor.membership_role <> 'owner' THEN
+        RAISE EXCEPTION 'Admin appointment requires the Owner' USING ERRCODE = '42501';
       END IF;
     ELSE
       SELECT * INTO r FROM public.organization_roles WHERE id = (p_payload->>'role_id')::uuid FOR SHARE;
@@ -234,6 +253,16 @@ BEGIN
       UPDATE public.account_invitations SET revoked_at = now()
       WHERE id = p_target AND account_id = p_account AND accepted_at IS NULL;
       IF NOT FOUND THEN RAISE EXCEPTION 'Pending invitation not found' USING ERRCODE = '22023'; END IF;
+    WHEN 'transfer_ownership' THEN
+      -- Actor steps down to Admin first so the one-owner unique index is
+      -- never violated mid-transfer; the target then becomes the Owner.
+      UPDATE public.account_members SET membership_role = 'admin', role_id = NULL
+      WHERE account_id = p_account AND user_id = auth.uid() AND membership_role = 'owner';
+      UPDATE public.account_members SET membership_role = 'owner', role_id = NULL
+      WHERE account_id = p_account AND user_id = p_target;
+      -- Legacy pointer retained for UI compatibility until Phase 6.
+      UPDATE public.accounts SET owner_user_id = p_target WHERE id = p_account;
+      result := jsonb_build_object('previous_owner', auth.uid(), 'owner', p_target);
   END CASE;
   -- Check at the RPC boundary too, not only at eventual transaction commit.
   SET CONSTRAINTS public.rbac_membership_last_admin IMMEDIATE;
@@ -255,7 +284,7 @@ DECLARE
   email_address text;
   invitation_account uuid;
 BEGIN
-  IF auth.uid() IS NULL OR public.is_platform_owner() THEN RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501'; END IF;
+  IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501'; END IF;
   SELECT account_id INTO invitation_account FROM public.account_invitations WHERE token_hash = p_token_hash;
   PERFORM 1 FROM public.accounts WHERE id = invitation_account FOR UPDATE;
   SELECT * INTO i FROM public.account_invitations WHERE token_hash = p_token_hash FOR UPDATE;
@@ -272,10 +301,9 @@ BEGIN
   END IF;
   SELECT * INTO inviter FROM public.account_members WHERE account_id = i.account_id AND user_id = i.created_by_user_id;
   IF inviter.user_id IS NULL OR inviter.status <> 'active'
-    OR (inviter.membership_role <> 'admin' AND NOT 'members.invite' = ANY(inviter.effective_permissions))
-    OR (i.membership_role = 'admin' AND (
-      inviter.membership_role <> 'admin' OR EXISTS (SELECT 1 FROM public.platform_owner)
-    )) THEN RAISE EXCEPTION 'Inviter no longer has authority' USING ERRCODE = '42501'; END IF;
+    OR (inviter.membership_role = 'member' AND NOT 'members.invite' = ANY(inviter.effective_permissions))
+    OR (i.membership_role = 'admin' AND inviter.membership_role <> 'owner')
+    THEN RAISE EXCEPTION 'Inviter no longer has authority' USING ERRCODE = '42501'; END IF;
   keys := ARRAY(SELECT permission_key FROM public.role_permissions WHERE role_id = i.role_id ORDER BY permission_key);
   lines := ARRAY(SELECT whatsapp_config_id FROM public.invitation_line_grants WHERE invitation_id = i.id);
   IF keys IS DISTINCT FROM i.permission_snapshot
@@ -442,12 +470,11 @@ BEGIN
       END IF;
       IF p_target IS NULL
         OR NOT EXISTS (SELECT 1 FROM auth.users WHERE id = p_target)
-        OR EXISTS (SELECT 1 FROM public.platform_owner WHERE user_id = p_target)
         OR EXISTS (SELECT 1 FROM public.account_members WHERE user_id = p_target) THEN
-        RAISE EXCEPTION 'Invalid initial admin' USING ERRCODE = '22023';
+        RAISE EXCEPTION 'Invalid initial owner' USING ERRCODE = '22023';
       END IF;
       INSERT INTO public.accounts(name, owner_user_id) VALUES (btrim(p_payload->>'name'), p_target) RETURNING id INTO account;
-      INSERT INTO public.account_members(account_id, user_id, membership_role) VALUES (account, p_target, 'admin');
+      INSERT INTO public.account_members(account_id, user_id, membership_role) VALUES (account, p_target, 'owner');
     WHEN 'status' THEN
       IF COALESCE(p_payload->>'status', '') NOT IN ('active', 'suspended') THEN
         RAISE EXCEPTION 'Invalid organization status' USING ERRCODE = '22023';

@@ -3,7 +3,7 @@
 CREATE TABLE IF NOT EXISTS public.account_members (
   account_id uuid NOT NULL REFERENCES public.accounts(id) ON DELETE RESTRICT,
   user_id uuid NOT NULL UNIQUE REFERENCES auth.users(id) ON DELETE RESTRICT,
-  membership_role text NOT NULL CHECK (membership_role IN ('admin', 'member')),
+  membership_role text NOT NULL CHECK (membership_role IN ('owner', 'admin', 'member')),
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deactivated')),
   role_id uuid REFERENCES public.organization_roles(id) ON DELETE RESTRICT,
   effective_permissions text[] NOT NULL DEFAULT '{}',
@@ -12,13 +12,16 @@ CREATE TABLE IF NOT EXISTS public.account_members (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (account_id, user_id),
   CHECK (
-    (membership_role = 'admin' AND role_id IS NULL)
+    (membership_role IN ('owner', 'admin') AND role_id IS NULL)
     OR (membership_role = 'member' AND role_id IS NOT NULL)
   )
 );
 CREATE INDEX IF NOT EXISTS account_members_role_idx ON public.account_members (role_id);
 CREATE INDEX IF NOT EXISTS account_members_admin_idx
   ON public.account_members (account_id, membership_role, status);
+-- Exactly one Owner (Super Admin) per organization.
+CREATE UNIQUE INDEX IF NOT EXISTS account_members_one_owner
+  ON public.account_members (account_id) WHERE membership_role = 'owner';
 
 CREATE TABLE IF NOT EXISTS public.member_permission_overrides (
   account_id uuid NOT NULL,
@@ -101,9 +104,8 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('rbac-user:' || NEW.user_id::text, 0));
   END IF;
 
-  IF EXISTS (SELECT 1 FROM public.platform_owner WHERE user_id = NEW.user_id) THEN
-    RAISE EXCEPTION 'Platform Owner cannot hold an organization membership' USING ERRCODE = '23514';
-  END IF;
+  -- Dual role is allowed: the same account may be Platform Owner and hold an
+  -- organization membership. Platform-level reads stay audited either way.
   IF NEW.role_id IS NOT NULL THEN
     PERFORM 1 FROM public.organization_roles
       WHERE id = NEW.role_id AND (account_id IS NULL OR account_id = NEW.account_id)
@@ -118,7 +120,7 @@ BEGIN
     SELECT p.key FROM public.permissions p
     WHERE NOT p.platform_only AND NEW.status = 'active'
       AND (
-        NEW.membership_role = 'admin'
+        NEW.membership_role IN ('owner', 'admin')
         OR (
           (
             EXISTS (SELECT 1 FROM public.role_permissions rp WHERE rp.role_id = NEW.role_id AND rp.permission_key = p.key)
@@ -167,12 +169,12 @@ BEGIN
   ELSE target_account := NEW.account_id;
   END IF;
   IF TG_OP <> 'INSERT' THEN
-    removed_admin := OLD.membership_role = 'admin' AND OLD.status = 'active';
+    removed_admin := OLD.membership_role IN ('owner', 'admin') AND OLD.status = 'active';
   END IF;
   IF (removed_admin OR EXISTS (SELECT 1 FROM public.account_members WHERE account_id = target_account))
     AND NOT EXISTS (
       SELECT 1 FROM public.account_members
-      WHERE account_id = target_account AND membership_role = 'admin' AND status = 'active'
+      WHERE account_id = target_account AND membership_role IN ('owner', 'admin') AND status = 'active'
     )
   THEN
     RAISE EXCEPTION 'Organization must retain at least one active Admin' USING ERRCODE = '23514';
@@ -186,10 +188,10 @@ RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$
 BEGIN
+  -- Dual role is allowed (the same account may be Platform Owner and an
+  -- organization Owner/Admin/Member). The lock is retained so concurrent
+  -- membership and ownership changes still serialize per user.
   PERFORM pg_advisory_xact_lock(hashtextextended('rbac-user:' || NEW.user_id::text, 0));
-  IF EXISTS (SELECT 1 FROM public.account_members WHERE user_id = NEW.user_id) THEN
-    RAISE EXCEPTION 'Remove organization membership before assigning Platform Owner' USING ERRCODE = '23514';
-  END IF;
   RETURN NEW;
 END;
 $$;
@@ -343,7 +345,7 @@ AS $$
     JOIN public.permissions p ON p.key = permission_key AND NOT p.platform_only
     WHERE m.account_id = target_account_id AND m.user_id = (SELECT auth.uid())
       AND m.status = 'active' AND a.status = 'active'
-      AND (m.membership_role = 'admin' OR p.key = ANY(m.effective_permissions))
+      AND (m.membership_role IN ('owner', 'admin') OR p.key = ANY(m.effective_permissions))
   );
 $$;
 
@@ -356,11 +358,11 @@ AS $$
     WHERE m.account_id = target_account_id AND m.user_id = (SELECT auth.uid())
       AND m.status = 'active' AND a.status = 'active'
       AND (
-        (line_id IS NULL AND m.membership_role = 'admin')
+        (line_id IS NULL AND m.membership_role IN ('owner', 'admin'))
         OR (
           EXISTS (SELECT 1 FROM public.whatsapp_config w WHERE w.id = line_id AND w.account_id = target_account_id)
           AND (
-            m.membership_role = 'admin'
+            m.membership_role IN ('owner', 'admin')
             OR EXISTS (
               SELECT 1 FROM public.member_line_grants g
               WHERE g.account_id = target_account_id AND g.user_id = m.user_id AND g.whatsapp_config_id = line_id

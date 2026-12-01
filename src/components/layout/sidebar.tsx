@@ -10,6 +10,7 @@ import { useUnreadNotifications } from '@/hooks/use-unread-notifications';
 import { BrandLockup } from '@/components/brand-lockup';
 import { SidebarNumberSwitcher } from '@/components/inbox/sidebar-number-switcher';
 import {
+  KeyRound,
   Bell,
   Bot,
   Crown,
@@ -100,6 +101,7 @@ const navItems: NavItem[] = [
 ];
 
 const bottomNavItems = [
+  { href: '/settings/scopes', labelKey: 'permissionScopes', icon: KeyRound, adminOnly: true },
   { href: '/settings', labelKey: 'settings', icon: Settings },
 ];
 
@@ -285,7 +287,13 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           <div className="border-border my-4 border-t" />
 
           <ul className="flex flex-col gap-1">
-            {bottomNavItems.map((item) => {
+            {bottomNavItems
+            .filter(
+              (item) =>
+                !(item as { adminOnly?: boolean }).adminOnly ||
+                ['owner', 'admin'].includes(access?.membership?.membership_role ?? '')
+            )
+            .map((item) => {
               const isActive = pathname.startsWith(item.href);
               return (
                 <li key={item.href}>

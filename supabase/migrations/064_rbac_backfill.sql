@@ -44,13 +44,22 @@ WHERE r.account_id IS NOT NULL AND NOT p.platform_only
   )
   AND NOT EXISTS (SELECT 1 FROM public.role_permissions x WHERE x.role_id = r.id AND x.permission_key = p.key);
 
+-- Exactly one Owner per organization: the earliest legacy 'owner' row wins;
+-- any additional owner rows (should not exist, but data is data) demote to Admin.
 INSERT INTO public.account_members(account_id, user_id, membership_role, role_id)
 SELECT p.account_id, p.user_id,
-  CASE WHEN p.account_role IN ('owner', 'admin') THEN 'admin' ELSE 'member' END,
+  CASE WHEN p.account_role = 'owner' AND p.owner_rn = 1 THEN 'owner'
+       WHEN p.account_role IN ('owner', 'admin') THEN 'admin'
+       ELSE 'member' END,
   CASE WHEN p.account_role IN ('owner', 'admin') THEN NULL
        WHEN v.user_id IS NOT NULL THEN preset.id
        ELSE r.id END
-FROM public.profiles p
+FROM (
+  SELECT pr.*, row_number() OVER (
+    PARTITION BY pr.account_id, (pr.account_role = 'owner') ORDER BY pr.created_at
+  ) AS owner_rn
+  FROM public.profiles pr
+) p
 LEFT JOIN rbac_viewer_users v ON v.user_id = p.user_id
 LEFT JOIN public.organization_roles preset
   ON preset.account_id IS NULL AND preset.name = 'Viewer'

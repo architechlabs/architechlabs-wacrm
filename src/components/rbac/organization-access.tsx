@@ -187,11 +187,16 @@ export function OrganizationAccess() {
     current.includes(value)
       ? current.filter((v) => v !== value)
       : [...current, value];
+  const isOwner = access?.membership?.membership_role === 'owner';
+  // Member rows are editable by anyone with members.permissions. Admin rows
+  // only by the Owner. The Owner row itself never — ownership moves only
+  // through an explicit transfer.
   const memberWritable =
     canManage &&
     !!target &&
     target.user_id !== user?.id &&
-    target.membership_role !== 'admin';
+    (target.membership_role === 'member' ||
+      (target.membership_role === 'admin' && isOwner));
   const rowCount =
     pane === 'members'
       ? members.length
@@ -312,8 +317,11 @@ export function OrganizationAccess() {
           </div>
           {!memberWritable && (
             <p className="text-muted-foreground text-sm">
-              Self-access cannot be changed. Org Admin changes are controlled by
-              Platform Owner.
+              {target.membership_role === 'owner'
+                ? 'The Owner is the highest authority. Ownership moves only through an explicit transfer.'
+                : target.membership_role === 'admin'
+                  ? 'Org Admin changes are controlled by the Owner.'
+                  : 'Self-access cannot be changed.'}
             </p>
           )}
           <label className="block text-sm">
@@ -424,7 +432,8 @@ export function OrganizationAccess() {
             disabled={
               !canDeactivate ||
               target.user_id === user?.id ||
-              target.membership_role === 'admin' ||
+              target.membership_role === 'owner' ||
+              (target.membership_role === 'admin' && !isOwner) ||
               busy
             }
             onClick={() => {
@@ -440,6 +449,40 @@ export function OrganizationAccess() {
               ? 'Deactivate member'
               : 'Reactivate member'}
           </Button>
+          {isOwner && target.user_id !== user?.id && target.status === 'active' && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Transfer ownership to ${target.email}? You will become an Org Admin and ${target.full_name || target.email} will become the Owner. This cannot be undone by an Admin.`
+                  )
+                ) {
+                  setBusy(true);
+                  setError('');
+                  void fetch('/api/account/transfer-ownership', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ newOwnerUserId: target.user_id }),
+                  })
+                    .then(async (response) => {
+                      const body = await response.json();
+                      if (!response.ok)
+                        throw new Error(body.error || 'Ownership transfer failed');
+                      setRevision((value) => value + 1);
+                      return refreshProfile();
+                    })
+                    .catch((e: unknown) =>
+                      setError(e instanceof Error ? e.message : 'Ownership transfer failed')
+                    )
+                    .finally(() => setBusy(false));
+                }
+              }}
+            >
+              Transfer ownership
+            </Button>
+          )}
         </section>
       )}
       {pane === 'roles' && (
