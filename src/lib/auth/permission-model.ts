@@ -58,7 +58,11 @@ export function hasSessionLine(
 export function legacyRoleFor(session: RbacSession | null): AccountRole | null {
   if (!isActiveSession(session) || !session?.membership || !session.account)
     return null;
-  if (session.membership.membership_role === 'owner') return 'owner';
+  if (
+    session.membership.membership_role === 'owner' ||
+    session.account.owner_user_id === session.membership.user_id
+  )
+    return 'owner';
   if (session.membership.membership_role === 'admin') return 'admin';
   return session.membership.effective_permissions.some(
     (key) => !key.endsWith('.view')

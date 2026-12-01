@@ -13,7 +13,6 @@ import {
   KeyRound,
   Bell,
   Bot,
-  Crown,
   GitBranch,
   LayoutDashboard,
   LogOut,
@@ -22,52 +21,17 @@ import {
   Settings,
   Shield,
   User,
-  UserCog,
   Users,
   UsersRound,
   Workflow,
   X,
   Zap,
 } from 'lucide-react';
-import type { AccountRole } from '@/lib/auth/roles';
 import {
   hasSessionPermission,
   PAGE_PERMISSIONS,
 } from '@/lib/auth/permission-model';
 
-// Per-role chip metadata used in the sidebar's account strip + the
-// Members tab roster. Keeping this near both consumers in a single
-// place avoids drift between the two surfaces — when a designer
-// wants to recolour "agent" rows, this is the one diff.
-const ROLE_CHIP: Record<
-  AccountRole,
-  { icon: typeof Crown; labelKey: string; className: string }
-> = {
-  owner: {
-    icon: Crown,
-    labelKey: 'roleOwner',
-    // Amber: scarce, immutable, "the boss" — gets visual emphasis.
-    className: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-  },
-  admin: {
-    icon: Shield,
-    labelKey: 'roleAdmin',
-    // Primary-tinted: significant but not as scarce as owner.
-    className: 'border-primary/40 bg-primary/10 text-primary',
-  },
-  agent: {
-    icon: UserCog,
-    labelKey: 'roleAgent',
-    // Neutral slate: the operational default.
-    className: 'border-border bg-muted text-foreground',
-  },
-  viewer: {
-    icon: User,
-    labelKey: 'roleViewer',
-    // Muted slate: read-only role; visually quieter than agent.
-    className: 'border-border bg-card text-muted-foreground',
-  },
-};
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   DropdownMenu,
@@ -116,8 +80,7 @@ import { useTranslations } from 'next-intl';
 export function Sidebar({ open = false, onClose }: SidebarProps) {
   const t = useTranslations('Sidebar');
   const pathname = usePathname();
-  const { profile, profileLoading, account, accountRole, signOut, access } =
-    useAuth();
+  const { profile, profileLoading, account, signOut, access } = useAuth();
   const totalUnread = useTotalUnread();
   const unreadNotifications = useUnreadNotifications();
   // Only surface the account-name strip when it actually carries
@@ -339,24 +302,26 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
               <span className="min-w-0 flex-1 truncate" title={account.name}>
                 {account.name}
               </span>
-              {accountRole
-                ? // Always render the chip — owners used to be
-                  // invisible here, which made them indistinguishable
-                  // from admins at a glance. Now everyone sees their
-                  // role (with a colour cue) regardless of tier.
-                  (() => {
-                    const meta = ROLE_CHIP[accountRole];
-                    const Icon = meta.icon;
-                    return (
-                      <span
-                        className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium tracking-wider uppercase ${meta.className}`}
-                      >
-                        <Icon className="size-3" />
-                        {t(meta.labelKey as string)}
-                      </span>
-                    );
-                  })()
-                : null}
+              {access?.membership?.membership_role ? (
+                (() => {
+                  const isAdminTier = ['owner', 'admin'].includes(
+                    access.membership?.membership_role ?? ''
+                  );
+                  const Icon = isAdminTier ? Shield : User;
+                  return (
+                    <span
+                      className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium tracking-wider uppercase ${
+                        isAdminTier
+                          ? 'border-primary/40 bg-primary/10 text-primary'
+                          : 'border-border bg-muted text-foreground'
+                      }`}
+                    >
+                      <Icon className="size-3" />
+                      {isAdminTier ? t('roleAdmin') : t('roleUser')}
+                    </span>
+                  );
+                })()
+              ) : null}
             </div>
           ) : null}
           <DropdownMenu>

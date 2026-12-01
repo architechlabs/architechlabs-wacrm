@@ -44,10 +44,10 @@ export default function PermissionScopesPage() {
       <header className="mb-6">
         <h1 className="text-xl font-semibold">User Permissions</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Review effective access across existing CRM modules, tune custom role
-          defaults, and create individual member exceptions. Changes are saved
-          through the audited access-management RPCs and apply only to this
-          organization.
+          Review organization users, rename them when needed, and select exactly
+          which CRM features and WhatsApp numbers each User can access. Admins
+          automatically have full access. Changes are saved through audited
+          access-management RPCs and apply only to this organization.
         </p>
       </header>
       <PermissionMatrix />

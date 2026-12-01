@@ -5,6 +5,9 @@ import { UserPlus, Briefcase, Radio, Zap } from 'lucide-react'
 import type { ComponentType } from 'react'
 
 import { useTranslations } from 'next-intl'
+import { useAuth } from '@/hooks/use-auth'
+import { hasSessionPermission } from '@/lib/auth/permission-model'
+import type { PermissionKey } from '@/lib/auth/permission-registry'
 
 // Quick-action shortcuts. Each navigates to the page that owns the
 // relevant "create" flow. We deliberately don't try to auto-open any
@@ -15,21 +18,28 @@ interface Action {
   href: string
   icon: ComponentType<{ className?: string }>
   tint: string
+  permission: PermissionKey
 }
 
 const ACTIONS: Action[] = [
-  { labelKey: 'newContact', href: '/contacts', icon: UserPlus, tint: 'text-primary' },
-  { labelKey: 'newDeal', href: '/pipelines', icon: Briefcase, tint: 'text-blue-400' },
-  { labelKey: 'newBroadcast', href: '/broadcasts/new', icon: Radio, tint: 'text-amber-400' },
-  { labelKey: 'newAutomation', href: '/automations/new', icon: Zap, tint: 'text-primary' },
+  { labelKey: 'newContact', href: '/contacts', icon: UserPlus, tint: 'text-primary', permission: 'contacts.create' },
+  { labelKey: 'newDeal', href: '/pipelines', icon: Briefcase, tint: 'text-blue-400', permission: 'deals.create' },
+  { labelKey: 'newBroadcast', href: '/broadcasts/new', icon: Radio, tint: 'text-amber-400', permission: 'campaigns.create' },
+  { labelKey: 'newAutomation', href: '/automations/new', icon: Zap, tint: 'text-primary', permission: 'automations.create' },
 ]
 
 export function QuickActions() {
   const t = useTranslations('Dashboard.quickActions')
-  
+  const { access } = useAuth()
+  const visibleActions = ACTIONS.filter((action) =>
+    hasSessionPermission(access, action.permission),
+  )
+
+  if (visibleActions.length === 0) return null
+
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {ACTIONS.map((a) => {
+      {visibleActions.map((a) => {
         const Icon = a.icon
         return (
           <Link

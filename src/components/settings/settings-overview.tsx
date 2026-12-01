@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { ChevronRight, Loader2 } from 'lucide-react';
+import { ChevronRight, Loader2, Shield, User } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
+import { usePermission } from '@/hooks/use-permission';
 import { useTheme } from '@/hooks/use-theme';
 import { THEMES } from '@/lib/themes';
 import { CURRENCIES } from '@/lib/currency';
@@ -15,7 +16,6 @@ import { cn } from '@/lib/utils';
 
 import { SECTION_META, type SettingsSection } from './settings-sections';
 import { SettingsChip, StatusDot } from './settings-chip';
-import { ROLE_META } from './role-meta';
 
 interface OverviewCounts {
   members: number | null;
@@ -36,8 +36,12 @@ export function SettingsOverview({
 }: {
   onSelect: (section: SettingsSection) => void;
 }) {
-  const { user, profile, accountId, accountRole, defaultCurrency, canManageMembers } =
+  const { user, profile, accountId, access, defaultCurrency, canManageMembers } =
     useAuth();
+  const canViewWhatsapp = usePermission('whatsapp.view');
+  const canViewTemplates = usePermission('templates.view');
+  const canViewWorkspaceSettings = usePermission('settings.view');
+  const canViewMembers = usePermission('members.view');
   const { mode, theme } = useTheme();
   const t = useTranslations('Settings.overview');
   const tRoles = useTranslations('Settings.roles');
@@ -143,8 +147,10 @@ export function SettingsOverview({
 
   const displayName = profile?.full_name || profile?.email || t('yourAccount');
   const initial = (profile?.full_name || profile?.email || 'U').charAt(0).toUpperCase();
-  const roleMeta = accountRole ? ROLE_META[accountRole] : null;
-  const RoleIcon = roleMeta?.icon;
+  const isAdminTier = ['owner', 'admin'].includes(
+    access?.membership?.membership_role ?? ''
+  );
+  const RoleIcon = isAdminTier ? Shield : User;
 
   const currencyLabel =
     CURRENCIES.find((c) => c.code === defaultCurrency)?.label ?? defaultCurrency;
@@ -241,17 +247,23 @@ export function SettingsOverview({
             </div>
           ) : null}
         </div>
-        {roleMeta && RoleIcon ? (
-          <SettingsChip variant={roleMeta.variant}>
+        {access?.membership ? (
+          <SettingsChip variant={isAdminTier ? 'admin' : 'muted'}>
             <RoleIcon />
-            {tRoles(accountRole!)}
+            {isAdminTier ? tRoles('admin') : tRoles('user')}
           </SettingsChip>
         ) : null}
       </Card>
 
       {/* Status tiles */}
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {tiles.map(({ section, loading, subtitle }) => {
+        {tiles.filter(({ section }) => {
+          if (section === 'whatsapp') return canViewWhatsapp;
+          if (section === 'templates') return canViewTemplates;
+          if (section === 'members') return canViewMembers;
+          if (section === 'deals' || section === 'fields') return canViewWorkspaceSettings;
+          return true;
+        }).map(({ section, loading, subtitle }) => {
           const meta = SECTION_META[section];
           const Icon = meta.icon;
           return (

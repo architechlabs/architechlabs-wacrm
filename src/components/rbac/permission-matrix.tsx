@@ -6,10 +6,8 @@ import {
   ChevronRight,
   Loader2,
   Lock,
-  Plus,
   RefreshCw,
   RotateCcw,
-  Trash2,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
@@ -36,7 +34,6 @@ import {
   sameKeys,
   sameOverrides,
   setMemberModuleOverrides,
-  setRoleModulePermissions,
   toggleKey,
   uniqueSorted,
   type MatrixMember,
@@ -127,14 +124,6 @@ function LockedAccessCell({ label }: { label: string }) {
   );
 }
 
-function permissionDiffText(before: readonly string[], after: readonly string[]) {
-  const diff = diffKeys(before, after);
-  return [
-    ...diff.added.map((key) => `+${key}`),
-    ...diff.removed.map((key) => `−${key}`),
-  ];
-}
-
 export function PermissionMatrix() {
   const { access, user, refreshProfile } = useAuth();
   const canManage = usePermission('members.permissions');
@@ -148,16 +137,11 @@ export function PermissionMatrix() {
   const [message, setMessage] = useState<string | null>(null);
   const [permissionSearch, setPermissionSearch] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
-  const [roleEdits, setRoleEdits] = useState<Record<string, string[]>>({});
   const [overrideEdits, setOverrideEdits] = useState<Record<string, OverrideMap>>({});
   const [lineEdits, setLineEdits] = useState<Record<string, string[]>>({});
-  const [assignmentEdits, setAssignmentEdits] = useState<Record<string, string>>({});
-  const [creatingRole, setCreatingRole] = useState(false);
-  const [newRoleName, setNewRoleName] = useState('');
-  const [newRoleDescription, setNewRoleDescription] = useState('');
+  const [nameEdits, setNameEdits] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setError(null);
@@ -177,8 +161,9 @@ export function PermissionMatrix() {
       readResource<Line>('lines'),
     ]);
     setRegistry(registryRows);
-    // The simplified local RBAC model hides role columns; access is managed per user.
-    setRoles([]);
+    // Roles stay internal inheritance data. The simplified UI exposes only
+    // Admin and User; it never offers preset/custom role assignment.
+    setRoles(roleRows);
     setMembers(memberRows);
     setLines(lineRows);
   }, []);
@@ -206,7 +191,7 @@ export function PermissionMatrix() {
   const filteredMembers = useMemo(
     () =>
       members
-        .filter((member) => memberMatches(member, memberSearch, roleFilter))
+        .filter((member) => memberMatches(member, memberSearch, 'all'))
         .sort((a, b) => {
           const adminDelta =
             Number(['owner', 'admin'].includes(b.membership_role)) -
@@ -216,7 +201,7 @@ export function PermissionMatrix() {
             b.full_name || b.email || b.user_id
           );
         }),
-    [members, memberSearch, roleFilter]
+    [members, memberSearch]
   );
   const selectedMember = useMemo(
     () => members.find((member) => member.user_id === selectedMemberId) ?? null,
@@ -226,22 +211,11 @@ export function PermissionMatrix() {
     access?.membership?.membership_role ?? ''
   );
   const canAdminister = canManage && isOrgAdmin;
-  const canEditRoleDefinitions = isOrgAdmin;
 
-  const getRoleKeys = useCallback(
-    (role: MatrixRole) => roleEdits[role.id] ?? role.permissions ?? [],
-    [roleEdits]
-  );
-  const getAssignment = useCallback(
-    (member: MatrixMember) => assignmentEdits[member.user_id] ?? member.role_id ?? '',
-    [assignmentEdits]
-  );
   const getMemberRoleKeys = useCallback(
-    (member: MatrixMember) => {
-      const role = roleById.get(getAssignment(member));
-      return role ? getRoleKeys(role) : [];
-    },
-    [getAssignment, getRoleKeys, roleById]
+    (member: MatrixMember) =>
+      (member.role_id ? roleById.get(member.role_id)?.permissions : undefined) ?? [],
+    [roleById]
   );
   const getOverrides = useCallback(
     (member: MatrixMember) =>
@@ -251,6 +225,10 @@ export function PermissionMatrix() {
   const getLines = useCallback(
     (member: MatrixMember) => lineEdits[member.user_id] ?? member.line_ids ?? [],
     [lineEdits]
+  );
+  const getNameEdit = useCallback(
+    (member: MatrixMember) => nameEdits[member.user_id] ?? member.full_name ?? '',
+    [nameEdits]
   );
   const memberEditable = useCallback(
     (member: MatrixMember) =>
@@ -266,12 +244,6 @@ export function PermissionMatrix() {
   );
 
   const changes = useMemo(() => {
-    const roleChanges = roles.flatMap((role) => {
-      const after = getRoleKeys(role);
-      return sameKeys(role.permissions ?? [], after)
-        ? []
-        : [{ role, before: role.permissions ?? [], after }];
-    });
     const overrideChanges = members.flatMap((member) => {
       const before = overridesToMap(member.overrides);
       const after = getOverrides(member);
@@ -282,47 +254,27 @@ export function PermissionMatrix() {
       const after = getLines(member);
       return sameKeys(before, after) ? [] : [{ member, before, after }];
     });
-    const assignmentChanges = members.flatMap((member) => {
-      const after = getAssignment(member);
-      return (member.role_id ?? '') === after
-        ? []
-        : [{ member, before: member.role_id ?? '', after }];
-    });
-    return { roleChanges, overrideChanges, lineChanges, assignmentChanges };
-  }, [roles, members, getRoleKeys, getOverrides, getLines, getAssignment]);
+    return { overrideChanges, lineChanges };
+  }, [members, getOverrides, getLines]);
 
-  const changeCount =
-    changes.roleChanges.length +
-    changes.overrideChanges.length +
-    changes.lineChanges.length +
-    changes.assignmentChanges.length;
+  const changeCount = changes.overrideChanges.length + changes.lineChanges.length;
 
   const changePreview = useMemo(() => {
     const preview: string[] = [];
-    for (const change of changes.assignmentChanges) {
-      const roleName = roleById.get(change.after)?.name ?? 'No role';
-      preview.push(
-        `${change.member.full_name || change.member.email}: assign ${roleName}`
-      );
-    }
-    for (const change of changes.roleChanges) {
-      const diff = permissionDiffText(change.before, change.after);
-      preview.push(`${change.role.name}: ${diff.slice(0, 4).join(' ')}${diff.length > 4 ? ` +${diff.length - 4} more` : ''}`);
-    }
     for (const change of changes.overrideChanges) {
       const diff = diffOverrides(change.before, change.after);
       preview.push(
-        `${change.member.full_name || change.member.email}: ${diff.length} individual override${diff.length === 1 ? '' : 's'} changed`
+        `${change.member.full_name || change.member.email}: ${diff.length} permission${diff.length === 1 ? '' : 's'} changed`
       );
     }
     for (const change of changes.lineChanges) {
       const diff = diffKeys(change.before, change.after);
       preview.push(
-        `${change.member.full_name || change.member.email}: ${diff.added.length} line grant${diff.added.length === 1 ? '' : 's'} added, ${diff.removed.length} removed`
+        `${change.member.full_name || change.member.email}: ${diff.added.length} WhatsApp number grant${diff.added.length === 1 ? '' : 's'} added, ${diff.removed.length} removed`
       );
     }
     return preview;
-  }, [changes, roleById]);
+  }, [changes]);
 
   const mutate = useCallback(
     async (action: string, target: string | null, payload: object) => {
@@ -336,10 +288,8 @@ export function PermissionMatrix() {
   );
 
   const discardEdits = useCallback(() => {
-    setRoleEdits({});
     setOverrideEdits({});
     setLineEdits({});
-    setAssignmentEdits({});
   }, []);
 
   const saveChanges = async () => {
@@ -347,21 +297,6 @@ export function PermissionMatrix() {
     setError(null);
     setMessage(null);
     try {
-      for (const change of changes.roleChanges) {
-        await mutate('save_role', change.role.id, {
-          name: change.role.name,
-          description: change.role.description,
-          permissions: change.after,
-          expected_permissions: uniqueSorted(change.before),
-        });
-      }
-      for (const change of changes.assignmentChanges) {
-        await mutate('role', change.member.user_id, {
-          membership_role: 'member',
-          role_id: change.after,
-          expected_role_id: change.before || null,
-        });
-      }
       for (const change of changes.overrideChanges) {
         await mutate('overrides', change.member.user_id, {
           overrides: mapToOverrides(change.after),
@@ -389,62 +324,26 @@ export function PermissionMatrix() {
     }
   };
 
-  const createRole = async () => {
-    const name = newRoleName.trim();
-    if (!name) return;
+  const renameMember = async (member: MatrixMember) => {
+    const fullName = getNameEdit(member).trim();
+    if (!fullName || fullName === (member.full_name ?? '')) return;
     setBusy(true);
     setError(null);
+    setMessage(null);
     try {
-      await mutate('save_role', null, {
-        name,
-        description: newRoleDescription.trim(),
-        permissions: [],
+      await mutate('rename_member', member.user_id, { full_name: fullName });
+      setNameEdits((current) => {
+        const next = { ...current };
+        delete next[member.user_id];
+        return next;
       });
-      setNewRoleName('');
-      setNewRoleDescription('');
-      setCreatingRole(false);
       await load();
-      setMessage('Custom role created. Select its permissions in the matrix.');
+      setMessage('Member name updated.');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not create role');
+      setError(e instanceof Error ? e.message : 'Could not rename member');
     } finally {
       setBusy(false);
     }
-  };
-
-  const deleteRole = async (role: MatrixRole) => {
-    if (!window.confirm(`Delete the unused custom role "${role.name}"?`)) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await mutate('delete_role', role.id, {});
-      await load();
-      setMessage('Custom role deleted.');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not delete role');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggleRolePermission = (role: MatrixRole, key: string) => {
-    if (!canEditRoleDefinitions || role.account_id === null) return;
-    setRoleEdits((current) => ({
-      ...current,
-      [role.id]: toggleKey(current[role.id] ?? role.permissions ?? [], key),
-    }));
-  };
-
-  const toggleRoleModule = (role: MatrixRole, keys: string[], enabled: boolean) => {
-    if (!canEditRoleDefinitions || role.account_id === null) return;
-    setRoleEdits((current) => ({
-      ...current,
-      [role.id]: setRoleModulePermissions(
-        current[role.id] ?? role.permissions ?? [],
-        keys,
-        enabled
-      ),
-    }));
   };
 
   const toggleMemberPermission = (member: MatrixMember, key: string) => {
@@ -497,7 +396,7 @@ export function PermissionMatrix() {
   if (loading) {
     return (
       <div className="flex items-center gap-2 rounded-lg border p-8 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" /> Loading the organization permission matrix…
+        <Loader2 className="size-4 animate-spin" /> Loading users and permissions…
       </div>
     );
   }
@@ -505,7 +404,7 @@ export function PermissionMatrix() {
   return (
     <div className="space-y-4">
       <section className="rounded-lg border bg-card p-4">
-        <div className="grid gap-3 xl:grid-cols-[1fr_1fr_220px_auto]">
+        <div className="grid gap-3 xl:grid-cols-[1fr_1fr_auto]">
           <Input
             value={permissionSearch}
             onChange={(event) => setPermissionSearch(event.target.value)}
@@ -515,23 +414,9 @@ export function PermissionMatrix() {
           <Input
             value={memberSearch}
             onChange={(event) => setMemberSearch(event.target.value)}
-            placeholder="Search members by name, email or status"
-            aria-label="Search members"
+            placeholder="Search users by name, email or status"
+            aria-label="Search users"
           />
-          <select
-            value={roleFilter}
-            onChange={(event) => setRoleFilter(event.target.value)}
-            className="h-9 rounded-md border bg-background px-3 text-sm"
-            aria-label="Filter members by role"
-          >
-            <option value="all">All member roles</option>
-            <option value="administrators">Owners and Admins</option>
-            {roles.map((role) => (
-              <option key={role.id} value={role.id}>
-                {role.name}
-              </option>
-            ))}
-          </select>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -568,16 +453,16 @@ export function PermissionMatrix() {
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full bg-emerald-500" /> inherited from role
+            <span className="size-2.5 rounded-full bg-emerald-500" /> allowed
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full bg-amber-500" /> individual override
+            <span className="size-2.5 rounded-full bg-amber-500" /> individual exception
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <Lock className="size-3" /> full Owner/Admin access or read-only preset
+            <Lock className="size-3" /> Admin automatically has full access
           </span>
           <span>
-            Click an override again to restore inheritance. Module checkboxes select or clear every child permission.
+            Select a user column header to inspect or rename that user. Use Save changes at the bottom to apply permission edits.
           </span>
         </div>
       </section>
@@ -593,84 +478,51 @@ export function PermissionMatrix() {
         </p>
       )}
 
-      {false && (
-      <section className="rounded-lg border bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-semibold">Custom roles</h2>
-            <p className="text-sm text-muted-foreground">
-              Edit custom role columns directly in the matrix. Presets are immutable defaults.
-            </p>
-          </div>
-          {canEditRoleDefinitions && (
-            <Button type="button" variant="outline" onClick={() => setCreatingRole((v) => !v)}>
-              <Plus className="size-4" /> New role
-            </Button>
-          )}
-        </div>
-        {creatingRole && (
-          <div className="mt-3 grid gap-2 md:grid-cols-[220px_1fr_auto]">
-            <Input
-              value={newRoleName}
-              onChange={(event) => setNewRoleName(event.target.value)}
-              placeholder="Role name"
-              maxLength={80}
-              aria-label="New role name"
-            />
-            <Input
-              value={newRoleDescription}
-              onChange={(event) => setNewRoleDescription(event.target.value)}
-              placeholder="Description (optional)"
-              maxLength={1000}
-              aria-label="New role description"
-            />
-            <Button type="button" onClick={createRole} disabled={busy || !newRoleName.trim()}>
-              Create
-            </Button>
-          </div>
-        )}
-      </section>
-      )}
-
       {selectedMember && (
         <section className="rounded-lg border border-primary/30 bg-primary/[0.03] p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="font-semibold">{selectedMember.full_name || selectedMember.email}</h2>
               <p className="text-sm text-muted-foreground">
-                {selectedMember.email} · {selectedMember.membership_role} · {selectedMember.status}
+                {selectedMember.email} · {selectedMember.membership_role === 'member' ? 'User' : 'Admin'} · {selectedMember.status}
               </p>
             </div>
-            <Button type="button" variant="ghost" size="icon-sm" onClick={() => setSelectedMemberId(null)} aria-label="Close member inspector">
+            <Button type="button" variant="ghost" size="icon-sm" onClick={() => setSelectedMemberId(null)} aria-label="Close user inspector">
               <X className="size-4" />
             </Button>
           </div>
-          <div className="mt-4 grid gap-3 lg:grid-cols-[280px_auto_auto] lg:items-end">
+          <div className="mt-4 grid gap-3 xl:grid-cols-[280px_auto_1fr_auto] xl:items-end">
             <label className="block text-sm">
-              <span className="text-xs font-medium text-muted-foreground">Assigned role</span>
-              <select
-                value={getAssignment(selectedMember)}
+              <span className="text-xs font-medium text-muted-foreground">Display name</span>
+              <Input
+                value={getNameEdit(selectedMember)}
                 disabled={!memberEditable(selectedMember) || busy}
+                maxLength={120}
                 onChange={(event) =>
-                  setAssignmentEdits((current) => ({
+                  setNameEdits((current) => ({
                     ...current,
                     [selectedMember.user_id]: event.target.value,
                   }))
                 }
-                className="mt-1 h-9 w-full rounded-md border bg-background px-3 text-sm"
-              >
-                <option value="" disabled>
-                  Select a role
-                </option>
-                {roles.map((role) => (
-                  <option key={role.id} value={role.id}>
-                    {role.name}
-                  </option>
-                ))}
-              </select>
+                className="mt-1"
+                aria-label="Member display name"
+              />
             </label>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={
+                !memberEditable(selectedMember) ||
+                busy ||
+                !getNameEdit(selectedMember).trim() ||
+                getNameEdit(selectedMember).trim() === (selectedMember.full_name ?? '')
+              }
+              onClick={() => void renameMember(selectedMember)}
+            >
+              Save name
+            </Button>
             <div className="text-sm text-muted-foreground">
-              {Object.keys(getOverrides(selectedMember)).length} individual overrides ·{' '}
+              {Object.keys(getOverrides(selectedMember)).length} individual permission entries ·{' '}
               {
                 registry.filter(
                   (permission) =>
@@ -690,7 +542,7 @@ export function PermissionMatrix() {
               disabled={!memberEditable(selectedMember) || busy}
               onClick={() => resetMemberOverrides(selectedMember)}
             >
-              <RotateCcw className="size-4" /> Reset to role defaults
+              <RotateCcw className="size-4" /> Clear individual permissions
             </Button>
           </div>
         </section>
@@ -698,9 +550,9 @@ export function PermissionMatrix() {
 
       <section className="overflow-hidden rounded-lg border bg-card">
         <div className="border-b p-4">
-          <h2 className="font-semibold">Feature permission matrix</h2>
+          <h2 className="font-semibold">Feature permissions</h2>
           <p className="text-sm text-muted-foreground">
-            Rows are live registry permissions. Columns are existing roles and current organization members.
+            Select exactly what each User can access. Admins are locked because they automatically have full organization access.
           </p>
         </div>
         <div className="max-h-[68vh] overflow-auto">
@@ -710,58 +562,29 @@ export function PermissionMatrix() {
                 <th className="sticky top-0 left-0 z-40 min-w-[330px] border-b bg-card px-3 py-3 text-left shadow-[1px_0_0_0_var(--border)]">
                   Feature / permission
                 </th>
-                {roles.map((role) => (
-                  <th key={role.id} className="sticky top-0 z-30 min-w-[142px] border-b bg-card px-2 py-2 align-top">
-                    <div className="space-y-1">
-                      <div className="flex items-start justify-center gap-1">
-                        <span className="max-w-[105px] truncate font-medium" title={role.name}>
-                          {role.name}
-                        </span>
-                        {role.account_id !== null && canEditRoleDefinitions && (
-                          <button
-                            type="button"
-                            className="text-muted-foreground hover:text-red-600"
-                            aria-label={`Delete ${role.name}`}
-                            onClick={() => void deleteRole(role)}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        )}
-                      </div>
-                      <div className="text-[10px] font-normal text-muted-foreground">
-                        {role.account_id === null ? 'Preset role' : 'Custom role'}
-                      </div>
-                    </div>
+                {filteredMembers.map((member) => (
+                  <th key={member.user_id} className="sticky top-0 z-30 min-w-[154px] border-b bg-card px-2 py-2 align-top">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMemberId(member.user_id)}
+                      className={cn(
+                        'w-full rounded-md px-1 py-0.5 text-center hover:bg-muted',
+                        selectedMemberId === member.user_id && 'bg-primary/10 text-primary'
+                      )}
+                    >
+                      <span className="block max-w-[132px] truncate font-medium" title={member.full_name || member.email || member.user_id}>
+                        {member.full_name || member.email || member.user_id}
+                      </span>
+                      <span className="block max-w-[132px] truncate text-[10px] font-normal text-muted-foreground" title={member.email ?? ''}>
+                        {member.email}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[10px] font-normal text-muted-foreground">
+                        {member.membership_role === 'member' ? 'User' : 'Admin'}
+                        {member.status !== 'active' ? ` · ${member.status}` : ''}
+                      </span>
+                    </button>
                   </th>
                 ))}
-                {filteredMembers.map((member) => {
-                  const assignedRole = roleById.get(getAssignment(member));
-                  return (
-                    <th key={member.user_id} className="sticky top-0 z-30 min-w-[154px] border-b bg-card px-2 py-2 align-top">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedMemberId(member.user_id)}
-                        className={cn(
-                          'w-full rounded-md px-1 py-0.5 text-center hover:bg-muted',
-                          selectedMemberId === member.user_id && 'bg-primary/10 text-primary'
-                        )}
-                      >
-                        <span className="block max-w-[132px] truncate font-medium" title={member.full_name || member.email || member.user_id}>
-                          {member.full_name || member.email || member.user_id}
-                        </span>
-                        <span className="block max-w-[132px] truncate text-[10px] font-normal text-muted-foreground" title={member.email ?? ''}>
-                          {member.email}
-                        </span>
-                        <span className="mt-0.5 block truncate text-[10px] font-normal text-muted-foreground">
-                          {member.membership_role === 'member'
-                            ? 'User'
-                            : 'Admin'}
-                          {member.status !== 'active' ? ` · ${member.status}` : ''}
-                        </span>
-                      </button>
-                    </th>
-                  );
-                })}
               </tr>
             </thead>
             <tbody>
@@ -782,12 +605,7 @@ export function PermissionMatrix() {
                         return next;
                       })
                     }
-                    roles={roles}
                     members={filteredMembers}
-                    canEditRoleDefinitions={canEditRoleDefinitions}
-                    getRoleKeys={getRoleKeys}
-                    toggleRolePermission={toggleRolePermission}
-                    toggleRoleModule={toggleRoleModule}
                     getMemberRoleKeys={getMemberRoleKeys}
                     getOverrides={getOverrides}
                     memberEditable={memberEditable}
@@ -799,7 +617,7 @@ export function PermissionMatrix() {
               })}
               {groups.length === 0 && (
                 <tr>
-                  <td colSpan={1 + roles.length + filteredMembers.length} className="p-8 text-center text-sm text-muted-foreground">
+                  <td colSpan={1 + filteredMembers.length} className="p-8 text-center text-sm text-muted-foreground">
                     No registered permissions match this search.
                   </td>
                 </tr>
@@ -813,7 +631,7 @@ export function PermissionMatrix() {
         <div className="border-b p-4">
           <h2 className="font-semibold">WhatsApp number access</h2>
           <p className="text-sm text-muted-foreground">
-            Line grants are independent restrictions. A feature permission never overrides them; Owners and Admins always have every line.
+            WhatsApp number grants are separate restrictions. A feature permission never overrides them; Admins always have every number.
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -856,7 +674,7 @@ export function PermissionMatrix() {
                             state={checked ? 'checked' : 'unchecked'}
                             disabled={disabled}
                             label={`${checked ? 'Revoke' : 'Grant'} ${line.display_phone_number || line.phone_number_id} for ${member.full_name || member.email}`}
-                            title={checked ? 'Line granted' : 'Line not granted'}
+                            title={checked ? 'Number granted' : 'Number not granted'}
                             onToggle={() => toggleLine(member, line.id)}
                             className={cn(checked && 'data-[checked]:border-emerald-600 data-[checked]:bg-emerald-600')}
                           />
@@ -885,7 +703,7 @@ export function PermissionMatrix() {
               Pending changes {changeCount > 0 ? `(${changeCount})` : ''}
             </h2>
             {changeCount === 0 ? (
-              <p className="text-sm text-muted-foreground">No unsaved permission or line-grant changes.</p>
+              <p className="text-sm text-muted-foreground">No unsaved permission or WhatsApp-number changes.</p>
             ) : (
               <ul className="mt-1 max-h-20 space-y-0.5 overflow-y-auto text-xs text-muted-foreground">
                 {changePreview.slice(0, 8).map((line) => (
@@ -915,12 +733,7 @@ function PermissionGroupRows({
   keys,
   open,
   onToggleOpen,
-  roles,
   members,
-  canEditRoleDefinitions,
-  getRoleKeys,
-  toggleRolePermission,
-  toggleRoleModule,
   getMemberRoleKeys,
   getOverrides,
   memberEditable,
@@ -932,12 +745,7 @@ function PermissionGroupRows({
   keys: string[];
   open: boolean;
   onToggleOpen: () => void;
-  roles: MatrixRole[];
   members: MatrixMember[];
-  canEditRoleDefinitions: boolean;
-  getRoleKeys: (role: MatrixRole) => string[];
-  toggleRolePermission: (role: MatrixRole, key: string) => void;
-  toggleRoleModule: (role: MatrixRole, keys: string[], enabled: boolean) => void;
   getMemberRoleKeys: (member: MatrixMember) => string[];
   getOverrides: (member: MatrixMember) => OverrideMap;
   memberEditable: (member: MatrixMember) => boolean;
@@ -957,22 +765,6 @@ function PermissionGroupRows({
             </button>
           </div>
         </td>
-        {roles.map((role) => {
-          const roleKeys = getRoleKeys(role);
-          const state = moduleCheckState(keys, (key) => roleKeys.includes(key));
-          const disabled = role.account_id === null || !canEditRoleDefinitions;
-          return (
-            <td key={role.id} className="border-b px-2 py-2 text-center">
-              <MatrixCheckbox
-                state={state}
-                disabled={disabled}
-                label={`${state === 'checked' ? 'Clear' : 'Select'} all ${group.label} permissions for ${role.name}`}
-                title={role.account_id === null ? 'Preset roles are read-only' : `${state === 'checked' ? 'Clear' : 'Select'} all in ${group.label}`}
-                onToggle={() => toggleRoleModule(role, keys, state !== 'checked')}
-              />
-            </td>
-          );
-        })}
         {members.map((member) => {
           const roleKeys = getMemberRoleKeys(member);
           const overrides = getOverrides(member);
@@ -1012,21 +804,6 @@ function PermissionGroupRows({
                 </p>
               </div>
             </td>
-            {roles.map((role) => {
-              const checked = getRoleKeys(role).includes(permission.key);
-              const disabled = role.account_id === null || !canEditRoleDefinitions;
-              return (
-                <td key={role.id} className="border-b px-2 py-2 text-center">
-                  <MatrixCheckbox
-                    state={checked ? 'checked' : 'unchecked'}
-                    disabled={disabled}
-                    label={`${checked ? 'Remove' : 'Add'} ${permission.name} ${checked ? 'from' : 'to'} ${role.name}`}
-                    title={role.account_id === null ? 'Preset roles are read-only' : permission.description}
-                    onToggle={() => toggleRolePermission(role, permission.key)}
-                  />
-                </td>
-              );
-            })}
             {members.map((member) => {
               const state = memberPermissionState(
                 member,
@@ -1046,15 +823,15 @@ function PermissionGroupRows({
                       disabled={disabled}
                       label={`${state.effective ? 'Restrict' : 'Allow'} ${permission.name} for ${member.full_name || member.email}`}
                       title={
-                        state.locked
-                          ? 'Owners and Admins have full organization access'
-                          : notDelegable
-                            ? 'You cannot delegate this permission'
-                            : state.override
-                              ? `${state.override === 'grant' ? 'Granted' : 'Denied'} individually — click to restore role inheritance`
+                        notDelegable
+                          ? 'You cannot delegate this permission'
+                          : state.override === 'grant'
+                            ? 'Granted individually — click to revoke'
+                            : state.override === 'deny'
+                              ? 'Denied individually — click to clear the denial'
                               : state.effective
-                                ? 'Inherited from role — click to deny individually'
-                                : 'Not inherited from role — click to grant individually'
+                                ? 'Included in the User baseline — click to deny individually'
+                                : 'Not allowed — click to grant individually'
                       }
                       onToggle={() => toggleMemberPermission(member, permission.key)}
                       className={cn(

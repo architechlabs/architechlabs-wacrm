@@ -39,7 +39,8 @@
     "menuProfile": "Profile",
     "menuSettings": "Settings",
     "menuSignOut": "Sign out",
-    "permissionScopes": "User Permissions"
+    "permissionScopes": "User Permissions",
+    "roleUser": "User"
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -1500,7 +1501,8 @@
       "viewer": "Viewer",
       "viewerHint": "Read-only across the app",
       "owner": "Owner",
-      "ownerHint": "Full control over account and billing"
+      "ownerHint": "Full control over account and billing",
+      "user": "User"
     },
     "whatsapp": {
       "title": "WhatsApp connection",
