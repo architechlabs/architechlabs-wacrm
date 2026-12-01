@@ -64,6 +64,8 @@ const TEMPLATE_ICON: Record<TemplateSlug, typeof Zap> = {
 export default function AutomationsPage() {
   const router = useRouter();
   const canCreate = usePermission('automations.create');
+  const canEdit = usePermission('automations.edit');
+  const canDelete = usePermission('automations.delete');
   const t = useTranslations('Automations.list');
   const [automations, setAutomations] = useState<Automation[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +93,7 @@ export default function AutomationsPage() {
   }, []);
 
   async function toggleActive(a: Automation, next: boolean) {
+    if (!canEdit) return;
     // Optimistic flip so the switch feels instant.
     setAutomations(
       (prev) =>
@@ -117,6 +120,7 @@ export default function AutomationsPage() {
   }
 
   async function duplicate(a: Automation) {
+    if (!canCreate) return;
     const res = await fetch(`/api/automations/${a.id}/duplicate`, {
       method: 'POST',
     });
@@ -130,7 +134,7 @@ export default function AutomationsPage() {
   }
 
   async function confirmDelete() {
-    if (!pendingDelete) return;
+    if (!pendingDelete || !canDelete) return;
     setDeleting(true);
     const res = await fetch(`/api/automations/${pendingDelete.id}`, {
       method: 'DELETE',
@@ -202,7 +206,9 @@ export default function AutomationsPage() {
                 <button
                   key={slug}
                   onClick={() => startFromTemplate(slug)}
-                  className="group border-border bg-card hover:border-primary/50 hover:bg-card/80 flex flex-col items-start rounded-xl border p-4 text-left transition-colors"
+                  disabled={!canCreate}
+                  title={canCreate ? undefined : 'You do not have permission to create automations'}
+                  className="group border-border bg-card hover:border-primary/50 hover:bg-card/80 flex flex-col items-start rounded-xl border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <div className="bg-primary/10 text-primary group-hover:bg-primary/15 mb-3 flex h-9 w-9 items-center justify-center rounded-lg">
                     <Icon className="h-5 w-5" />
@@ -241,6 +247,9 @@ export default function AutomationsPage() {
               onDuplicate={() => duplicate(a)}
               onLogs={() => router.push(`/automations/${a.id}/logs`)}
               onDelete={() => setPendingDelete(a)}
+              canCreate={canCreate}
+              canEdit={canEdit}
+              canDelete={canDelete}
               t={t}
             />
           ))}
@@ -292,6 +301,9 @@ function AutomationCard({
   onDuplicate,
   onLogs,
   onDelete,
+  canCreate,
+  canEdit,
+  canDelete,
   t,
 }: {
   automation: Automation;
@@ -300,6 +312,9 @@ function AutomationCard({
   onDuplicate: () => void;
   onLogs: () => void;
   onDelete: () => void;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
   t: ReturnType<typeof useTranslations>;
 }) {
   const meta = triggerMeta(automation.trigger_type);
@@ -316,7 +331,9 @@ function AutomationCard({
         <button
           type="button"
           onClick={onEdit}
-          className="min-w-0 flex-1 text-left"
+          disabled={!canEdit}
+          title={canEdit ? undefined : 'You do not have permission to edit automations'}
+          className="min-w-0 flex-1 text-left disabled:cursor-not-allowed"
         >
           <div className="flex items-center gap-2">
             <span className="text-foreground truncate text-sm font-semibold">
@@ -361,6 +378,7 @@ function AutomationCard({
           <Switch
             checked={automation.is_active}
             onCheckedChange={(v) => onToggle(!!v)}
+            disabled={!canEdit}
             aria-label={automation.is_active ? t('deactivate') : t('activate')}
           />
 
@@ -372,23 +390,29 @@ function AutomationCard({
               <MoreVertical className="h-4 w-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={onEdit}>
-                <Pencil className="h-4 w-4" />
-                {t('edit')}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onDuplicate}>
-                <Copy className="h-4 w-4" />
-                {t('duplicate')}
-              </DropdownMenuItem>
+              {canEdit && (
+                <DropdownMenuItem onClick={onEdit}>
+                  <Pencil className="h-4 w-4" />
+                  {t('edit')}
+                </DropdownMenuItem>
+              )}
+              {canCreate && (
+                <DropdownMenuItem onClick={onDuplicate}>
+                  <Copy className="h-4 w-4" />
+                  {t('duplicate')}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={onLogs}>
                 <FileText className="h-4 w-4" />
                 {t('viewLogs')}
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={onDelete}>
-                <Trash2 className="h-4 w-4" />
-                {t('delete')}
-              </DropdownMenuItem>
+              {canDelete && <DropdownMenuSeparator />}
+              {canDelete && (
+                <DropdownMenuItem variant="destructive" onClick={onDelete}>
+                  <Trash2 className="h-4 w-4" />
+                  {t('delete')}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

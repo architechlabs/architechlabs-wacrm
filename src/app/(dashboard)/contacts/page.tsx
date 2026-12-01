@@ -55,6 +55,7 @@ import { ContactDetailView } from '@/components/contacts/contact-detail-view';
 import { ImportModal } from '@/components/contacts/import-modal';
 import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager';
 import { useCan } from '@/hooks/use-can';
+import { usePermission } from '@/hooks/use-permission';
 import { useWhatsAppNumber } from '@/hooks/use-whatsapp-number';
 import { GatedButton } from '@/components/ui/gated-button';
 import { useTranslations } from 'next-intl';
@@ -73,7 +74,10 @@ type ContactWithTags = Omit<Contact, 'tags'> & {
 export default function ContactsPage() {
   const t = useTranslations('Contacts.page');
   const supabase = createClient();
-  const canEdit = useCan('send-messages');
+  const canCreateContacts = usePermission('contacts.create');
+  const canEditContacts = usePermission('contacts.edit');
+  const canDeleteContacts = usePermission('contacts.delete');
+  const canImportContacts = usePermission('contacts.import');
   const canEditSettings = useCan('edit-settings');
   const { selectedId: whatsappConfigId, ready: lineReady } = useWhatsAppNumber();
 
@@ -375,8 +379,8 @@ export default function ContactsPage() {
           )}
           <GatedButton
             variant="outline"
-            canAct={canEdit}
-            gateReason="add or import contacts"
+            canAct={canImportContacts}
+            gateReason="import contacts"
             onClick={() => setImportOpen(true)}
             className="border-border text-muted-foreground hover:bg-muted"
           >
@@ -384,8 +388,8 @@ export default function ContactsPage() {
             {t('importBtn')}
           </GatedButton>
           <GatedButton
-            canAct={canEdit}
-            gateReason="add or import contacts"
+            canAct={canCreateContacts}
+            gateReason="add contacts"
             onClick={openAddForm}
             className="bg-primary hover:bg-primary/90 text-primary-foreground"
           >
@@ -529,7 +533,7 @@ export default function ContactsPage() {
             <GatedButton
               variant="destructive"
               size="sm"
-              canAct={canEdit}
+              canAct={canDeleteContacts}
               gateReason="delete contacts"
               onClick={() => setBulkDeleteOpen(true)}
             >
@@ -550,7 +554,7 @@ export default function ContactsPage() {
                   checked={allOnPageSelected}
                   indeterminate={!allOnPageSelected && someOnPageSelected}
                   onCheckedChange={toggleSelectAll}
-                  disabled={contacts.length === 0}
+                  disabled={contacts.length === 0 || !canDeleteContacts}
                   aria-label="Select all contacts on this page"
                 />
               </TableHead>
@@ -585,8 +589,8 @@ export default function ContactsPage() {
                     </p>
                     {!hasActiveFilters && (
                       <GatedButton
-                        canAct={canEdit}
-                        gateReason="add or import contacts"
+                        canAct={canCreateContacts}
+                        gateReason="add contacts"
                         variant="outline"
                         size="sm"
                         onClick={openAddForm}
@@ -610,6 +614,7 @@ export default function ContactsPage() {
                     <Checkbox
                       checked={selected.has(contact.id)}
                       onCheckedChange={() => toggleSelect(contact.id)}
+                      disabled={!canDeleteContacts}
                       aria-label={`Select ${contact.name || contact.phone}`}
                     />
                   </TableCell>
@@ -658,6 +663,7 @@ export default function ContactsPage() {
                     })}
                   </TableCell>
                   <TableCell>
+                    {(canEditContacts || canDeleteContacts) && (
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         render={
@@ -675,29 +681,36 @@ export default function ContactsPage() {
                         align="end"
                         className="bg-popover border-border"
                       >
-                        <DropdownMenuItem
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEditForm(contact);
-                          }}
-                          className="text-popover-foreground focus:bg-muted focus:text-foreground"
-                        >
-                          <Pencil className="size-4" />
-                          {t('editAction')}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator className="bg-border" />
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            confirmDelete(contact);
-                          }}
-                        >
-                          <Trash2 className="size-4" />
-                          {t('deleteAction')}
-                        </DropdownMenuItem>
+                        {canEditContacts && (
+                          <DropdownMenuItem
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditForm(contact);
+                            }}
+                            className="text-popover-foreground focus:bg-muted focus:text-foreground"
+                          >
+                            <Pencil className="size-4" />
+                            {t('editAction')}
+                          </DropdownMenuItem>
+                        )}
+                        {canEditContacts && canDeleteContacts && (
+                          <DropdownMenuSeparator className="bg-border" />
+                        )}
+                        {canDeleteContacts && (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              confirmDelete(contact);
+                            }}
+                          >
+                            <Trash2 className="size-4" />
+                            {t('deleteAction')}
+                          </DropdownMenuItem>
+                        )}
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    )}
                   </TableCell>
                 </TableRow>
               ))

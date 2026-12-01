@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { useWhatsAppNumber } from '@/hooks/use-whatsapp-number';
+import { usePermission } from '@/hooks/use-permission';
 import { toast } from 'sonner';
 import { MessageTemplate } from '@/types';
 import { Step1ChooseTemplate } from '@/components/broadcasts/step1-choose-template';
@@ -27,6 +28,10 @@ export default function NewBroadcastPage() {
   const router = useRouter();
   const t = useTranslations('Broadcasts.new');
   const { accountId } = useAuth();
+  const canCreateCampaign = usePermission('campaigns.create');
+  const canEditCampaign = usePermission('campaigns.edit');
+  const canSendCampaign = usePermission('campaigns.send');
+  const canLaunchCampaign = canCreateCampaign && canEditCampaign && canSendCampaign;
   const { selectedId, numbers } = useWhatsAppNumber();
   const [senderOverride, setWhatsappConfigId] = useState<string | null>(null);
   const whatsappConfigId = senderOverride ?? selectedId;
@@ -53,7 +58,7 @@ export default function NewBroadcastPage() {
   const [name, setName] = useState('');
 
   async function handleSend() {
-    if (!template) return;
+    if (!template || !canLaunchCampaign) return;
 
     try {
       const broadcastId = await createAndSendBroadcast({
@@ -89,6 +94,7 @@ export default function NewBroadcastPage() {
    * A full resume-draft UX is a future polish.
    */
   async function handleSaveDraft() {
+    if (!canCreateCampaign) return;
     if (!template || !name.trim()) {
       toast.error(t('toastGiveName'));
       return;
@@ -246,6 +252,8 @@ export default function NewBroadcastPage() {
               audience={audience}
               onSend={handleSend}
               onSaveDraft={handleSaveDraft}
+              canSaveDraft={canCreateCampaign}
+              canSend={canLaunchCampaign}
               onBack={() => setCurrentStep(2)}
               isProcessing={isProcessing}
               progress={progress}

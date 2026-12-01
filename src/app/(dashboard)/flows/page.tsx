@@ -87,6 +87,8 @@ const TEMPLATE_ICONS = {
 export default function FlowsPage() {
   const router = useRouter();
   const canCreate = usePermission('automations.create');
+  const canEdit = usePermission('automations.edit');
+  const canDelete = usePermission('automations.delete');
   const t = useTranslations('Flows.list');
   const [flows, setFlows] = useState<FlowRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,7 +133,7 @@ export default function FlowsPage() {
   }, []);
 
   async function handleCreate() {
-    if (!newName.trim()) return;
+    if (!newName.trim() || !canCreate) return;
     setCreating(true);
     try {
       const res = await fetch('/api/flows', {
@@ -157,6 +159,7 @@ export default function FlowsPage() {
   }
 
   async function handleUseTemplate(slug: string) {
+    if (!canCreate) return;
     setCreating(true);
     try {
       const res = await fetch('/api/flows', {
@@ -180,6 +183,7 @@ export default function FlowsPage() {
   }
 
   async function handleDelete(flow: FlowRow) {
+    if (!canDelete) return;
     const yes = window.confirm(t('deleteConfirm', { name: flow.name }));
     if (!yes) return;
     try {
@@ -241,6 +245,8 @@ export default function FlowsPage() {
               flow={flow}
               onEdit={() => router.push(`/flows/${flow.id}`)}
               onDelete={() => handleDelete(flow)}
+              canEdit={canEdit}
+              canDelete={canDelete}
               t={t}
             />
           ))}
@@ -273,7 +279,7 @@ export default function FlowsPage() {
                       key={template.slug}
                       type="button"
                       onClick={() => handleUseTemplate(template.slug)}
-                      disabled={creating}
+                      disabled={creating || !canCreate}
                       className="border-border bg-background hover:border-primary/40 hover:bg-muted flex flex-col gap-2.5 rounded-lg border p-4 text-left transition-colors disabled:opacity-50"
                     >
                       <Icon className="text-primary h-5 w-5" />
@@ -367,11 +373,15 @@ function FlowCard({
   flow,
   onEdit,
   onDelete,
+  canEdit,
+  canDelete,
   t,
 }: {
   flow: FlowRow;
   onEdit: () => void;
   onDelete: () => void;
+  canEdit: boolean;
+  canDelete: boolean;
   t: ReturnType<typeof useTranslations>;
 }) {
   const triggerSummary = describeTrigger(flow, t);
@@ -414,19 +424,23 @@ function FlowCard({
       </div>
 
       <div className="border-border mt-4 flex items-center justify-end gap-2 border-t pt-3">
-        <Button variant="ghost" size="sm" onClick={onEdit}>
-          <Pencil className="h-3.5 w-3.5" />
-          {t('edit')}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onDelete}
-          className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          {t('delete')}
-        </Button>
+        {canEdit && (
+          <Button variant="ghost" size="sm" onClick={onEdit}>
+            <Pencil className="h-3.5 w-3.5" />
+            {t('edit')}
+          </Button>
+        )}
+        {canDelete && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onDelete}
+            className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t('delete')}
+          </Button>
+        )}
       </div>
     </div>
   );

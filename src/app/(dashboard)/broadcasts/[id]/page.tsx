@@ -41,6 +41,7 @@ import {
   getRecipientStatus,
 } from '@/lib/broadcast-status';
 import { useTranslations } from 'next-intl';
+import { usePermission } from '@/hooks/use-permission';
 
 interface StatCardProps {
   label: string;
@@ -150,6 +151,8 @@ export default function BroadcastDetailPage() {
   const t = useTranslations('Broadcasts.detail');
   const tStatus = useTranslations('Broadcasts.status');
   const broadcastId = params.id as string;
+  const canDeleteCampaign = usePermission('campaigns.delete');
+  const canSendCampaign = usePermission('campaigns.send');
 
   const [broadcast, setBroadcast] = useState<Broadcast | null>(null);
   const [recipients, setRecipients] = useState<BroadcastRecipient[]>([]);
@@ -238,6 +241,7 @@ export default function BroadcastDetailPage() {
    * failed recipients.
    */
   async function handleResume(scope: 'pending' | 'failed', acknowledgePause = false) {
+    if (!canSendCampaign) return;
     setResumingScope(scope);
     try {
       const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}/resume`, {
@@ -279,6 +283,7 @@ export default function BroadcastDetailPage() {
   }
 
   async function handleDelete() {
+    if (!canDeleteCampaign) return;
     setDeleting(true);
     const supabase = createClient();
     // broadcast_recipients cascades on broadcasts.id (migration 001), so a
@@ -390,7 +395,7 @@ export default function BroadcastDetailPage() {
               {deleting ? t('deleting') : t('confirm')}
             </Button>
           </div>
-        ) : (
+        ) : canDeleteCampaign ? (
           <Button
             variant="outline"
             size="sm"
@@ -406,12 +411,12 @@ export default function BroadcastDetailPage() {
             <Trash2 className="h-3.5 w-3.5" />
             {t('delete')}
           </Button>
-        )}
+        ) : null}
       </div>
 
       {/* Resume / retry (issue #472). Only rendered when there is
           actually something outstanding. */}
-      {(broadcast.delivery_paused_at || pendingCount > 0 || retryableCount > 0) && (
+      {canSendCampaign && (broadcast.delivery_paused_at || pendingCount > 0 || retryableCount > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
           <div className="text-sm">
             <p className="font-medium text-foreground">

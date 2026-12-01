@@ -39,7 +39,7 @@
     "menuProfile": "Profile",
     "menuSettings": "Settings",
     "menuSignOut": "Sign out",
-    "permissionScopes": "Permission Scopes"
+    "permissionScopes": "User Permissions"
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -59,7 +59,7 @@
     "menuSignOut": "Sign out",
     "whatsappNumber": "WhatsApp number",
     "defaultNumber": "default",
-    "permissionScopes": "Permission Scopes"
+    "permissionScopes": "User Permissions"
   },
   "ModeToggle": {
     "switchMode": "Switch to {mode} mode"

@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
 import { usePermission } from '@/hooks/use-permission';
-import { ScopeManager } from '@/components/rbac/scope-manager';
+import { PermissionMatrix } from '@/components/rbac/permission-matrix';
 
 /**
  * Permission Scope Management — owner/admin tier only. The sidebar hides this
@@ -16,6 +16,9 @@ import { ScopeManager } from '@/components/rbac/scope-manager';
 export default function PermissionScopesPage() {
   const { access, user, loading, profileLoading } = useAuth();
   const canManage = usePermission('members.permissions');
+  const isOrgAdmin = ['owner', 'admin'].includes(
+    access?.membership?.membership_role ?? ''
+  );
   const router = useRouter();
   const sessionSettled = !loading && !profileLoading;
 
@@ -26,12 +29,12 @@ export default function PermissionScopesPage() {
   if (!sessionSettled || !user) {
     return <div className="p-8 text-sm text-muted-foreground">Loading…</div>;
   }
-  if (!access || !canManage) {
+  if (!access || !canManage || !isOrgAdmin) {
     return (
       <div className="p-8">
-        <h1 className="text-lg font-semibold">Permission Scopes</h1>
+        <h1 className="text-lg font-semibold">User Permissions</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Only organization Admins and the Owner can manage permission scopes.
+          Only organization Admins and the Owner can manage user permissions.
         </p>
       </div>
     );
@@ -39,14 +42,15 @@ export default function PermissionScopesPage() {
   return (
     <div className="p-6 lg:p-8">
       <header className="mb-6">
-        <h1 className="text-xl font-semibold">Permission Scopes</h1>
+        <h1 className="text-xl font-semibold">User Permissions</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Define what each role can do. Scopes are grouped by feature; expand a
-          category to select individual permissions. Members never receive
-          access beyond the scopes assigned here.
+          Review effective access across existing CRM modules, tune custom role
+          defaults, and create individual member exceptions. Changes are saved
+          through the audited access-management RPCs and apply only to this
+          organization.
         </p>
       </header>
-      <ScopeManager />
+      <PermissionMatrix />
     </div>
   );
 }

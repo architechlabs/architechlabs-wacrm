@@ -39,7 +39,7 @@
     "menuProfile": "프로필",
     "menuSettings": "설정",
     "menuSignOut": "로그아웃",
-    "permissionScopes": "권한 범위"
+    "permissionScopes": "사용자 권한"
   },
   "Header": {
     "dashboard": "대시보드",
@@ -59,7 +59,7 @@
     "menuSignOut": "로그아웃",
     "whatsappNumber": "WhatsApp 번호",
     "defaultNumber": "기본",
-    "permissionScopes": "권한 범위"
+    "permissionScopes": "사용자 권한"
   },
   "ModeToggle": {
     "switchMode": "{mode} 모드로 전환"

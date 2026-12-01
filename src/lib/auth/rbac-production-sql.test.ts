@@ -19,6 +19,7 @@ const a = id(1),
   owner = id(13),
   invitee = id(14),
   otherAdmin = id(15);
+const targetMember = id(16);
 const line = id(21),
   foreignLine = id(22),
   role = id(31),
@@ -89,7 +90,7 @@ describe('RBAC cutover SQL', () => {
       );
     }
     for (const file of (await readdir('supabase/migrations'))
-      .filter((f) => /^0(6[0-9]|7[0-3])_.*\.sql$/.test(f))
+      .filter((f) => /^0(6[0-9]|7[0-4])_.*\.sql$/.test(f))
       .sort()) {
       try {
         await db.exec(await readFile(`supabase/migrations/${file}`, 'utf8'));
@@ -112,6 +113,7 @@ describe('RBAC cutover SQL', () => {
       [owner, 'owner@platform.test'],
       [invitee, 'invited@a.test'],
       [otherAdmin, 'admin@b.test'],
+      [targetMember, 'target@a.test'],
     ]) {
       await db.query('INSERT INTO auth.users(id,email) VALUES ($1,$2)', [
         user,
@@ -131,8 +133,8 @@ describe('RBAC cutover SQL', () => {
       [role]
     );
     await db.query(
-      "INSERT INTO account_members(account_id,user_id,membership_role,role_id) VALUES ($1,$2,'admin',NULL),($3,$4,'admin',NULL),($1,$5,'member',$6)",
-      [a, admin, b, otherAdmin, member, role]
+      "INSERT INTO account_members(account_id,user_id,membership_role,role_id) VALUES ($1,$2,'admin',NULL),($3,$4,'admin',NULL),($1,$5,'member',$6),($1,$7,'member',$6)",
+      [a, admin, b, otherAdmin, member, role, targetMember]
     );
     await db.query(
       "INSERT INTO whatsapp_config(id,account_id,phone_number_id,access_token) VALUES ($1,$2,'a','secret-a'),($3,$4,'b','secret-b')",
@@ -190,6 +192,18 @@ describe('RBAC cutover SQL', () => {
       target,
       JSON.stringify(payload),
     ]);
+  type AuditDetails = {
+    before?: {
+      overrides?: { permission_key: string; effect: string }[];
+      permissions?: string[];
+      line_ids?: string[];
+    };
+    after?: {
+      overrides?: { permission_key: string; effect: string }[];
+      permissions?: string[];
+      line_ids?: string[];
+    };
+  };
 
   it('creates pending profiles without organizations and returns an explicit pending context', async () => {
     const context = await as(invitee, () =>
@@ -257,6 +271,156 @@ describe('RBAC cutover SQL', () => {
       await fails(() => manage('role', member, { membership_role: 'admin' }));
     });
   });
+  it('keeps user-permission mutations Owner/Admin-only even when members.permissions is delegated', async () => {
+    await db.query(
+      "INSERT INTO member_permission_overrides(account_id,user_id,permission_key,effect) VALUES ($1,$2,'members.permissions','grant')",
+      [a, member]
+    );
+    await as(member, () =>
+      fails(() =>
+        manage('overrides', targetMember, {
+          overrides: [{ permission_key: 'contacts.delete', effect: 'grant' }],
+        })
+      )
+    );
+    await as(admin, () =>
+      manage('overrides', targetMember, {
+        overrides: [{ permission_key: 'contacts.delete', effect: 'grant' }],
+      })
+    );
+    expect(
+      (
+        await db.query(
+          'SELECT effect FROM member_permission_overrides WHERE account_id=$1 AND user_id=$2 AND permission_key=$3',
+          [a, targetMember, 'contacts.delete']
+        )
+      ).rows[0]
+    ).toEqual({ effect: 'grant' });
+  });
+
+  it('rejects direct cross-organization permission management calls', async () => {
+    await as(admin, () =>
+      fails(() =>
+        db.query('SELECT public.rbac_manage($1,$2,$3,$4::jsonb)', [
+          b,
+          'overrides',
+          otherAdmin,
+          JSON.stringify({ overrides: [] }),
+        ])
+      )
+    );
+  });
+
+  it('rejects stale replacement writes and audits before/after permission values', async () => {
+    const initial = [
+      { permission_key: 'contacts.delete', effect: 'grant' },
+      { permission_key: 'inbox.send', effect: 'grant' },
+    ];
+    await as(admin, () =>
+      manage('overrides', targetMember, { overrides: initial })
+    );
+    await as(admin, () =>
+      fails(
+        () =>
+          manage('overrides', targetMember, {
+            overrides: [],
+            expected_overrides: [],
+          }),
+        '40001'
+      )
+    );
+    await as(admin, () =>
+      manage('overrides', targetMember, {
+        overrides: [{ permission_key: 'inbox.send', effect: 'deny' }],
+        // Deliberately reversed: comparison is canonical, not client array order.
+        expected_overrides: [...initial].reverse(),
+      })
+    );
+    const logs = (
+      await db.query<{ details: AuditDetails }>(
+        "SELECT details FROM audit_log WHERE action='overrides'"
+      )
+    ).rows;
+    const log = logs.find(
+      (row) => row.details.after?.overrides?.[0]?.effect === 'deny'
+    );
+    expect(log).toBeDefined();
+    expect(log!.details.before?.overrides).toEqual(initial);
+    expect(log!.details.after?.overrides).toEqual([
+      { permission_key: 'inbox.send', effect: 'deny' },
+    ]);
+  });
+
+  it('rejects stale line-grant writes and audits line access changes', async () => {
+    await as(admin, () => manage('lines', targetMember, { line_ids: [line] }));
+    await as(admin, () =>
+      fails(
+        () =>
+          manage('lines', targetMember, {
+            line_ids: [],
+            expected_line_ids: [],
+          }),
+        '40001'
+      )
+    );
+    await as(admin, () =>
+      manage('lines', targetMember, {
+        line_ids: [],
+        expected_line_ids: [line],
+      })
+    );
+    const log = (
+      await db.query<{ details: AuditDetails }>(
+        "SELECT details FROM audit_log WHERE action='lines'"
+      )
+    ).rows;
+    const latestLog = log[log.length - 1];
+    expect(latestLog?.details.before?.line_ids).toEqual([line]);
+    expect(latestLog?.details.after?.line_ids).toEqual([]);
+  });
+
+  it('rejects stale custom-role writes and records role permission diffs', async () => {
+    const original = ['contacts.view', 'inbox.view'];
+    await as(admin, () =>
+      fails(
+        () =>
+          manage('save_role', role, {
+            name: 'Scoped member',
+            description: '',
+            permissions: ['contacts.view'],
+            expected_permissions: ['inbox.view'],
+          }),
+        '40001'
+      )
+    );
+    await as(admin, () =>
+      manage('save_role', role, {
+        name: 'Scoped member',
+        description: '',
+        permissions: ['contacts.view', 'inbox.view', 'inbox.send'],
+        expected_permissions: original,
+      })
+    );
+    const permissions = (
+      await db.query<{ permission_key: string }>(
+        'SELECT permission_key FROM role_permissions WHERE role_id=$1 ORDER BY permission_key',
+        [role]
+      )
+    ).rows.map((row) => row.permission_key);
+    expect(permissions).toEqual(['contacts.view', 'inbox.send', 'inbox.view']);
+    const log = (
+      await db.query<{ details: AuditDetails }>(
+        "SELECT details FROM audit_log WHERE action='save_role' ORDER BY created_at DESC LIMIT 1"
+      )
+    ).rows[0];
+    expect(log?.details.before?.permissions).toEqual(original);
+    expect(log?.details.after?.permissions).toEqual([
+      'contacts.view',
+      'inbox.send',
+      'inbox.view',
+    ]);
+  });
+
   it('audits every Platform read exactly once without exposing credentials', async () => {
     const result = await as(owner, () =>
       db.query<{ result: unknown }>("SELECT platform_read('lines',$1) result", [
@@ -310,6 +474,16 @@ describe('RBAC cutover SQL', () => {
         ])
       ).rows
     ).toHaveLength(1);
+    const membersRead = await as(admin, () =>
+      db.query<{ rbac_org_read: { user_id: string; role_id: string }[] }>(
+        "SELECT rbac_org_read('members', 200, 0)"
+      )
+    );
+    expect(membersRead.rows[0].rbac_org_read).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ user_id: invitee, role_id: role }),
+      ])
+    );
   });
   it('transfers ownership atomically and protects the Owner row from other changes', async () => {
     // member -> owner is impossible without a transfer; admin cannot transfer.

@@ -19,6 +19,7 @@ import { DealCard } from "./deal-card";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { usePermission } from "@/hooks/use-permission";
 import { formatCurrency } from "@/lib/currency";
 import { useTranslations } from "next-intl";
 
@@ -38,6 +39,8 @@ export function PipelineBoard({
   onEditDeal,
 }: PipelineBoardProps) {
   const { defaultCurrency } = useAuth();
+  const canCreateDeals = usePermission("deals.create");
+  const canEditDeals = usePermission("deals.edit");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
 
   const sortedStages = useMemo(
@@ -119,6 +122,8 @@ export function PipelineBoard({
               currency={defaultCurrency}
               onAddDeal={onAddDeal}
               onEditDeal={onEditDeal}
+              canCreateDeals={canCreateDeals}
+              canEditDeals={canEditDeals}
             />
           );
         })}
@@ -193,6 +198,8 @@ function StageColumn({
   currency,
   onAddDeal,
   onEditDeal,
+  canCreateDeals,
+  canEditDeals,
 }: {
   stage: PipelineStage;
   deals: Deal[];
@@ -200,6 +207,8 @@ function StageColumn({
   currency: string;
   onAddDeal: (stageId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  canCreateDeals: boolean;
+  canEditDeals: boolean;
 }) {
   const t = useTranslations("Pipelines.board");
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
@@ -248,6 +257,7 @@ function StageColumn({
               deal={deal}
               stage={stage}
               onEdit={onEditDeal}
+              canDrag={canEditDeals}
             />
           ))
         )}
@@ -257,6 +267,8 @@ function StageColumn({
         variant="ghost"
         size="sm"
         onClick={() => onAddDeal(stage.id)}
+        disabled={!canCreateDeals}
+        title={canCreateDeals ? undefined : 'You do not have permission to create deals'}
         className="mt-3 w-full justify-start border border-dashed border-border bg-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
       >
         <Plus className="mr-1 h-3 w-3" />
@@ -270,13 +282,16 @@ function DraggableDealCard({
   deal,
   stage,
   onEdit,
+  canDrag,
 }: {
   deal: Deal;
   stage: PipelineStage;
   onEdit: (deal: Deal) => void;
+  canDrag: boolean;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: deal.id,
+    disabled: !canDrag,
   });
 
   return (
@@ -284,7 +299,7 @@ function DraggableDealCard({
       ref={setNodeRef}
       {...listeners}
       {...attributes}
-      style={{ opacity: isDragging ? 0.3 : 1, touchAction: "none" }}
+      style={{ opacity: isDragging ? 0.3 : 1, touchAction: canDrag ? "none" : "auto" }}
     >
       <DealCard deal={deal} stage={stage} onEdit={onEdit} />
     </div>

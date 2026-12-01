@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
+import { usePermission } from "@/hooks/use-permission";
 import { CURRENCIES } from "@/lib/currency";
 import type {
   Contact,
@@ -57,6 +58,10 @@ export function DealForm({
   const t = useTranslations("Pipelines.form");
   const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
+  const canCreateDeals = usePermission("deals.create");
+  const canEditDeals = usePermission("deals.edit");
+  const canDeleteDeals = usePermission("deals.delete");
+  const canWriteDeal = deal ? canEditDeals : canCreateDeals;
   const { selectedId: whatsappConfigId } = useWhatsAppNumber();
 
   const [title, setTitle] = useState("");
@@ -154,6 +159,7 @@ export function DealForm({
   }, [open, contactId, supabase]);
 
   async function handleSave() {
+    if (!canWriteDeal) return;
     if (!title.trim() || !contactId || !stageId) {
       toast.error(t("toastRequired"));
       return;
@@ -214,7 +220,7 @@ export function DealForm({
   }
 
   async function handleStatusChange(status: DealStatus) {
-    if (!deal) return;
+    if (!deal || !canEditDeals) return;
     setStatusAction(status);
     const { error } = await supabase
       .from("deals")
@@ -233,7 +239,7 @@ export function DealForm({
   }
 
   async function handleDelete() {
-    if (!deal) return;
+    if (!deal || !canDeleteDeals) return;
     setDeleting(true);
     const { error } = await supabase.from("deals").delete().eq("id", deal.id);
     setDeleting(false);
@@ -260,7 +266,8 @@ export function DealForm({
             </SheetTitle>
           </SheetHeader>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto p-4">
+            <fieldset disabled={!canWriteDeal} className="space-y-4 disabled:opacity-80">
             <div className="grid gap-2">
               <Label className="text-muted-foreground">{t("title")}</Label>
               <Input
@@ -428,6 +435,7 @@ export function DealForm({
                 )}
               </div>
             )}
+            </fieldset>
           </div>
 
           <div className="border-t border-border/50 bg-popover/80 p-4">
@@ -441,14 +449,14 @@ export function DealForm({
               </Button>
               <Button
                 onClick={handleSave}
-                disabled={saving || !title.trim() || !contactId || !stageId}
+                disabled={saving || !canWriteDeal || !title.trim() || !contactId || !stageId}
                 className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
               >
                 {saving ? t("saving") : deal ? t("saveChanges") : t("createDeal")}
               </Button>
             </div>
 
-            {deal &&
+            {deal && canDeleteDeals &&
               (confirmDelete ? (
                 <div className="mt-3 flex items-center justify-between gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs">
                   <span className="text-red-300">{t("deletePrompt")}</span>

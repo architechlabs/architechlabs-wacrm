@@ -65,7 +65,7 @@ export function rpcResult(
       ? 403
       : ['22023', '22P02', '23514', '23502'].includes(error.code)
         ? 400
-        : ['23505', '23503', '23001'].includes(error.code)
+        : ['23505', '23503', '23001', '40001'].includes(error.code)
           ? 409
           : 500;
   const message =
@@ -74,7 +74,9 @@ export function rpcResult(
       : status === 400
         ? 'Invalid access change'
         : status === 409
-          ? 'This change conflicts with an existing assignment'
+          ? error.code === '40001'
+            ? error.message
+            : 'This change conflicts with an existing assignment'
           : 'Access operation failed';
   return NextResponse.json({ error: message }, { status });
 }

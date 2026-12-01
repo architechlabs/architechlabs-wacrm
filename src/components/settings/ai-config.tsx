@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Loader2, Sparkles, CheckCircle2, Trash2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
-import { canEditSettings } from '@/lib/auth/roles';
+import { usePermission } from '@/hooks/use-permission';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -49,8 +49,8 @@ const KEY_PLACEHOLDER: Record<AiProvider, string> = {
 };
 
 export function AiConfig() {
-  const { accountId, accountRole, profileLoading } = useAuth();
-  const canEdit = accountRole ? canEditSettings(accountRole) : false;
+  const { accountId, profileLoading } = useAuth();
+  const canEdit = usePermission('ai.configure');
   const t = useTranslations('Settings.aiConfig');
 
   const [loading, setLoading] = useState(true);

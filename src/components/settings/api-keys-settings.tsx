@@ -4,9 +4,9 @@
 // ApiKeysSettings — Settings → API keys
 //
 // Manage the credentials that authenticate the public REST API
-// (`/api/v1/*`). Any member sees the roster (read-only); admin+ can
-// mint and revoke (gated by <RequireRole min="admin"> here and the
-// admin-only API routes + RLS on the server).
+// (`/api/v1/*`). Any member sees the roster (read-only); holders of
+// api_keys.manage can mint and revoke (gated here and by the API routes
+// + RLS on the server).
 //
 // One-time reveal: a freshly-minted key's plaintext is shown ONCE in
 // the creation dialog. After it closes, only the prefix remains —
@@ -33,8 +33,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { RequireRole } from '@/components/auth/require-role';
-import { useAuth } from '@/hooks/use-auth';
+import { usePermission } from '@/hooks/use-permission';
 import {
   API_SCOPES,
   SCOPE_DESCRIPTIONS,
@@ -70,7 +69,7 @@ function keyStatus(k: ApiKey): 'active' | 'revoked' | 'expired' {
 }
 
 export function ApiKeysSettings() {
-  const { canEditSettings } = useAuth();
+  const canManageApiKeys = usePermission('api_keys.manage');
   const t = useTranslations('Settings.apiKeys');
 
   const [keys, setKeys] = useState<ApiKey[]>([]);
@@ -145,12 +144,12 @@ export function ApiKeysSettings() {
           })
         }
         action={
-          <RequireRole min="admin">
+          canManageApiKeys ? (
             <Button onClick={() => setCreateOpen(true)}>
               <Plus className="size-4" />
               {t('newApiKey')}
             </Button>
-          </RequireRole>
+          ) : null
         }
       />
 
@@ -161,7 +160,7 @@ export function ApiKeysSettings() {
             <p className="text-muted-foreground mt-2 text-sm">
               {t('noApiKeys')}
             </p>
-            {canEditSettings ? (
+            {canManageApiKeys ? (
               <p className="text-muted-foreground mt-1 text-xs">
                 {t.rich('createOneHint', {
                   bold: (chunks: React.ReactNode) => (
@@ -241,23 +240,21 @@ export function ApiKeysSettings() {
                       </p>
                     </div>
 
-                    {status === 'active' && (
-                      <RequireRole min="admin">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleRevoke(k)}
-                          disabled={revoking === k.id}
-                          className="self-start border-red-500/40 bg-red-500/10 text-red-300 hover:border-red-500/60 hover:bg-red-500/20 hover:text-red-200 sm:self-auto"
-                        >
-                          {revoking === k.id ? (
-                            <Loader2 className="size-4 animate-spin" />
-                          ) : (
-                            <Trash2 className="size-4" />
-                          )}
-                          {t('revoke')}
-                        </Button>
-                      </RequireRole>
+                    {status === 'active' && canManageApiKeys && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleRevoke(k)}
+                        disabled={revoking === k.id}
+                        className="self-start border-red-500/40 bg-red-500/10 text-red-300 hover:border-red-500/60 hover:bg-red-500/20 hover:text-red-200 sm:self-auto"
+                      >
+                        {revoking === k.id ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="size-4" />
+                        )}
+                        {t('revoke')}
+                      </Button>
                     )}
                   </li>
                 );
