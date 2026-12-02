@@ -61,13 +61,14 @@ function SignupPageInner() {
 
     setLoading(true);
 
-    // If we have an invite token, point Supabase's verification
-    // email back at the join page so the user can accept after
-    // verifying. Without a token, Supabase uses its default
-    // redirect (the app root).
-    const emailRedirectTo = inviteToken
-      ? `${window.location.origin}/join/${encodeURIComponent(inviteToken)}`
-      : undefined;
+    // The verification email must always round-trip through
+    // /auth/callback so the `code` is exchanged for a session —
+    // landing anywhere else strands the user signed-out with a
+    // dead code. The callback itself reads `invite` and forwards
+    // to /join/<token> or /dashboard after the exchange.
+    const emailRedirectTo = `${window.location.origin}/auth/callback${
+      inviteToken ? `?invite=${encodeURIComponent(inviteToken)}` : ''
+    }`;
 
     const { error } = await supabase.auth.signUp({
       email,
@@ -76,7 +77,7 @@ function SignupPageInner() {
         data: {
           full_name: fullName,
         },
-        ...(emailRedirectTo ? { emailRedirectTo } : {}),
+        emailRedirectTo,
       },
     });
 

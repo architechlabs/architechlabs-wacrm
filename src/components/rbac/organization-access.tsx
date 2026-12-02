@@ -709,7 +709,7 @@ export function OrganizationAccess() {
                 </select>
               </label>
               {linePicker(invitationLines, setInvitationLines)}
-              <Button disabled={busy}>Create seven-day invitation</Button>
+              <Button type="submit" disabled={busy}>Create seven-day invitation</Button>
             </form>
           )}
           {inviteUrl && (
