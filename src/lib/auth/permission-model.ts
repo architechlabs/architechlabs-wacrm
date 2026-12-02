@@ -6,6 +6,13 @@ import type { AccountRole } from './roles';
 
 export interface RbacSession {
   isPlatformOwner: boolean;
+  /**
+   * True when the membership/account below are synthesized from the
+   * Platform Owner's active workspace (migration 075) rather than a real
+   * membership row. Optional because pre-075 RPC responses lack the key;
+   * undefined reads as false, which is the correct legacy behavior.
+   */
+  impersonating?: boolean;
   membership: {
     account_id: string;
     user_id: string;
@@ -17,7 +24,7 @@ export interface RbacSession {
   account: {
     id: string;
     name: string;
-    owner_user_id: string;
+    owner_user_id: string | null;
     status: 'active' | 'suspended';
     default_currency: string;
   } | null;
@@ -28,8 +35,11 @@ export function isActiveSession(session: RbacSession | null): boolean {
   return (
     !!session &&
     session.membership?.status === 'active' &&
-    session.account?.status === 'active' &&
-    session.membership.account_id === session.account.id
+    // An impersonating Platform Owner stays operational inside suspended
+    // organizations — inspection and remediation are the point of the
+    // workspace. Real memberships keep the hard suspension block.
+    (session.account?.status === 'active' || !!session.impersonating) &&
+    session.membership.account_id === session.account?.id
   );
 }
 

@@ -125,11 +125,15 @@ export async function getCurrentAccount(): Promise<AccountContext> {
   if (error || !data)
     throw new ForbiddenError('Could not load account context');
   const access = data as RbacSession;
-  if (access.isPlatformOwner)
+  // A Platform Owner without an active workspace has no tenant access at
+  // all. Inside a workspace the synthesized membership is a legitimate
+  // context: the owner may operate the organization, including suspended
+  // ones (inspection and remediation are the point of entering).
+  if (access.isPlatformOwner && !access.impersonating)
     throw new ForbiddenError('Use the Platform console');
   if (!access.membership || !access.account)
     throw new ForbiddenError('Waiting for an organization invitation');
-  if (access.account.status !== 'active')
+  if (access.account.status !== 'active' && !access.impersonating)
     throw new ForbiddenError('Organization is suspended');
   if (access.membership.status !== 'active')
     throw new ForbiddenError('Membership is deactivated');

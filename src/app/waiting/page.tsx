@@ -13,7 +13,9 @@ export default async function WaitingPage() {
     if (error instanceof UnauthorizedError) redirect('/login');
     throw error;
   });
-  if (access.isPlatformOwner) redirect('/platform');
+  // Membership first: an impersonating Platform Owner carries a synthesized
+  // workspace membership and belongs in the dashboard, not the console.
   if (access.membership) redirect('/dashboard');
+  if (access.isPlatformOwner) redirect('/platform');
   return <PendingMembership />;
 }

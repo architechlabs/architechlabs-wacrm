@@ -483,9 +483,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ? 'loading'
     : profileLoading
       ? 'loading'
-      : access?.isPlatformOwner
+      : access?.isPlatformOwner && !access?.impersonating
         ? 'platform'
-        : access?.account?.status === 'suspended'
+        : access?.account?.status === 'suspended' && !access?.impersonating
           ? 'suspended'
           : access?.membership?.status === 'deactivated'
             ? 'deactivated'

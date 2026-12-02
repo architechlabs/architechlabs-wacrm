@@ -11,6 +11,7 @@ const resources = [
   'pending',
   'roles',
   'lines',
+  'invitations',
   'registry',
   'settings',
   'audit',
@@ -29,6 +30,8 @@ export function PlatformConsole() {
   const [revision, setRevision] = useState(0);
   const [name, setName] = useState('');
   const [target, setTarget] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteUrl, setInviteUrl] = useState('');
   const [notice, setNotice] = useState('');
   const [setting, setSetting] = useState('maintenance_notice');
   const [key, setKey] = useState('');
@@ -91,6 +94,7 @@ export function PlatformConsole() {
         window.location.assign('/login');
         return;
       }
+      if (body.url) setInviteUrl(body.url);
       setRevision((value) => value + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Platform operation failed');
@@ -176,35 +180,102 @@ export function PlatformConsole() {
         </p>
       )}
       {resource === 'organizations' && (
-        <form
-          className="bg-card grid gap-3 rounded-xl border p-4 sm:grid-cols-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void mutate('create_organization', null, target, { name });
-          }}
-        >
-          <label className="text-sm">
-            Organization name
-            <Input
-              required
-              maxLength={80}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <label className="text-sm">
-            Initial Admin user ID
-            <Input
-              required
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              placeholder="Pending user's UUID"
-            />
-          </label>
-          <Button className="self-end" disabled={busy}>
-            Create organization
-          </Button>
-        </form>
+        <div className="space-y-3">
+          <form
+            className="bg-card grid gap-3 rounded-xl border p-4 sm:grid-cols-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setInviteUrl('');
+              void mutate('invite_organization', null, null, {
+                name,
+                email: inviteEmail,
+              });
+            }}
+          >
+            <label className="text-sm">
+              Organization name
+              <Input
+                required
+                maxLength={80}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label className="text-sm">
+              Client owner email
+              <Input
+                required
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="owner@client.com"
+              />
+            </label>
+            <Button type="submit" className="self-end" disabled={busy}>
+              Create &amp; invite owner
+            </Button>
+          </form>
+          {inviteUrl && (
+            <div className="rounded-xl border border-green-600/40 bg-green-500/10 p-4 text-sm">
+              <p className="font-medium">
+                Invitation created — send this one-time link to the client
+                owner. It is shown once and expires in 7 days.
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <code className="bg-background max-w-full overflow-x-auto rounded border px-2 py-1 text-xs break-all">
+                  {inviteUrl}
+                </code>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void navigator.clipboard.writeText(inviteUrl)}
+                >
+                  Copy
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setInviteUrl('')}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          )}
+          <details className="text-muted-foreground text-sm">
+            <summary className="cursor-pointer">
+              Legacy: create with an existing pending user UUID
+            </summary>
+            <form
+              className="mt-2 grid gap-3 rounded-xl border p-4 sm:grid-cols-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void mutate('create_organization', null, target, { name });
+              }}
+            >
+              <label className="text-sm">
+                Organization name
+                <Input
+                  maxLength={80}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+              <label className="text-sm">
+                Initial Owner user ID
+                <Input
+                  required
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  placeholder="Pending user's UUID"
+                />
+              </label>
+              <Button type="submit" className="self-end" disabled={busy} variant="outline">
+                Create directly
+              </Button>
+            </form>
+          </details>
+        </div>
       )}
       {resource === 'members' && (
         <form
@@ -224,7 +295,7 @@ export function PlatformConsole() {
               placeholder="Pending or same-organization user UUID"
             />
           </label>
-          <Button disabled={busy || !account}>Appoint Org Admin</Button>
+          <Button type="submit" disabled={busy || !account}>Appoint Org Admin</Button>
         </form>
       )}
       {resource === 'registry' && (
@@ -288,7 +359,7 @@ export function PlatformConsole() {
             Delegable
           </label>
           <div>
-            <Button disabled={busy}>Save permission definition</Button>
+            <Button type="submit" disabled={busy}>Save permission definition</Button>
           </div>
         </form>
       )}
@@ -320,7 +391,7 @@ export function PlatformConsole() {
             maxLength={2000}
             onChange={(e) => setNotice(e.target.value)}
           />
-          <Button disabled={busy}>Save global setting</Button>
+          <Button type="submit" disabled={busy}>Save global setting</Button>
         </form>
       )}
       <div className="overflow-x-auto rounded-xl border">
@@ -333,7 +404,7 @@ export function PlatformConsole() {
                   {column.replaceAll('_', ' ')}
                 </th>
               ))}
-              {['organizations', 'members'].includes(resource) && (
+              {['organizations', 'members', 'lines'].includes(resource) && (
                 <th className="p-3">Action</th>
               )}
             </tr>
@@ -351,23 +422,87 @@ export function PlatformConsole() {
                 ))}
                 {resource === 'organizations' && (
                   <td className="p-3">
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `${row.status === 'active' ? 'Suspend' : 'Reactivate'} ${row.name}?`
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        disabled={busy}
+                        onClick={async () => {
+                          setError('');
+                          const response = await fetch(
+                            '/api/platform/workspace',
+                            {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ account_id: row.id }),
+                            }
+                          );
+                          if (response.ok) {
+                            window.location.assign('/dashboard');
+                          } else {
+                            const body = await response.json().catch(() => ({}));
+                            setError(body.error || 'Could not enter workspace');
+                          }
+                        }}
+                      >
+                        Enter workspace
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `${row.status === 'active' ? 'Suspend' : 'Reactivate'} ${row.name}?`
+                            )
                           )
-                        )
-                          void mutate('status', String(row.id), null, {
-                            status:
-                              row.status === 'active' ? 'suspended' : 'active',
-                          });
-                      }}
-                    >
-                      {row.status === 'active' ? 'Suspend' : 'Reactivate'}
-                    </Button>
+                            void mutate('status', String(row.id), null, {
+                              status:
+                                row.status === 'active' ? 'suspended' : 'active',
+                            });
+                        }}
+                      >
+                        {row.status === 'active' ? 'Suspend' : 'Reactivate'}
+                      </Button>
+                    </div>
+                  </td>
+                )}
+                {resource === 'lines' && (
+                  <td className="p-3">
+                    {row.status === 'disconnected' ? (
+                      'Disconnected'
+                    ) : (
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={async () => {
+                          if (
+                            !window.confirm(
+                              `Disconnect ${row.display_phone_number || row.phone_number_id} from this organization? In-use lines are marked disconnected; unused lines are removed.`
+                            )
+                          )
+                            return;
+                          setError('');
+                          const response = await fetch(
+                            '/api/platform/lines/disconnect',
+                            {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                account_id: row.account_id,
+                                config_id: row.id,
+                              }),
+                            }
+                          );
+                          if (response.ok) {
+                            setRevision((value) => value + 1);
+                          } else {
+                            const body = await response.json().catch(() => ({}));
+                            setError(body.error || 'Disconnect failed');
+                          }
+                        }}
+                      >
+                        Disconnect
+                      </Button>
+                    )}
                   </td>
                 )}
                 {resource === 'members' && (

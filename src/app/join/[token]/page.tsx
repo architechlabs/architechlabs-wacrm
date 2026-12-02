@@ -56,7 +56,9 @@ import { createClient } from '@/lib/supabase/client';
 interface PeekOk {
   ok: true;
   account_name: string;
-  role: 'admin' | 'agent' | 'viewer' | 'member';
+  // 'owner' is the platform bootstrap invitation shape (migration 076):
+  // the invitee becomes the organization's first Owner at redemption.
+  role: 'admin' | 'agent' | 'viewer' | 'member' | 'owner';
   role_name?: string;
   expires_at: string;
 }
@@ -71,6 +73,7 @@ const ROLE_LABEL: Record<PeekOk['role'], string> = {
   agent: 'Agent',
   viewer: 'Viewer',
   member: 'Member',
+  owner: 'Owner',
 };
 
 const FAIL_COPY: Record<PeekFail['reason'], { title: string; body: string }> = {

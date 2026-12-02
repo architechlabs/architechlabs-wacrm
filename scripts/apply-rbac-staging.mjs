@@ -43,8 +43,11 @@ const files = fs
   .filter((f) => /^\d{3}_.*\.sql$/.test(f))
   .sort();
 
-if (files.length !== 72 || !files[files.length - 1].startsWith('073_')) {
-  console.error(`Expected 72 migrations ending at 073, found ${files.length}.`);
+// Operator-maintained chain guard: update both values whenever migrations are
+// added. The hard expectation protects against applying a partial checkout —
+// a missing migration file mid-chain would silently corrupt the rehearsal.
+if (files.length !== 75 || !files[files.length - 1].startsWith('076_')) {
+  console.error(`Expected 75 migrations ending at 076, found ${files.length}.`);
   process.exit(1);
 }
 
