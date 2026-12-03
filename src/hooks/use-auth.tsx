@@ -1,4 +1,4 @@
-"use client";
+'use client';
 
 import {
   createContext,
@@ -9,19 +9,18 @@ import {
   useMemo,
   useRef,
   type ReactNode,
-} from "react";
-import { createClient } from "@/lib/supabase/client";
-import type { User } from "@supabase/supabase-js";
-import { DEFAULT_CURRENCY } from "@/lib/currency";
+} from 'react';
+import { createClient } from '@/lib/supabase/client';
+import type { User } from '@supabase/supabase-js';
+import { DEFAULT_CURRENCY } from '@/lib/currency';
+import type { AccountRole } from '@/lib/auth/roles';
+import { ProfileInitializationCoordinator } from '@/lib/auth/profile-initialization';
+import { readWithTimeout } from '@/lib/http/read-with-timeout';
 import {
-  canEditSettings as canEditSettingsFor,
-  canManageMembers as canManageMembersFor,
-  canSendMessages as canSendMessagesFor,
-  isAccountRole,
-  type AccountRole,
-} from "@/lib/auth/roles";
-import { ProfileInitializationCoordinator } from "@/lib/auth/profile-initialization";
-import { readWithTimeout } from "@/lib/http/read-with-timeout";
+  hasSessionPermission,
+  legacyRoleFor,
+  type RbacSession,
+} from '@/lib/auth/permission-model';
 
 interface Profile {
   id: string;
@@ -58,15 +57,21 @@ interface AccountSummary {
  */
 export type AccountStatus =
   /** Profile row still in flight. */
-  | "loading"
+  | 'loading'
   /** Account + role resolved; normal operation. */
-  | "ready"
+  | 'ready'
+  | 'pending'
+  | 'platform'
+  | 'suspended'
+  | 'deactivated'
   /** Signed in, but no profile row / no account / no role on it. */
-  | "unlinked"
+  | 'unlinked'
   /** The profile lookup itself failed after retrying. */
-  | "error";
+  | 'error';
 
 interface AuthContextValue {
+  access: RbacSession | null;
+  isPlatformOwner: boolean;
   user: User | null;
   profile: Profile | null;
   /**
@@ -162,6 +167,7 @@ interface ProfileRow {
  * component, avoiding internal lock contention in the Supabase client.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [access, setAccess] = useState<RbacSession | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [account, setAccount] = useState<AccountSummary | null>(null);
@@ -180,152 +186,175 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastInitializedUserIdRef = useRef<string | null>(null);
   const authEventVersionRef = useRef(0);
   const [profileInitialization] = useState(
-    () => new ProfileInitializationCoordinator(),
+    () => new ProfileInitializationCoordinator()
   );
 
   // Shared across init, auth-state-change listener, and the exposed
   // refreshProfile() callback. Reads the current session's user id and
   // pulls the matching profile row along with its account summary.
-  const fetchProfile = useCallback(async (userId: string) => {
-    if (!profileInitialization.isActive(userId)) return;
-    setProfileLoading(true);
-    setStatusDetail(null);
-    await profileInitialization.run(userId, async (isCurrent) => {
-      const supabase = createClient();
-      try {
-      let data: ProfileRow | null = null;
-      for (let attempt = 1; ; attempt++) {
-        const result = await readWithTimeout(signal => supabase
-          .from("profiles")
-          .select(
-            "id, full_name, email, avatar_url, role, beta_features, account_id, account_role",
-          )
-          .eq("user_id", userId)
-          .abortSignal(signal)
-          .maybeSingle());
+  const fetchProfile = useCallback(
+    async (userId: string) => {
+      if (!profileInitialization.isActive(userId)) return;
+      setProfileLoading(true);
+      setStatusDetail(null);
+      await profileInitialization.run(
+        userId,
+        async (isCurrent) => {
+          const supabase = createClient();
+          try {
+            let data: ProfileRow | null = null;
+            for (let attempt = 1; ; attempt++) {
+              const result = await readWithTimeout((signal) =>
+                supabase
+                  .from('profiles')
+                  .select(
+                    'id, full_name, email, avatar_url, beta_features, account_id'
+                  )
+                  .eq('user_id', userId)
+                  .abortSignal(signal)
+                  .maybeSingle()
+              );
 
-        if (!result.error) {
-          data = result.data;
-          break;
-        }
+              if (!result.error) {
+                data = result.data as ProfileRow | null;
+                break;
+              }
 
-        const error = result.error;
-        console.error("[AuthProvider] fetchProfile error:", {
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-          code: error.code,
-        });
-        // One hiccup here used to lock the session read-only for good:
-        // the profile stayed null, so every `useCan` gate answered
-        // false and no page offered a way to recover (issue #471).
-        // Retry, then hand the reason to the UI.
-        if (attempt < PROFILE_FETCH_ATTEMPTS) {
-          await sleep(PROFILE_FETCH_RETRY_MS);
-          continue;
-        }
-        if (isCurrent()) {
-          lastInitializedUserIdRef.current = null;
-          setStatusDetail(error.message);
-        }
-        return;
-      }
+              const error = result.error;
+              console.error('[AuthProvider] fetchProfile error:', {
+                message: error.message,
+                details: error.details,
+                hint: error.hint,
+                code: error.code,
+              });
+              // One hiccup here used to lock the session read-only for good:
+              // the profile stayed null, so every `useCan` gate answered
+              // false and no page offered a way to recover (issue #471).
+              // Retry, then hand the reason to the UI.
+              if (attempt < PROFILE_FETCH_ATTEMPTS) {
+                await sleep(PROFILE_FETCH_RETRY_MS);
+                continue;
+              }
+              if (isCurrent()) {
+                lastInitializedUserIdRef.current = null;
+                setStatusDetail(error.message);
+              }
+              return;
+            }
 
-      if (data) {
-        // Load the account with a plain lookup by id instead of an
-        // embedded FK join. The embed (`account:accounts!inner(...)`)
-        // forces PostgREST to resolve the profiles.account_id →
-        // accounts.id relationship from its schema cache; a stale cache
-        // (common right after a migration adds the FK) makes it fail
-        // hard with PGRST200 and blanks the whole profile — the user
-        // then loses account context everywhere (issue #294). A point
-        // lookup by id needs no relationship inference, so the profile
-        // (with account_id / account_role) still resolves even if the
-        // account name lookup itself can't.
-        let accountRow: AccountSummary | null = null;
-        if (data.account_id) {
-          const { data: account, error: accountErr } = await readWithTimeout(signal => supabase
-            .from("accounts")
-            // default_currency added in migration 021; narrowed to the
-            // USD fallback below for older schemas where it reads null.
-            .select("id, name, default_currency")
-            .eq("id", data.account_id)
-            .abortSignal(signal)
-            .maybeSingle()).catch(() => ({
-              data: null,
-              error: { message: 'Account summary could not be loaded', details: '', hint: '', code: 'READ_FAILED' },
-            }));
-          if (accountErr) {
-            console.error("[AuthProvider] fetchAccount error:", {
-              message: accountErr.message,
-              details: accountErr.details,
-              hint: accountErr.hint,
-              code: accountErr.code,
-            });
-          } else if (account) {
-            accountRow = {
-              id: account.id,
-              name: account.name,
-              default_currency: account.default_currency ?? DEFAULT_CURRENCY,
-            };
+            if (data) {
+              const resolved = await readWithTimeout((signal) =>
+                supabase.rpc('get_rbac_context').abortSignal(signal)
+              );
+              if (resolved.error || !resolved.data)
+                throw new Error('Could not load access');
+              const sessionAccess = resolved.data as RbacSession;
+              // Load the account with a plain lookup by id instead of an
+              // embedded FK join. The embed (`account:accounts!inner(...)`)
+              // forces PostgREST to resolve the profiles.account_id →
+              // accounts.id relationship from its schema cache; a stale cache
+              // (common right after a migration adds the FK) makes it fail
+              // hard with PGRST200 and blanks the whole profile — the user
+              // then loses account context everywhere (issue #294). A point
+              // lookup by id needs no relationship inference, so the profile
+              // (with account_id / account_role) still resolves even if the
+              // account name lookup itself can't.
+              let accountRow: AccountSummary | null = null;
+              if (sessionAccess.account) {
+                const { data: account, error: accountErr } =
+                  await readWithTimeout((signal) =>
+                    supabase
+                      .from('accounts')
+                      // default_currency added in migration 021; narrowed to the
+                      // USD fallback below for older schemas where it reads null.
+                      .select('id, name, default_currency')
+                      .eq('id', sessionAccess.account!.id)
+                      .abortSignal(signal)
+                      .maybeSingle()
+                  ).catch(() => ({
+                    data: null,
+                    error: {
+                      message: 'Account summary could not be loaded',
+                      details: '',
+                      hint: '',
+                      code: 'READ_FAILED',
+                    },
+                  }));
+                if (accountErr) {
+                  console.error('[AuthProvider] fetchAccount error:', {
+                    message: accountErr.message,
+                    details: accountErr.details,
+                    hint: accountErr.hint,
+                    code: accountErr.code,
+                  });
+                } else if (account) {
+                  accountRow = {
+                    id: account.id,
+                    name: account.name,
+                    default_currency:
+                      account.default_currency ?? DEFAULT_CURRENCY,
+                  };
+                }
+              }
+
+              // Narrow the DB enum into our AccountRole union. The DB
+              // constraint should make this unconditional, but a future
+              // migration that broadens the enum without updating TS would
+              // otherwise crash here — fall back to null and let UI gates
+              // treat the caller as least-privileged.
+              const accountRole = legacyRoleFor(sessionAccess);
+
+              if (!isCurrent()) return;
+              lastInitializedUserIdRef.current = userId;
+              setAccess(sessionAccess);
+              setProfile({
+                id: data.id,
+                full_name: data.full_name,
+                email: data.email,
+                avatar_url: data.avatar_url,
+                role: null,
+                // `beta_features` is `NOT NULL DEFAULT ARRAY[]` in the DB, but
+                // narrow defensively in case the column hasn't been migrated yet
+                // (older deployments running 011 lazily) — `null` reads as no
+                // opt-ins, which is the safe default for any future beta gate.
+                beta_features: data.beta_features ?? [],
+                account_id: sessionAccess.membership?.account_id ?? null,
+                account_role: accountRole,
+              });
+              setAccount(accountRow);
+              if (!sessionAccess.membership && !sessionAccess.isPlatformOwner) {
+                // The row exists but carries no tenancy. Migration 017 made
+                // both columns NOT NULL for new signups, so this is a user
+                // whose bootstrap didn't complete (handle_new_user swallows a
+                // failure as a WARNING) or one predating that migration.
+                // Every insert and update they attempt will be denied by RLS.
+                setStatusDetail('Waiting for an organization invitation');
+              }
+            } else {
+              if (isCurrent()) {
+                setAccess(null);
+                lastInitializedUserIdRef.current = null;
+                setStatusDetail('no profiles row for the signed-in user');
+              }
+            }
+          } catch (err) {
+            console.error('[AuthProvider] fetchProfile threw:', err);
+            if (isCurrent()) {
+              setAccess(null);
+              lastInitializedUserIdRef.current = null;
+              setStatusDetail(
+                err instanceof Error ? err.message : 'profile fetch failed'
+              );
+            }
+          } finally {
+            if (isCurrent()) setProfileLoading(false);
           }
-        }
-
-        // Narrow the DB enum into our AccountRole union. The DB
-        // constraint should make this unconditional, but a future
-        // migration that broadens the enum without updating TS would
-        // otherwise crash here — fall back to null and let UI gates
-        // treat the caller as least-privileged.
-        const accountRole = isAccountRole(data.account_role)
-          ? data.account_role
-          : null;
-
-        if (!isCurrent()) return;
-        lastInitializedUserIdRef.current = userId;
-        setProfile({
-          id: data.id,
-          full_name: data.full_name,
-          email: data.email,
-          avatar_url: data.avatar_url,
-          role: data.role,
-          // `beta_features` is `NOT NULL DEFAULT ARRAY[]` in the DB, but
-          // narrow defensively in case the column hasn't been migrated yet
-          // (older deployments running 011 lazily) — `null` reads as no
-          // opt-ins, which is the safe default for any future beta gate.
-          beta_features: data.beta_features ?? [],
-          account_id: data.account_id ?? null,
-          account_role: accountRole,
-        });
-        setAccount(accountRow);
-        if (!data.account_id || !accountRole) {
-          // The row exists but carries no tenancy. Migration 017 made
-          // both columns NOT NULL for new signups, so this is a user
-          // whose bootstrap didn't complete (handle_new_user swallows a
-          // failure as a WARNING) or one predating that migration.
-          // Every insert and update they attempt will be denied by RLS.
-          setStatusDetail(
-            `profile ${data.id} has no ${!data.account_id ? "account_id" : "account_role"}`,
-          );
-        }
-      } else {
-        if (isCurrent()) {
-          lastInitializedUserIdRef.current = null;
-          setStatusDetail("no profiles row for the signed-in user");
-        }
-      }
-      } catch (err) {
-        console.error("[AuthProvider] fetchProfile threw:", err);
-        if (isCurrent()) {
-          lastInitializedUserIdRef.current = null;
-          setStatusDetail(
-            err instanceof Error ? err.message : "profile fetch failed",
-          );
-        }
-      } finally {
-        if (isCurrent()) setProfileLoading(false);
-      }
-    }, () => {});
-  }, [profileInitialization]);
+        },
+        () => {}
+      );
+    },
+    [profileInitialization]
+  );
 
   const applyAuthUser = useCallback(
     (currentUser: User | null) => {
@@ -337,6 +366,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         lastInitializedUserIdRef.current = null;
         setProfile(null);
         setAccount(null);
+        setAccess(null);
         setStatusDetail(null);
         setProfileLoading(false);
       } else {
@@ -344,6 +374,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           lastInitializedUserIdRef.current = null;
           setProfile(null);
           setAccount(null);
+          setAccess(null);
         }
         if (currentUser.id !== lastInitializedUserIdRef.current) {
           void fetchProfile(currentUser.id);
@@ -352,7 +383,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setLoading(false);
     },
-    [fetchProfile, profileInitialization],
+    [fetchProfile, profileInitialization]
   );
 
   useEffect(() => {
@@ -361,7 +392,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const safetyTimer = setTimeout(() => {
       if (mounted) {
-        console.warn("[AuthProvider] getSession() timed out after 3s");
+        console.warn('[AuthProvider] getSession() timed out after 3s');
         setLoading(false);
         setProfileLoading(false);
       }
@@ -375,14 +406,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           error,
         } = await supabase.auth.getSession();
 
-        if (error) console.error("[AuthProvider] getSession error:", error.message);
+        if (error)
+          console.error('[AuthProvider] getSession error:', error.message);
 
         if (!mounted || eventVersionAtStart !== authEventVersionRef.current)
           return;
         const currentUser = session?.user ?? null;
         applyAuthUser(currentUser);
       } catch (err) {
-        console.error("[AuthProvider] init threw:", err);
+        console.error('[AuthProvider] init threw:', err);
       } finally {
         if (mounted) setLoading(false);
         clearTimeout(safetyTimer);
@@ -417,7 +449,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setProfile(null);
     setAccount(null);
-    window.location.href = "/login";
+    setAccess(null);
+    window.location.href = '/login';
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -434,31 +467,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {
       accountRole: role,
       accountId: profile?.account_id ?? null,
-      isOwner: role === "owner",
-      isAdmin: role === "admin",
-      isAgent: role === "agent",
-      isViewer: role === "viewer",
-      canManageMembers: role ? canManageMembersFor(role) : false,
-      canEditSettings: role ? canEditSettingsFor(role) : false,
-      canSendMessages: role ? canSendMessagesFor(role) : false,
+      isOwner: role === 'owner',
+      isAdmin: role === 'admin',
+      isAgent: role === 'agent',
+      isViewer: role === 'viewer',
+      canManageMembers: hasSessionPermission(access, 'members.permissions'),
+      canEditSettings: hasSessionPermission(access, 'settings.manage'),
+      canSendMessages: hasSessionPermission(access, 'inbox.send'),
     };
-  }, [profile?.account_role, profile?.account_id]);
+  }, [profile?.account_role, profile?.account_id, access]);
 
   // Signed out is not a broken account — the shell redirects to /login
   // before anything reads this.
   const accountStatus: AccountStatus = !user
-    ? "loading"
+    ? 'loading'
     : profileLoading
-      ? "loading"
-      : !profile
-        ? "error"
-        : derived.accountId && derived.accountRole
-          ? "ready"
-          : "unlinked";
+      ? 'loading'
+      : access?.isPlatformOwner && !access?.impersonating
+        ? 'platform'
+        : access?.account?.status === 'suspended' && !access?.impersonating
+          ? 'suspended'
+          : access?.membership?.status === 'deactivated'
+            ? 'deactivated'
+            : access && !access.membership
+              ? 'pending'
+              : !profile
+                ? 'error'
+                : derived.accountId && derived.accountRole
+                  ? 'ready'
+                  : 'unlinked';
 
   return (
     <AuthContext.Provider
       value={{
+        access,
+        isPlatformOwner: access?.isPlatformOwner ?? false,
         user,
         profile,
         loading,
@@ -489,19 +532,21 @@ export function useAuth(): AuthContextValue {
     // collapses to least-privileged null — every `canX` boolean is
     // false so UI gates fail closed.
     return {
+      access: null,
+      isPlatformOwner: false,
       user: null,
       profile: null,
       loading: false,
       profileLoading: false,
       signOut: async () => {
-        window.location.href = "/login";
+        window.location.href = '/login';
       },
       refreshProfile: async () => {},
       account: null,
       defaultCurrency: DEFAULT_CURRENCY,
       // Outside the provider there is nothing to resolve yet — 'loading'
       // keeps the access alert from firing on, say, the login page.
-      accountStatus: "loading",
+      accountStatus: 'loading',
       accountStatusDetail: null,
       accountId: null,
       accountRole: null,

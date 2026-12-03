@@ -25,11 +25,17 @@
 //   }
 // ============================================================
 
-import { NextResponse } from "next/server";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { NextResponse } from 'next/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { createClient } from "@/lib/supabase/server";
-import { hasMinRole, isAccountRole, type AccountRole } from "./roles";
+import { createClient } from '@/lib/supabase/server';
+import { hasMinRole, type AccountRole } from './roles';
+import {
+  hasSessionPermission,
+  legacyRoleFor,
+  type RbacSession,
+} from './permission-model';
+import type { PermissionKey } from './permission-registry';
 
 // ------------------------------------------------------------
 // Errors
@@ -40,17 +46,17 @@ import { hasMinRole, isAccountRole, type AccountRole } from "./roles";
 
 export class UnauthorizedError extends Error {
   readonly status = 401 as const;
-  constructor(message = "Unauthorized") {
+  constructor(message = 'Unauthorized') {
     super(message);
-    this.name = "UnauthorizedError";
+    this.name = 'UnauthorizedError';
   }
 }
 
 export class ForbiddenError extends Error {
   readonly status = 403 as const;
-  constructor(message = "Forbidden") {
+  constructor(message = 'Forbidden') {
     super(message);
-    this.name = "ForbiddenError";
+    this.name = 'ForbiddenError';
   }
 }
 
@@ -70,8 +76,8 @@ export function toErrorResponse(err: unknown): NextResponse {
   if (err instanceof UnauthorizedError || err instanceof ForbiddenError) {
     return NextResponse.json({ error: err.message }, { status: err.status });
   }
-  console.error("[toErrorResponse] uncategorized error:", err);
-  return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  console.error('[toErrorResponse] uncategorized error:', err);
+  return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
 }
 
 // ------------------------------------------------------------
@@ -89,6 +95,7 @@ export interface AccountContext {
   role: AccountRole;
   /** Lightweight account meta — id + name. */
   account: { id: string; name: string };
+  access: RbacSession;
 }
 
 /**
@@ -114,61 +121,37 @@ export async function getCurrentAccount(): Promise<AccountContext> {
     throw new UnauthorizedError();
   }
 
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("account_id, account_role")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (error) {
-    console.error("[getCurrentAccount] profile fetch error:", error);
-    throw new ForbiddenError("Could not load account context");
+  const { data, error } = await supabase.rpc('get_rbac_context');
+  if (error || !data)
+    throw new ForbiddenError('Could not load account context');
+  const access = data as RbacSession;
+  // A Platform Owner without an active workspace has no tenant access at
+  // all. Inside a workspace the synthesized membership is a legitimate
+  // context: the owner may operate the organization, including suspended
+  // ones (inspection and remediation are the point of entering).
+  if (access.isPlatformOwner && !access.impersonating)
+    throw new ForbiddenError('Use the Platform console');
+  if (!access.membership || !access.account)
+    throw new ForbiddenError('Waiting for an organization invitation');
+  if (access.account.status !== 'active' && !access.impersonating)
+    throw new ForbiddenError('Organization is suspended');
+  if (access.membership.status !== 'active')
+    throw new ForbiddenError('Membership is deactivated');
+  if (
+    access.membership.user_id !== user.id ||
+    access.membership.account_id !== access.account.id
+  ) {
+    throw new ForbiddenError('Invalid membership context');
   }
-  if (!data || !data.account_id || !data.account_role) {
-    // Pre-migration profile, or a manual insert that skipped the
-    // signup trigger. The user is authenticated but the app has
-    // no way to scope their queries — treat as forbidden.
-    throw new ForbiddenError("Profile is not linked to an account");
-  }
-  if (!isAccountRole(data.account_role)) {
-    // The DB enum should make this impossible, but a future
-    // migration that broadens the enum without updating TS would
-    // hit this — surface it rather than silently widening.
-    throw new ForbiddenError(`Unknown account role: ${data.account_role}`);
-  }
-
-  // Load the account with a plain point lookup by id rather than an
-  // embedded FK join (`account:accounts!inner(...)`). The embed forces
-  // PostgREST to resolve the profiles.account_id → accounts.id
-  // relationship from its schema cache; when that cache is stale — a
-  // common Supabase state right after a migration adds the FK, or when
-  // migrations are applied out of band — the embed fails hard with
-  // PGRST200 ("could not find a relationship … in the schema cache")
-  // and takes down the entire account context (issue #294). A lookup by
-  // id needs no relationship inference and is gated by the same accounts
-  // RLS, so it stays robust against cache staleness and older schemas.
-  const { data: account, error: accountErr } = await supabase
-    .from("accounts")
-    .select("id, name")
-    .eq("id", data.account_id)
-    .maybeSingle();
-
-  if (accountErr) {
-    console.error("[getCurrentAccount] account fetch error:", accountErr);
-    throw new ForbiddenError("Could not load account context");
-  }
-  if (!account) {
-    // account_id points at no readable account row — orphaned profile
-    // or an RLS gap. Same "can't scope this user" outcome as above.
-    throw new ForbiddenError("Profile is not linked to an account");
-  }
-
+  const role = legacyRoleFor(access);
+  if (!role) throw new ForbiddenError('Could not load account context');
   return {
     supabase,
     userId: user.id,
-    accountId: data.account_id,
-    role: data.account_role,
-    account: { id: account.id, name: account.name },
+    accountId: access.account.id,
+    role,
+    account: { id: access.account.id, name: access.account.name },
+    access,
   };
 }
 
@@ -183,8 +166,17 @@ export async function requireRole(min: AccountRole): Promise<AccountContext> {
   const ctx = await getCurrentAccount();
   if (!hasMinRole(ctx.role, min)) {
     throw new ForbiddenError(
-      `This action requires the '${min}' role or higher`,
+      `This action requires the '${min}' role or higher`
     );
   }
+  return ctx;
+}
+
+export async function requirePermission(
+  key: PermissionKey
+): Promise<AccountContext> {
+  const ctx = await getCurrentAccount();
+  if (!hasSessionPermission(ctx.access, key))
+    throw new ForbiddenError(`Missing permission: ${key}`);
   return ctx;
 }

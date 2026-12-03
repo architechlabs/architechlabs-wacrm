@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Bot, RotateCcw, Send, Loader2, UserCircle2, ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { usePermission } from '@/hooks/use-permission';
 import { Button } from '@/components/ui/button';
 
 interface Turn {
@@ -14,6 +15,7 @@ interface Turn {
 }
 
 export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
+  const canConfigureAi = usePermission('ai.configure');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -25,7 +27,7 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
 
   const send = async () => {
     const text = input.trim();
-    if (!text || sending) return;
+    if (!text || sending || !canConfigureAi) return;
 
     const next: Turn[] = [...turns, { role: 'user', content: text }];
     setTurns(next);
@@ -176,14 +178,15 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Type a customer message…"
+          placeholder={canConfigureAi ? 'Type a customer message…' : 'You do not have permission to use the AI playground'}
           rows={1}
+          disabled={!canConfigureAi}
           className="flex-1 resize-none rounded-xl border border-border bg-muted px-4 py-2.5 text-sm text-foreground placeholder-muted-foreground outline-none focus:border-primary/50"
         />
         <Button
           size="sm"
           onClick={send}
-          disabled={!input.trim() || sending}
+          disabled={!input.trim() || sending || !canConfigureAi}
           className="h-9 w-9 shrink-0 p-0"
         >
           {sending ? (

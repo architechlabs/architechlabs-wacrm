@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { useAuth } from '@/hooks/use-auth';
+import { usePermission } from '@/hooks/use-permission';
 import { formatCurrency } from '@/lib/currency';
 import { toast } from 'sonner';
 import type { Contact, Tag, ContactTag, ContactNote, CustomField, ContactCustomValue, Deal, MessageTemplate } from '@/types';
@@ -63,6 +64,8 @@ export function ContactDetailView({
   const t = useTranslations('Contacts.detailView');
   const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
+  const canEditContacts = usePermission('contacts.edit');
+  const canSendMessages = usePermission('inbox.send');
 
   const [contact, setContact] = useState<Contact | null>(null);
   const [loading, setLoading] = useState(false);
@@ -454,7 +457,8 @@ export function ContactDetailView({
                 <Button
                   size="sm"
                   onClick={() => setTemplatePickerOpen(true)}
-                  disabled={sendingTemplate}
+                  disabled={sendingTemplate || !canSendMessages}
+                  title={canSendMessages ? undefined : 'You do not have permission to send messages'}
                   className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {sendingTemplate ? (
@@ -510,6 +514,7 @@ export function ContactDetailView({
                     <Input
                       value={editName}
                       onChange={(e) => setEditName(e.target.value)}
+                      disabled={!canEditContacts}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
                   </div>
@@ -520,6 +525,7 @@ export function ContactDetailView({
                     <Input
                       value={editPhone}
                       onChange={(e) => setEditPhone(e.target.value)}
+                      disabled={!canEditContacts}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
                   </div>
@@ -528,6 +534,7 @@ export function ContactDetailView({
                     <Input
                       value={editEmail}
                       onChange={(e) => setEditEmail(e.target.value)}
+                      disabled={!canEditContacts}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
                   </div>
@@ -536,12 +543,13 @@ export function ContactDetailView({
                     <Input
                       value={editCompany}
                       onChange={(e) => setEditCompany(e.target.value)}
+                      disabled={!canEditContacts}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
                   </div>
                   <Button
                     onClick={saveDetails}
-                    disabled={savingDetails}
+                    disabled={savingDetails || !canEditContacts}
                     className="bg-primary hover:bg-primary/90 text-primary-foreground w-full"
                     size="sm"
                   >
@@ -573,7 +581,7 @@ export function ContactDetailView({
                           <button
                             key={tag.id}
                             onClick={() => toggleTag(tag.id)}
-                            disabled={savingTags}
+                            disabled={savingTags || !canEditContacts}
                             className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium transition-all cursor-pointer ${
                               selected
                                 ? 'ring-2 ring-primary ring-offset-1 ring-offset-border'
@@ -601,11 +609,12 @@ export function ContactDetailView({
                     value={newNote}
                     onChange={(e) => setNewNote(e.target.value)}
                     placeholder={t('notesTab.placeholder')}
+                    disabled={!canEditContacts}
                     className="bg-muted border-border text-foreground placeholder:text-muted-foreground min-h-[60px] text-sm resize-none"
                   />
                   <Button
                     onClick={addNote}
-                    disabled={!newNote.trim() || savingNote}
+                    disabled={!newNote.trim() || savingNote || !canEditContacts}
                     className="bg-primary hover:bg-primary/90 text-primary-foreground"
                     size="sm"
                   >
@@ -639,7 +648,8 @@ export function ContactDetailView({
                           </p>
                           <button
                             onClick={() => deleteNote(note.id)}
-                            className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-400 transition-all cursor-pointer shrink-0"
+                            disabled={!canEditContacts}
+                            className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-400 transition-all cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-30"
                           >
                             <Trash2 className="size-3.5" />
                           </button>
@@ -685,13 +695,14 @@ export function ContactDetailView({
                             }))
                           }
                           placeholder={t('enterCustomField', { name: field.field_name })}
+                          disabled={!canEditContacts}
                           className="bg-muted border-border text-foreground h-8 text-sm placeholder:text-muted-foreground"
                         />
                       </div>
                     ))}
                     <Button
                       onClick={saveCustomFields}
-                      disabled={savingCustom}
+                      disabled={savingCustom || !canEditContacts}
                       className="bg-primary hover:bg-primary/90 text-primary-foreground w-full"
                       size="sm"
                     >

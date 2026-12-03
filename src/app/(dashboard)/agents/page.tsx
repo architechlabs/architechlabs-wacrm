@@ -6,14 +6,12 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiPlayground } from '@/components/agents/ai-playground';
 import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
-import { useAuth } from '@/hooks/use-auth';
-import { canEditSettings } from '@/lib/auth/roles';
+import { usePermission } from '@/hooks/use-permission';
 
 type Tab = 'playground' | 'setup' | 'usage';
 
 export default function AgentsPage() {
-  const { accountRole } = useAuth();
-  const canViewUsage = accountRole ? canEditSettings(accountRole) : false;
+  const canViewUsage = usePermission('ai.configure');
   const [tab, setTab] = useState<Tab>('playground');
   const [decided, setDecided] = useState(false);
 

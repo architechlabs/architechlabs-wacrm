@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
+import { usePermission } from '@/hooks/use-permission';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -91,8 +92,8 @@ export function WhatsAppConfig() {
     accountId,
     loading: authLoading,
     profileLoading,
-    canEditSettings,
   } = useAuth();
+  const canManageWhatsapp = usePermission('whatsapp.manage');
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -130,9 +131,9 @@ export function WhatsAppConfig() {
   // page it is NOT part of handleSave: that path insists on re-entering
   // the access token so it can re-verify with Meta, which is a silly
   // toll to pay for flipping a boolean. The switch writes straight to
-  // the row instead — RLS (migration 017) restricts whatsapp_config
-  // UPDATE to admins, hence the canEditSettings gate below; without it
-  // a viewer's toggle would match zero rows and appear to work.
+  // the row instead — RLS restricts whatsapp_config writes to
+  // whatsapp.manage, hence the canManageWhatsapp gate below; without it
+  // a read-only user's toggle would fail only after the server round trip.
   const [mirrorMedia, setMirrorMedia] = useState(true);
   const [savingMirror, setSavingMirror] = useState(false);
 
@@ -626,7 +627,7 @@ export function WhatsAppConfig() {
           ))}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => applyNumber(null)}>{t('addNumber')}</Button>
-            <Button type="button" onClick={() => void handleConnectWhatsapp()} disabled={connecting || !canEditSettings}>
+            <Button type="button" onClick={() => void handleConnectWhatsapp()} disabled={connecting || !canManageWhatsapp}>
               {connecting ? t('connecting') : t('connectWhatsapp')}
             </Button>
           </div>
@@ -877,7 +878,7 @@ export function WhatsAppConfig() {
                 <Label>{t('coexistence')}</Label>
                 <p className="text-xs text-muted-foreground">{t('coexistenceHint')}</p>
               </div>
-              <Switch checked={onBizApp} onCheckedChange={setOnBizApp} disabled={!canEditSettings} />
+              <Switch checked={onBizApp} onCheckedChange={setOnBizApp} disabled={!canManageWhatsapp} />
             </div>
 
             <div className="space-y-2">
@@ -962,7 +963,7 @@ export function WhatsAppConfig() {
                 <Switch
                   checked={mirrorMedia}
                   onCheckedChange={handleToggleMirrorMedia}
-                  disabled={savingMirror || !canEditSettings}
+                  disabled={savingMirror || !canManageWhatsapp}
                   aria-label={t('mirrorInbound')}
                 />
               </div>

@@ -19,11 +19,7 @@
 
 import { NextResponse } from 'next/server';
 
-import {
-  getCurrentAccount,
-  requireRole,
-  toErrorResponse,
-} from '@/lib/auth/account';
+import { requirePermission, toErrorResponse } from '@/lib/auth/account';
 import { generateApiKey } from '@/lib/api-keys/keys';
 import { normalizeScopes } from '@/lib/api-keys/scopes';
 import {
@@ -46,7 +42,7 @@ export async function GET() {
   try {
     // Any member can view the roster (RLS allows it); we just need a
     // resolved account context.
-    const ctx = await getCurrentAccount();
+    const ctx = await requirePermission('api_keys.manage');
 
     const { data, error } = await ctx.supabase
       .from('api_keys')
@@ -70,7 +66,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const ctx = await requireRole('admin');
+    const ctx = await requirePermission('api_keys.manage');
 
     const limit = checkRateLimit(
       `admin:apiKeyCreate:${ctx.userId}`,

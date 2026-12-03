@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { readWithTimeout } from "@/lib/http/read-with-timeout";
 import { useAuth } from "@/hooks/use-auth";
+import { usePermission } from "@/hooks/use-permission";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
 import { presenceLabel } from "@/lib/presence";
@@ -180,6 +181,8 @@ export function MessageThread({
   const tQuote = useTranslations("Inbox.replyQuote");
 
   const { user } = useAuth();
+  const canManageInbox = usePermission("inbox.manage");
+  const canAssignInbox = usePermission("inbox.assign");
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -671,7 +674,7 @@ export function MessageThread({
 
   const handleStatusChange = useCallback(
     async (status: ConversationStatus) => {
-      if (!conversation) return;
+      if (!conversation || !canManageInbox) return;
 
       const supabase = createClient();
       await supabase
@@ -681,7 +684,7 @@ export function MessageThread({
 
       onStatusChange(conversation.id, status);
     },
-    [conversation, onStatusChange]
+    [conversation, canManageInbox, onStatusChange]
   );
 
   const handleOpenTemplates = useCallback(() => {
@@ -872,7 +875,7 @@ export function MessageThread({
 
   const handleAssignChange = useCallback(
     async (agentId: string | null) => {
-      if (!conversation) return;
+      if (!conversation || !canAssignInbox) return;
 
       const supabase = createClient();
       const { error } = await supabase
@@ -888,7 +891,7 @@ export function MessageThread({
 
       onAssignChange(conversation.id, agentId);
     },
-    [conversation, onAssignChange],
+    [conversation, canAssignInbox, onAssignChange],
   );
 
   // Empty state — same WhatsApp-style doodle background as the active
@@ -1018,7 +1021,8 @@ export function MessageThread({
             </button>
           )}
 
-          {/* Status dropdown */}
+          {/* Status dropdown — visible read-only as a badge without inbox.manage. */}
+          {canManageInbox ? (
           <DropdownMenu>
             <DropdownMenuTrigger className={cn(
                   "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
@@ -1042,8 +1046,17 @@ export function MessageThread({
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
+          ) : (
+            <span className={cn(
+              "inline-flex items-center justify-center h-7 px-2 text-xs rounded-md",
+              currentStatus?.color ?? "text-muted-foreground"
+            )}>
+              {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
+            </span>
+          )}
 
           {/* Assign dropdown */}
+          {canAssignInbox && (
           <DropdownMenu>
             <DropdownMenuTrigger
               className={cn(
@@ -1107,6 +1120,7 @@ export function MessageThread({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          )}
         </div>
       </div>
 

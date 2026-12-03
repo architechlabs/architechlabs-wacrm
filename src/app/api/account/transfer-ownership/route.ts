@@ -2,26 +2,20 @@
 // POST /api/account/transfer-ownership
 //
 // Owner only. Atomically:
-//   - demotes the current owner to 'admin'
+//   - demotes the current Owner to 'admin'
 //   - promotes the target member to 'owner'
-//   - updates accounts.owner_user_id
+//   - updates accounts.owner_user_id (legacy compatibility pointer)
 //
-// The atomic part lives in the `transfer_account_ownership`
-// SECURITY DEFINER RPC (migration 018). This route just validates
-// shape and forwards.
-//
-// Why a separate endpoint instead of PATCH /members/[userId]?
-//   The semantics differ: transfer demotes the current owner as
-//   a side-effect and changes the owner_user_id pointer on
-//   `accounts`. Making it explicit prevents the "I clicked the
-//   role dropdown by mistake" failure mode where an admin would
-//   silently hand their account away.
+// The atomic part lives in the `rbac_manage` SECURITY DEFINER RPC
+// (action 'transfer_ownership', migration 066). This route keeps the
+// legacy request shape `{ newOwnerUserId }` and validates before
+// forwarding.
 // ============================================================
 
 import { NextResponse } from "next/server";
 import type { PostgrestError } from "@supabase/supabase-js";
 
-import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { requirePermission, toErrorResponse } from "@/lib/auth/account";
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -42,9 +36,6 @@ function rpcErrorToResponse(err: PostgrestError): NextResponse {
   );
 }
 
-// Crude shape check — full UUID validation happens DB-side when
-// the FK / lookup runs. This guards against obviously-wrong input
-// (numbers, objects) before we round-trip.
 function looksLikeUuid(v: unknown): v is string {
   return (
     typeof v === "string" &&
@@ -54,15 +45,8 @@ function looksLikeUuid(v: unknown): v is string {
 
 export async function POST(request: Request) {
   try {
-    // `requireRole('owner')` is belt-and-braces — the RPC checks
-    // this too, but failing fast here saves a Supabase round trip
-    // on the obvious "admin trying to transfer" case.
-    const ctx = await requireRole("owner");
+    const ctx = await requirePermission("members.permissions");
 
-    // Rate-limit owner-only transfers. Legitimate use is one click
-    // every few months at most; a script run in a loop would
-    // produce a noisy audit trail. 30/min is well above any human
-    // pace and bounds the noise.
     const limit = checkRateLimit(
       `admin:transferOwnership:${ctx.userId}`,
       RATE_LIMITS.adminAction,
@@ -81,8 +65,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const { error } = await ctx.supabase.rpc("transfer_account_ownership", {
-      p_new_owner_user_id: newOwnerUserId,
+    const { error } = await ctx.supabase.rpc("rbac_manage", {
+      p_account: ctx.accountId,
+      p_action: "transfer_ownership",
+      p_target: newOwnerUserId,
+      p_payload: {},
     });
 
     if (error) return rpcErrorToResponse(error);

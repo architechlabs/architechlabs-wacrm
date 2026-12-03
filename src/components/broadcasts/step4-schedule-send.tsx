@@ -32,6 +32,8 @@ interface Step4Props {
   audience: AudienceConfig;
   onSend: () => void;
   onSaveDraft?: () => void;
+  canSaveDraft?: boolean;
+  canSend?: boolean;
   onBack: () => void;
   isProcessing: boolean;
   progress: number;
@@ -46,6 +48,8 @@ export function Step4ScheduleSend({
   audience,
   onSend,
   onSaveDraft,
+  canSaveDraft = true,
+  canSend = true,
   onBack,
   isProcessing,
   progress,
@@ -185,7 +189,8 @@ export function Step4ScheduleSend({
             <Button
               variant="outline"
               onClick={onSaveDraft}
-              disabled={!name.trim() || isProcessing}
+              disabled={!canSaveDraft || !name.trim() || isProcessing}
+              title={canSaveDraft ? undefined : 'You do not have permission to create campaigns'}
               className="border-border text-muted-foreground hover:bg-muted disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
@@ -197,7 +202,8 @@ export function Step4ScheduleSend({
           <DialogTrigger
             render={
               <Button
-                disabled={!name.trim() || isProcessing}
+                disabled={!canSend || !name.trim() || isProcessing}
+                title={canSend ? undefined : 'You do not have permission to launch campaigns'}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               />
             }
