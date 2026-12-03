@@ -129,13 +129,14 @@ export function PlatformConsole() {
   const [offset, setOffset] = useState(0);
   const [rows, setRows] = useState<Row[]>([]);
   const [orgOptions, setOrgOptions] = useState<{ id: string; name: string }[]>([]);
+  const [pendingUsers, setPendingUsers] = useState<
+    { user_id: string; email: string; full_name: string | null }[]
+  >([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [name, setName] = useState('');
   const [target, setTarget] = useState('');
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteUrl, setInviteUrl] = useState('');
   const [notice, setNotice] = useState('');
   const [setting, setSetting] = useState('maintenance_notice');
   const [key, setKey] = useState('');
@@ -157,6 +158,19 @@ export function PlatformConsole() {
       })
       .catch(() => {});
   }, [revision]);
+
+  // Pending sign-ups power the organization creation picker — names and
+  // emails instead of pasted UUIDs.
+  useEffect(() => {
+    if (resource !== 'organizations') return;
+    fetch('/api/platform?resource=pending&limit=100&offset=0', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const body = await response.json();
+        setPendingUsers(body.data as typeof pendingUsers);
+      })
+      .catch(() => {});
+  }, [resource, revision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -212,7 +226,6 @@ export function PlatformConsole() {
         window.location.assign('/login');
         return;
       }
-      if (body.url) setInviteUrl(body.url);
       setRevision((value) => value + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Platform operation failed');
@@ -357,81 +370,22 @@ export function PlatformConsole() {
       {resource === 'organizations' && (
         <Card>
           <CardHeader>
-            <CardTitle>Onboard a client organization</CardTitle>
+            <CardTitle>Create organization</CardTitle>
             <CardDescription>
-              Creates the organization shell and emails its future Owner a
-              one-time invitation link. The organization starts empty.
+              The client signs up first, appears in the pending list, and you
+              create their organization here. They become its Owner with full
+              control; the organization starts empty.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <form
-              className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setInviteUrl('');
-                void mutate('invite_organization', null, null, {
-                  name,
-                  email: inviteEmail,
-                });
-              }}
-            >
-              <label className="text-sm">
-                <span className="text-muted-foreground mb-1 block">Organization name</span>
-                <Input
-                  required
-                  maxLength={80}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Acme Industries"
-                />
-              </label>
-              <label className="text-sm">
-                <span className="text-muted-foreground mb-1 block">Client owner email</span>
-                <Input
-                  required
-                  type="email"
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="owner@client.com"
-                />
-              </label>
-              <Button type="submit" className="self-end" disabled={busy}>
-                Create &amp; invite owner
-              </Button>
-            </form>
-            {inviteUrl && (
-              <div className="rounded-xl border border-green-600/40 bg-green-500/10 p-4 text-sm">
-                <p className="font-medium">
-                  Invitation created — send this one-time link to the client
-                  owner. It is shown once and expires in 7 days.
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <code className="bg-background max-w-full overflow-x-auto rounded border px-2 py-1 text-xs break-all">
-                    {inviteUrl}
-                  </code>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void navigator.clipboard.writeText(inviteUrl)}
-                  >
-                    Copy
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setInviteUrl('')}
-                  >
-                    Dismiss
-                  </Button>
-                </div>
-              </div>
-            )}
-            <details className="text-muted-foreground text-sm">
-              <summary className="cursor-pointer">
-                Legacy: create with an existing pending user UUID
-              </summary>
+            {pendingUsers.length === 0 ? (
+              <p className="text-muted-foreground rounded-lg border border-dashed p-3 text-sm">
+                No pending users right now. Ask the client to create their
+                account first — once signed up, they appear in this picker.
+              </p>
+            ) : (
               <form
-                className="mt-3 grid gap-3 rounded-xl border p-4 sm:grid-cols-[1fr_1fr_auto]"
+                className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void mutate('create_organization', null, target, { name });
@@ -440,25 +394,37 @@ export function PlatformConsole() {
                 <label className="text-sm">
                   <span className="text-muted-foreground mb-1 block">Organization name</span>
                   <Input
+                    required
                     maxLength={80}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
+                    placeholder="Acme Industries"
                   />
                 </label>
                 <label className="text-sm">
-                  <span className="text-muted-foreground mb-1 block">Initial Owner user ID</span>
-                  <Input
+                  <span className="text-muted-foreground mb-1 block">Owner — pending user</span>
+                  <select
                     required
+                    className="bg-background border-input h-9 w-full rounded-md border px-2.5 text-sm"
                     value={target}
                     onChange={(e) => setTarget(e.target.value)}
-                    placeholder="Pending user's UUID"
-                  />
+                  >
+                    <option value="" disabled>
+                      Select the client owner…
+                    </option>
+                    {pendingUsers.map((user) => (
+                      <option key={user.user_id} value={user.user_id}>
+                        {user.full_name ? `${user.full_name} — ` : ''}
+                        {user.email}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                <Button type="submit" className="self-end" disabled={busy} variant="outline">
-                  Create directly
+                <Button type="submit" className="self-end" disabled={busy}>
+                  Create organization
                 </Button>
               </form>
-            </details>
+            )}
           </CardContent>
         </Card>
       )}
