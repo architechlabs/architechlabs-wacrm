@@ -1,13 +1,16 @@
 // Production-data RBAC rehearsal.
 //
-//   1. Reads the PRODUCTION project (read-only) with the production token
+//   1. Reads the PRODUCTION project (read-only) through SUPABASE_DB_URL
 //      from .env.local.production.
 //   2. WIPES the staging project, applies migrations 001-059 (legacy shape).
 //   3. Copies auth users + every public table verbatim.
-//   4. Applies 060-073 with the approval GUCs — the exact production rollout.
+//   4. Applies 060-076 with the approval GUCs — the exact production rollout.
 //   5. Prints the resulting memberships for review.
 //
-// Usage: node scripts/rehearse-rbac-staging.mjs <staging-ref>
+// Usage: STAGING_DB_URL=<pooler-url> node scripts/rehearse-rbac-staging.mjs <staging-ref>
+//   STAGING_DB_URL — transaction-pooler postgres URL of the scratch project
+//   (port 6543). Staging writes use this direct connection, not the management
+//   API, so no access-token privileges on the staging org are needed.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,13 +22,6 @@ if (!stagingRef || stagingRef === PRODUCTION_REF) {
   process.exit(1);
 }
 
-function tokenFrom(file) {
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^SUPABASE_ACCESS_TOKEN=(.*)$/);
-    if (m) return m[1].trim();
-  }
-  throw new Error(`SUPABASE_ACCESS_TOKEN missing in ${file}`);
-}
 function envFrom(file, key) {
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
     const m = line.match(new RegExp(`^${key}=(.*)$`));
@@ -33,26 +29,15 @@ function envFrom(file, key) {
   }
   return '';
 }
-const stageToken = tokenFrom('.env.local');
 const prodDbUrl = envFrom('.env.local.production', 'SUPABASE_DB_URL');
 if (!prodDbUrl) throw new Error('SUPABASE_DB_URL missing in .env.local.production');
+const stageDbUrl = process.env.STAGING_DB_URL;
+if (!stageDbUrl) throw new Error('STAGING_DB_URL missing (transaction-pooler URL of the staging project)');
 
 const { default: postgres } = await import('postgres');
 const pg = postgres(prodDbUrl, { max: 1, prepare: false, ssl: undefined });
+const stagePg = postgres(stageDbUrl, { max: 1, prepare: false, ssl: undefined });
 
-async function sql(ref, token, query, label) {
-  const res = await fetch(`https://api.supabase.com/v1/projects/${ref}/database/query`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
-  });
-  const body = await res.text();
-  if (!res.ok) {
-    console.error(`FAILED ${label}:`, body.slice(0, 1500));
-    process.exit(1);
-  }
-  return JSON.parse(body);
-}
 // Production reads go through the direct (read-only-by-convention) database
 // connection. NOTHING is ever written through `pg` — only SELECTs.
 async function prod(query, label) {
@@ -63,7 +48,16 @@ async function prod(query, label) {
     process.exit(1);
   }
 }
-const stage = (q, l) => sql(stagingRef, stageToken, q, l);
+// Staging writes go through its own direct connection — a scratch project
+// that is fully reset by this script, never production.
+async function stage(query, label) {
+  try {
+    return await stagePg.unsafe(query);
+  } catch (e) {
+    console.error(`FAILED ${label}:`, String(e.message || e).slice(0, 1500));
+    process.exit(1);
+  }
+}
 
 // ---------- 1. preflight ----------
 const counts = await prod(
@@ -153,9 +147,9 @@ for (const table of tables) {
 }
 await stage(`SET session_replication_role = 'origin'`, 'replica off');
 
-// ---------- 5. apply 060-073 with gates ----------
+// ---------- 5. apply 060-076 with gates ----------
 console.log('\napplying RBAC migrations with rollout gates…');
-const rbac = fs.readdirSync(dir).filter((f) => /^0(6\d|7[0-3])_.*\.sql$/.test(f)).sort();
+const rbac = fs.readdirSync(dir).filter((f) => /^0(6\d|7[0-6])_.*\.sql$/.test(f)).sort();
 for (const f of rbac) {
   let text = fs.readFileSync(path.join(dir, f), 'utf8');
   if (f.startsWith('064_')) text = `SET app.rbac.backfill_approved = 'true';\n` + text;
@@ -180,4 +174,5 @@ for (const m of memberships) {
 const lines = await stage('SELECT count(*) AS n FROM public.member_line_grants', 'line grants');
 console.log(`line grants: ${lines[0].n}`);
 await pg.end();
+await stagePg.end();
 console.log('\nRehearsal complete. Log in on staging and review.');
