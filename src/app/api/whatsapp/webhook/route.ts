@@ -7,6 +7,7 @@ import { mirrorInboundMedia } from '@/lib/whatsapp/mirror-inbound-media'
 import { normalizePhone } from '@/lib/whatsapp/phone-utils'
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
 import { reopenClosedConversation } from '@/lib/conversations/reopen'
+import { resolveAndApplyInboundStickyRoute } from '@/lib/whatsapp/sticky-routing'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
@@ -987,6 +988,21 @@ async function processMessage(
 
   if (convError) {
     console.error('Error updating conversation:', convError)
+  }
+
+  // Resolve sticky routing so replies to a user's broadcast or 1:1 thread
+  // on a shared WhatsApp number route back to that user's inbox.
+  try {
+    await resolveAndApplyInboundStickyRoute(supabaseAdmin(), {
+      accountId,
+      whatsappConfigId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      replyToMessageId: replyToInternalId,
+      currentAssignedAgentId: conversation.assigned_agent_id ?? null,
+    })
+  } catch (err) {
+    console.error('[webhook] sticky routing resolution failed:', err)
   }
 
   // A customer writing again re-opens the thread (issue #409). Kept as a
