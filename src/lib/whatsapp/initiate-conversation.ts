@@ -388,6 +388,7 @@ export async function initiateConversationWithTemplate(
     templateMessageParams: templateParams,
     contentText: renderedText,
     reservedMessageId: reservation.id,
+    sentByUserId: input.userId,
   });
 
   return {

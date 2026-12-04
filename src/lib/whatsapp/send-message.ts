@@ -55,6 +55,7 @@ import {
   RECIPIENT_RETRY_ACKNOWLEDGEMENT_CODE,
   RECIPIENT_DELIVERY_RESTRICTION_MESSAGE,
 } from '@/lib/whatsapp/delivery-errors';
+import { bindStickyRoute } from '@/lib/whatsapp/sticky-routing';
 
 export const MEDIA_KINDS = ['image', 'video', 'document', 'audio'] as const;
 export const VALID_MESSAGE_TYPES = [
@@ -97,6 +98,8 @@ export interface SendMessageParams {
   replyToMessageId?: string | null;
   /** Pre-created idempotency row used by conversation initiation. */
   reservedMessageId?: string | null;
+  /** CRM user sending this outbound message (used for sticky routing). */
+  sentByUserId?: string | null;
 }
 
 export interface SendMessageResult {
@@ -557,6 +560,7 @@ export async function sendMessageToConversation(
     message_id: waMessageId,
     status: 'sent',
     reply_to_message_id: replyToMessageId || null,
+    ...(params.sentByUserId ? { sent_by_user_id: params.sentByUserId } : {}),
   };
 
   const persistence = reservedMessageId
@@ -612,6 +616,18 @@ export async function sendMessageToConversation(
       updated_at: new Date().toISOString(),
     })
     .eq('id', conversationId);
+
+  if (params.sentByUserId && conversation.whatsapp_config_id) {
+    await bindStickyRoute(supabaseAdmin(), {
+      accountId,
+      whatsappConfigId: conversation.whatsapp_config_id,
+      contactId: contact.id,
+      conversationId,
+      userId: params.sentByUserId,
+      source: 'direct',
+      sourceMessageId: messageRecord.id,
+    });
+  }
 
   // Pause any active Flow run for this contact — the agent stepping in
   // is the strongest "yield, human is here" signal. Best-effort.
