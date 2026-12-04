@@ -29,6 +29,10 @@ if (/\/\/ TODO: failed to parse database type 'tsvector'/.test(src)) {
 if (/\/\/ TODO: failed to parse/.test(src) || /\bunknown\(/.test(src)) {
   throw new Error(`${file}: unhandled type in drizzle-kit pull output`);
 }
+// drizzle-kit mangles empty-string defaults: `.default('')` comes out as
+// `.default(')` which is a syntax error. Repair before anything downstream
+// type-checks the generated file.
+src = src.replace(/\.default\('\)/g, ".default('')");
 
 if (imports.length) {
   const lines = src.split('\n');

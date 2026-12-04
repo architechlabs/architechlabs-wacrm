@@ -1337,7 +1337,7 @@ export const organization_roles = pgTable("organization_roles", {
 	id: uuid().defaultRandom().primaryKey().notNull(),
 	account_id: uuid(),
 	name: text().notNull(),
-	description: text().default(').notNull(),
+	description: text().default('').notNull(),
 	created_by: uuid(),
 	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
