@@ -505,11 +505,36 @@ export async function sendMessageToConversation(
     if (lastError) throw lastError;
   } catch (err) {
     if (reservedMessageId) {
-      await db
+      // Mark the reservation failed so it can't ghost as 'sending'
+      // forever — a stuck row would later misreport a deliberate retry
+      // as duplicate_in_progress. Messages UPDATE requires inbox.manage
+      // under sticky-route RLS, so a non-manager's scoped client writes
+      // zero rows here; fall back to the service role exactly like the
+      // success-path persistence below.
+      let { data: failedRow, error: failUpdateError } = await db
         .from('messages')
         .update({ status: 'failed' })
         .eq('id', reservedMessageId)
-        .eq('conversation_id', conversationId);
+        .eq('conversation_id', conversationId)
+        .select('id')
+        .maybeSingle();
+      if (failUpdateError || !failedRow) {
+        const fallback = await supabaseAdmin()
+          .from('messages')
+          .update({ status: 'failed' })
+          .eq('id', reservedMessageId)
+          .eq('conversation_id', conversationId)
+          .select('id')
+          .maybeSingle();
+        failedRow = fallback.data;
+        failUpdateError = fallback.error;
+      }
+      if (failUpdateError || !failedRow) {
+        console.error('[send-message] failed-status writeback failed:', {
+          code: failUpdateError?.code ?? 'missing_row',
+          reservedMessageId,
+        });
+      }
     }
     const message =
       err instanceof Error ? err.message : 'Unknown Meta API error';

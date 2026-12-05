@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { useAuth } from '@/hooks/use-auth';
+import { useWhatsAppNumber } from '@/hooks/use-whatsapp-number';
 import { usePermission } from '@/hooks/use-permission';
 import { formatCurrency } from '@/lib/currency';
 import { toast } from 'sonner';
@@ -64,6 +65,13 @@ export function ContactDetailView({
   const t = useTranslations('Contacts.detailView');
   const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
+  const { numbers: whatsappNumbers } = useWhatsAppNumber();
+  // Template initiation resolves on the account's default line — the
+  // picker may only offer templates that line's WABA can actually send.
+  const defaultLineWabaId = useMemo(
+    () => whatsappNumbers.find((n) => n.is_default)?.waba_id ?? null,
+    [whatsappNumbers],
+  );
   const canEditContacts = usePermission('contacts.edit');
   const canSendMessages = usePermission('inbox.send');
 
@@ -780,6 +788,7 @@ export function ContactDetailView({
     </Sheet>
     <TemplatePicker
       open={templatePickerOpen}
+      wabaId={defaultLineWabaId}
       onOpenChange={(next) => {
         setTemplatePickerOpen(next);
         if (!next) templateRequestIdRef.current = null;

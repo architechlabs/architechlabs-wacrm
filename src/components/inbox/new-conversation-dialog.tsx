@@ -50,7 +50,13 @@ export function NewConversationDialog({
   onConversationReady,
 }: NewConversationDialogProps) {
   const t = useTranslations('Inbox.newConversation');
-  const { selectedId: whatsappConfigId } = useWhatsAppNumber();
+  const { selectedId: whatsappConfigId, numbers } = useWhatsAppNumber();
+  // Initiation resolves and sends on the account's default line — the
+  // picker may only offer templates that line's WABA can actually send.
+  const defaultLineWabaId = useMemo(
+    () => numbers.find((n) => n.is_default)?.waba_id ?? null,
+    [numbers],
+  );
   const [mode, setMode] = useState<TargetMode>('existing');
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactsLoading, setContactsLoading] = useState(true);
@@ -342,6 +348,7 @@ export function NewConversationDialog({
 
       <TemplatePicker
         open={templateOpen}
+        wabaId={defaultLineWabaId}
         showMarketingDeliveryNotice
         onOpenChange={(next) => {
           setTemplateOpen(next);
