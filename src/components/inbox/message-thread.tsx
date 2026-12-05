@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { readWithTimeout } from "@/lib/http/read-with-timeout";
 import { useAuth } from "@/hooks/use-auth";
+import { useWhatsAppNumber } from "@/hooks/use-whatsapp-number";
 import { usePermission } from "@/hooks/use-permission";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
@@ -184,6 +185,14 @@ export function MessageThread({
   const canManageInbox = usePermission("inbox.manage");
   const canAssignInbox = usePermission("inbox.assign");
   const { getPresence, getRow, now } = usePresence();
+  const { numbers: whatsappNumbers } = useWhatsAppNumber();
+  // Templates are per-WABA on Meta's side: the picker may only offer what
+  // the thread's own line can actually send.
+  const threadWabaId = useMemo(() => {
+    const lineId = conversation?.whatsapp_config_id;
+    if (!lineId) return null;
+    return whatsappNumbers.find((n) => n.id === lineId)?.waba_id ?? null;
+  }, [whatsappNumbers, conversation?.whatsapp_config_id]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [retryRead, setRetryRead] = useState(0);
@@ -1238,6 +1247,7 @@ export function MessageThread({
 
       <TemplatePicker
         open={templateModalOpen}
+        wabaId={threadWabaId}
         onOpenChange={(next) => {
           setTemplateModalOpen(next);
           if (!next) templateRequestIdRef.current = null;

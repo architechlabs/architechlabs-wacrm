@@ -289,6 +289,8 @@
       "pickTemplate": "이 연락처에 보낼 승인된 WhatsApp 템플릿을 선택하세요.",
       "noApprovedTemplates": "승인된 템플릿이 없습니다",
       "noApprovedTemplatesHint": "Meta WhatsApp 관리자에서 템플릿을 승인한 뒤 설정 → 템플릿에서 동기화하세요.",
+      "noTemplatesForNumber": "이 번호에 사용할 수 있는 템플릿이 없습니다",
+      "noTemplatesForNumberHint": "템플릿은 WhatsApp 비즈니스 계정별로 관리됩니다. Meta WhatsApp Manager에서 이 번호의 계정에 템플릿을 만들고 승인받은 후 설정 → 템플릿에서 동기화하세요.",
       "preview": "미리보기",
       "headerValuePlaceholder": "헤더 변수 값",
       "bodyValuePlaceholder": "{val}의 값",

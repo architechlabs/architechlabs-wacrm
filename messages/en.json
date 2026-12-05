@@ -289,6 +289,8 @@
       "pickTemplate": "Pick an approved WhatsApp template to send to this contact.",
       "noApprovedTemplates": "No approved templates",
       "noApprovedTemplatesHint": "Approve a template in Meta WhatsApp Manager, then sync it from Settings → Templates.",
+      "noTemplatesForNumber": "No templates for this number",
+      "noTemplatesForNumberHint": "Templates belong to each WhatsApp business account. Create and approve templates for this number’s account in Meta WhatsApp Manager, then sync them from Settings → Templates.",
       "preview": "Preview",
       "headerValuePlaceholder": "Value for the header variable",
       "bodyValuePlaceholder": "Value for {val}",

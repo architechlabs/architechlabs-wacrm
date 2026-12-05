@@ -182,14 +182,33 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
   isLegacyFormat: () => false,
 }));
 
+const adminMock = vi.hoisted(() => ({
+  updateCalls: [] as { table: string; row: Record<string, unknown> }[],
+}));
+
 vi.mock('@/lib/flows/admin-client', () => ({
-  // Only used for the best-effort "pause active flow run" write.
+  // Generic chainable admin client — covers the best-effort flow-run
+  // pause write AND the service-role persistence fallbacks. Messages
+  // updates are recorded so tests can assert the fallback fired.
   supabaseAdmin: () => ({
-    from: () => ({
-      update: () => ({
-        eq: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
-      }),
-    }),
+    from: (table: string) => {
+      const builder: Record<string, unknown> = {
+        update: (row: Record<string, unknown>) => {
+          adminMock.updateCalls.push({ table, row });
+          return builder;
+        },
+        insert: () => builder,
+        upsert: () => builder,
+        select: () => builder,
+        eq: () => builder,
+        in: () => builder,
+        maybeSingle: async () => ({ data: { id: 'admin-row' }, error: null }),
+        single: async () => ({ data: { id: 'admin-row' }, error: null }),
+        then: (resolve: (r: { data: null; error: null }) => unknown) =>
+          resolve({ data: null, error: null }),
+      };
+      return builder;
+    },
   }),
 }));
 
@@ -212,6 +231,9 @@ function sendPathDb(
     latestTemplateMessage?: Record<string, unknown> | null;
     configError?: { code: string };
     missingConfig?: boolean;
+    /** Simulate RLS blocking the caller's own message update (non-manager
+     *  under sticky-route policies) — the row writes back zero rows. */
+    blockMessageUpdate?: boolean;
   } = {}
 ): SupabaseClient {
   const conversation = {
@@ -227,6 +249,7 @@ function sendPathDb(
   return {
     from(table: string) {
       const filters: Record<string, unknown> = {};
+      let didUpdate = false;
       const builder: Record<string, unknown> = {
         select: () => builder,
         eq: (key: string, value: unknown) => {
@@ -241,20 +264,33 @@ function sendPathDb(
           return builder;
         },
         update: (row: Record<string, unknown>) => {
+          didUpdate = true;
           if (table === 'conversations') captured.conversation = row;
           if (table === 'messages') captured.messageUpdate = row;
           return builder;
         },
-        maybeSingle: async () => table === 'whatsapp_config' ? {
-          data: options.configError || options.missingConfig ? null : config,
-          error: options.configError ?? null,
-        } : ({
-          data:
-            table === 'messages' && filters.content_type === 'template'
-              ? (options.latestTemplateMessage ?? null)
-              : null,
-          error: null,
-        }),
+        maybeSingle: async () => {
+          if (table === 'whatsapp_config') {
+            return {
+              data: options.configError || options.missingConfig ? null : config,
+              error: options.configError ?? null,
+            };
+          }
+          // Post-update write-back check (`update().eq().select('id').maybeSingle()`).
+          if (table === 'messages' && didUpdate) {
+            return {
+              data: options.blockMessageUpdate ? null : { id: 'upd-1' },
+              error: null,
+            };
+          }
+          return {
+            data:
+              table === 'messages' && filters.content_type === 'template'
+                ? (options.latestTemplateMessage ?? null)
+                : null,
+            error: null,
+          };
+        },
         single: async () => {
           if (table === 'conversations') {
             return { data: conversation, error: null };
@@ -439,6 +475,34 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
     ).rejects.toMatchObject({ code: 'meta_error', status: 502 });
 
     expect(captured.messageUpdate).toEqual({ status: 'failed' });
+  });
+
+  it('falls back to the service role when RLS blocks the failed-status write', async () => {
+    // Non-managers cannot UPDATE messages under sticky-route policies —
+    // without the fallback the reservation ghosts as 'sending' forever
+    // and a later retry is misreported as duplicate_in_progress.
+    adminMock.updateCalls.length = 0;
+    sendTemplateMessage.mockRejectedValueOnce(new Error('Meta rejected'));
+
+    await expect(
+      sendMessageToConversation(
+        sendPathDb([TEMPLATE_ROW], {}, { blockMessageUpdate: true }),
+        'acct-1',
+        {
+          conversationId: 'cv-1',
+          messageType: 'template',
+          templateName: 'order_update',
+          templateParams: ['A123', 'Friday'],
+          reservedMessageId: 'reserved-1',
+        }
+      )
+    ).rejects.toMatchObject({ code: 'meta_error', status: 502 });
+
+    expect(adminMock.updateCalls).toContainEqual({
+      table: 'messages',
+      row: { status: 'failed' },
+    });
+    adminMock.updateCalls.length = 0;
   });
 
   it('blocks two concurrent 131049 resends before either calls Meta', async () => {
