@@ -52,6 +52,7 @@ function makeDb(
   options: {
     template?: Record<string, unknown> | null;
     contact?: Record<string, unknown> | null;
+    conversation?: Record<string, unknown> | null;
   } = {}
 ) {
   const rows: MessageRow[] = [];
@@ -61,6 +62,8 @@ function makeDb(
     options.contact === undefined
       ? { id: CONTACT_ID, phone: '+15551234567' }
       : options.contact;
+  const conversation =
+    options.conversation === undefined ? null : options.conversation;
 
   function builder(table: string) {
     let operation: 'select' | 'insert' | 'update' | 'delete' = 'select';
@@ -78,6 +81,7 @@ function makeDb(
         return { data: matches ? templateRecord : null, error: null };
       }
       if (table === 'contacts') return { data: contact, error: null };
+      if (table === 'conversations') return { data: conversation, error: null };
       if (table !== 'messages') return { data: null, error: null };
 
       if (operation === 'insert') {
@@ -476,5 +480,85 @@ describe('initiateConversationWithTemplate', () => {
 
     expect(mocks.send).toHaveBeenCalledTimes(2);
     expect(rows).toHaveLength(2);
+  });
+
+  describe('with conversation_id (in-thread composer)', () => {
+    const CONVERSATION_ID = '99999999-9999-4999-8999-999999999999';
+    const conversationRow = { id: CONVERSATION_ID, contact_id: CONTACT_ID };
+
+    it('uses the passed conversation directly and skips phone resolution', async () => {
+      const { db, rows } = makeDb({ conversation: conversationRow });
+      const result = await initiateConversationWithTemplate(
+        db,
+        baseInput({ conversationId: CONVERSATION_ID })
+      );
+
+      expect(mocks.resolve).not.toHaveBeenCalled();
+      expect(mocks.send).toHaveBeenCalledWith(
+        db,
+        ACCOUNT_ID,
+        expect.objectContaining({ conversationId: CONVERSATION_ID })
+      );
+      expect(rows[0]).toMatchObject({
+        conversation_id: CONVERSATION_ID,
+        content_type: 'template',
+      });
+      expect(result).toMatchObject({
+        conversationId: CONVERSATION_ID,
+        contactId: CONTACT_ID,
+        contactCreated: false,
+        conversationCreated: false,
+      });
+    });
+
+    it('rejects when the conversation belongs to a different contact', async () => {
+      const { db } = makeDb({
+        conversation: { id: CONVERSATION_ID, contact_id: 'someone-else' },
+      });
+      await expect(
+        initiateConversationWithTemplate(
+          db,
+          baseInput({ conversationId: CONVERSATION_ID })
+        )
+      ).rejects.toMatchObject({ code: 'bad_request', status: 400 });
+      expect(mocks.send).not.toHaveBeenCalled();
+    });
+
+    it('returns not_found for a conversation the caller cannot access', async () => {
+      // RLS hides conversations assigned to other agents — the lookup
+      // legitimately finds nothing, same as a nonexistent id.
+      const { db } = makeDb({ conversation: null });
+      await expect(
+        initiateConversationWithTemplate(
+          db,
+          baseInput({ conversationId: CONVERSATION_ID })
+        )
+      ).rejects.toMatchObject({ code: 'not_found', status: 404 });
+      expect(mocks.send).not.toHaveBeenCalled();
+    });
+
+    it('rejects the combination of conversation_id and phone', async () => {
+      const { db } = makeDb({ conversation: conversationRow });
+      await expect(
+        initiateConversationWithTemplate(
+          db,
+          baseInput({
+            conversationId: CONVERSATION_ID,
+            contactId: null,
+            phone: '+15551234567',
+          })
+        )
+      ).rejects.toMatchObject({ code: 'bad_request', status: 400 });
+    });
+
+    it('rejects a malformed conversation_id', async () => {
+      const { db } = makeDb({ conversation: conversationRow });
+      await expect(
+        initiateConversationWithTemplate(
+          db,
+          baseInput({ conversationId: 'not-a-uuid' })
+        )
+      ).rejects.toMatchObject({ code: 'bad_request', status: 400 });
+    });
   });
 });

@@ -21,6 +21,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/resolve-config';
 import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
@@ -228,6 +229,25 @@ async function findOrCreateConversationRow(
         .limit(1);
       if (raced && raced.length > 0) {
         return { id: raced[0].id, created: false };
+      }
+
+      // A unique violation with no visible winner means the row exists but
+      // RLS hid it — under sticky routing, a conversation assigned to
+      // another agent is invisible to the caller. Confirm with the service
+      // role so the caller gets an honest 403 instead of a cryptic 500.
+      let hiddenQuery = supabaseAdmin()
+        .from('conversations')
+        .select('id')
+        .eq('account_id', accountId)
+        .eq('contact_id', contactId)
+      if (whatsappConfigId) hiddenQuery = hiddenQuery.eq('whatsapp_config_id', whatsappConfigId)
+      const { data: hidden } = await hiddenQuery.limit(1);
+      if (hidden && hidden.length > 0) {
+        throw new SendMessageError(
+          'conversation_not_accessible',
+          'This conversation is assigned to another team member. Ask a manager to reassign it before messaging this contact.',
+          403
+        );
       }
     }
     console.error('[resolve-conversation] conversation create error:', convErr);

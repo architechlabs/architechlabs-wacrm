@@ -34,6 +34,11 @@ export interface InitiateConversationParams {
   contactId?: string | null;
   phone?: string | null;
   name?: string | null;
+  /** When the caller already sits inside a thread (the inbox composer),
+   *  the conversation is passed directly — resolution by phone would
+   *  re-derive it on the account's default line, which breaks threads
+   *  living on any other line. */
+  conversationId?: string | null;
   templateId: string;
   clientRequestId: string;
   templateMessageParams?: unknown;
@@ -191,6 +196,45 @@ async function loadTargetPhone(
   return phone!;
 }
 
+/**
+ * Resolve the thread the caller is already sitting in. RLS does the
+ * access filtering: a conversation assigned to another agent is
+ * invisible, so it surfaces as a plain not-found here — same shape as
+ * the inbox, where the thread simply is not there for this user.
+ */
+async function loadExistingConversation(
+  db: SupabaseClient,
+  accountId: string,
+  conversationId: string,
+  contactId: string | null
+): Promise<ResolvedConversation> {
+  const { data, error } = await db
+    .from('conversations')
+    .select('id, contact_id')
+    .eq('id', conversationId)
+    .eq('account_id', accountId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('[initiate-conversation] conversation lookup failed:', {
+      code: error.code,
+    });
+    throw new SendMessageError('db_error', 'Could not load the conversation', 500);
+  }
+  if (!data) {
+    throw new SendMessageError('not_found', 'Conversation not found', 404);
+  }
+  if (contactId && data.contact_id !== contactId) {
+    badRequest('conversation_id does not belong to this contact');
+  }
+  return {
+    conversationId: data.id,
+    contactId: data.contact_id,
+    contactCreated: false,
+    conversationCreated: false,
+  };
+}
+
 async function findReservation(
   db: SupabaseClient,
   conversationId: string,
@@ -244,8 +288,16 @@ export async function initiateConversationWithTemplate(
   const contactId = input.contactId?.trim() || null;
   const phone = input.phone?.trim() || null;
   const name = input.name?.trim() || null;
+  const conversationId = input.conversationId?.trim() || null;
 
-  if ((contactId && phone) || (!contactId && !phone)) {
+  if (conversationId) {
+    if (!UUID_PATTERN.test(conversationId)) {
+      badRequest('conversation_id must be a valid UUID');
+    }
+    if (phone) {
+      badRequest('phone cannot be combined with conversation_id');
+    }
+  } else if ((contactId && phone) || (!contactId && !phone)) {
     badRequest('Choose one existing contact or enter one new phone number');
   }
   if (contactId && !UUID_PATTERN.test(contactId)) {
@@ -273,20 +325,19 @@ export async function initiateConversationWithTemplate(
   const templateParams = parseSendTimeParams(input.templateMessageParams);
   validateTemplateParameters(template, templateParams);
 
-  const targetPhone = await loadTargetPhone(
-    db,
-    input.accountId,
-    contactId,
-    phone
-  );
-  const resolved = await resolveConversationByPhone(
-    db,
-    input.accountId,
-    targetPhone,
-    contactId ? null : name,
-    input.userId,
-    contactId
-  );
+  const targetPhone = conversationId
+    ? null
+    : await loadTargetPhone(db, input.accountId, contactId, phone);
+  const resolved = conversationId
+    ? await loadExistingConversation(db, input.accountId, conversationId, contactId)
+    : await resolveConversationByPhone(
+        db,
+        input.accountId,
+        targetPhone!,
+        contactId ? null : name,
+        input.userId,
+        contactId
+      );
 
   // A fresh request id must not bypass a recorded recipient restriction
   // accidentally. Authorized callers may deliberately acknowledge the warning;

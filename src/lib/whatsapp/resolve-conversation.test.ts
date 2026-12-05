@@ -1,8 +1,28 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { resolveConversationByPhone } from './resolve-conversation';
 import { SendMessageError } from './send-message';
+
+// The service-role fallback only runs when a unique collision has no
+// visible winner — i.e. the RLS-hidden-conversation path. Tests script
+// what it "sees" through adminConversationRows.
+const adminScript = vi.hoisted(() => ({
+  conversationRows: [] as { id: string }[],
+}));
+vi.mock('@/lib/flows/admin-client', () => ({
+  supabaseAdmin: () => ({
+    from: () => {
+      const builder: Record<string, unknown> = {
+        select: () => builder,
+        eq: () => builder,
+        limit: () =>
+          Promise.resolve({ data: adminScript.conversationRows, error: null }),
+      };
+      return builder;
+    },
+  }),
+}));
 
 // ------------------------------------------------------------
 // Chainable Supabase stub, scripted per table. Terminal methods
@@ -232,5 +252,49 @@ describe('resolveConversationByPhone', () => {
       contactCreated: false,
       conversationCreated: false,
     });
+  });
+
+  it('throws conversation_not_accessible when the colliding row is RLS-hidden', async () => {
+    // Sticky routing: the conversation exists but is assigned to another
+    // agent, so RLS hides it from BOTH the initial lookup and the
+    // post-collision re-lookup. The service-role fallback still sees it,
+    // so the caller gets an honest 403 instead of a cryptic 500.
+    adminScript.conversationRows = [{ id: 'cv-hidden' }];
+    const db = makeDb({
+      config: { user_id: 'owner-1' },
+      contactCandidates: [{ id: 'c1', phone: '14155550123' }],
+      existingConversationByCall: [null, null],
+      insertConversationError: { code: '23505' },
+    });
+    const err = await resolveConversationByPhone(
+      db,
+      'acct',
+      '+14155550123'
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(SendMessageError);
+    expect(err.code).toBe('conversation_not_accessible');
+    expect(err.status).toBe(403);
+    expect(err.message).toMatch(/assigned to another team member/);
+    adminScript.conversationRows = [];
+  });
+
+  it('keeps the generic db_error when no hidden conversation exists', async () => {
+    // Same collision shape, but the service role also finds nothing — a
+    // genuine database failure, not an isolation artifact.
+    adminScript.conversationRows = [];
+    const db = makeDb({
+      config: { user_id: 'owner-1' },
+      contactCandidates: [{ id: 'c1', phone: '14155550123' }],
+      existingConversationByCall: [null, null],
+      insertConversationError: { code: '23505' },
+    });
+    const err = await resolveConversationByPhone(
+      db,
+      'acct',
+      '+14155550123'
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(SendMessageError);
+    expect(err.code).toBe('db_error');
+    expect(err.status).toBe(500);
   });
 });
