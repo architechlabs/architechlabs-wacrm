@@ -43,6 +43,19 @@ function createMockAdmin(partial: Partial<MockState> = {}): {
   const admin = {
     rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => {
       state.rpcCalls.push({ fn, args });
+      if (fn === 'can_user_access_line') {
+        // Mirror the SQL function: active member who is owner/admin
+        // or holds an explicit line grant.
+        const uid = String(args.p_user_id ?? '');
+        const line = String(args.p_line_id ?? '');
+        const member = state.members[uid];
+        const eligible =
+          !!member &&
+          (member.role === 'owner' ||
+            member.role === 'admin' ||
+            state.grants.has(`${uid}:${line}`));
+        return { data: eligible, error: null };
+      }
       return { data: null, error: null };
     }),
     from: vi.fn((table: string) => {
@@ -154,10 +167,10 @@ describe('sticky-routing', () => {
     });
 
     expect(res).toEqual({ userId: 'user-a', reason: 'reply_context' });
-    expect(state.rpcCalls).toHaveLength(1);
-    expect(state.rpcCalls[0].fn).toBe('upsert_sticky_route');
-    expect(state.rpcCalls[0].args.p_user_id).toBe('user-a');
-    expect(state.rpcCalls[0].args.p_source).toBe('reply_context');
+    const upserts = state.rpcCalls.filter((c) => c.fn === 'upsert_sticky_route');
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0].args.p_user_id).toBe('user-a');
+    expect(upserts[0].args.p_source).toBe('reply_context');
   });
 
   it('routes to active sticky route owner when no reply context is present', async () => {
@@ -216,8 +229,9 @@ describe('sticky-routing', () => {
     });
 
     expect(res).toEqual({ userId: 'user-a', reason: 'recent_outbound' });
-    expect(state.rpcCalls[0].args.p_user_id).toBe('user-a');
-    expect(state.rpcCalls[0].args.p_source).toBe('broadcast');
+    const upserts = state.rpcCalls.filter((c) => c.fn === 'upsert_sticky_route');
+    expect(upserts[0].args.p_user_id).toBe('user-a');
+    expect(upserts[0].args.p_source).toBe('broadcast');
   });
 
   it('leaves organic cold inbound unassigned', async () => {
@@ -231,6 +245,23 @@ describe('sticky-routing', () => {
     expect(res).toEqual({ userId: null, reason: 'unassigned' });
     expect(state.rpcCalls).toHaveLength(0);
     expect(state.conversationUpdates).toHaveLength(0);
+  });
+
+  it('throws instead of reporting ineligible when the eligibility RPC errors', async () => {
+    const { admin } = createMockAdmin({
+      members: { 'user-a': { role: 'member' } },
+      grants: new Set(['user-a:line-1']),
+    });
+    // Force the RPC to fail — an errored check must never be treated as
+    // "definitively ineligible", or transient failures would strip
+    // assignments and delete sticky routes.
+    (admin as { rpc: ReturnType<typeof vi.fn> }).rpc.mockImplementation(
+      async () => ({ data: null, error: { message: 'connection reset' } })
+    );
+
+    await expect(
+      isEligibleLineUser(admin, 'acc-1', 'line-1', 'user-a')
+    ).rejects.toThrow('can_user_access_line failed');
   });
 
   it('bindStickyRoute calls upsert_sticky_route with expected parameters', async () => {

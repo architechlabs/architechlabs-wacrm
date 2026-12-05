@@ -40,7 +40,16 @@ export interface ResolvedInboundRoute {
 /**
  * Verify that a candidate user is still an active member of the account
  * and still holds access to the given WhatsApp line (either via owner/admin
- * membership role or an explicit `member_line_grants` row).
+ * membership or an explicit `member_line_grants` row).
+ *
+ * Delegates to the `can_user_access_line` SECURITY DEFINER function, which
+ * mirrors the membership branch of `can_access_line` — the RBAC logic lives
+ * in one place (SQL) instead of being reimplemented here.
+ *
+ * Throws on RPC failure rather than returning false: an eligibility check
+ * that errored must never be treated as "definitively ineligible", or a
+ * transient failure would strip conversation assignments and delete sticky
+ * routes (exactly what the broken `role`-column query did in production).
  */
 export async function isEligibleLineUser(
   admin: SupabaseClient,
@@ -48,28 +57,17 @@ export async function isEligibleLineUser(
   whatsappConfigId: string,
   userId: string
 ): Promise<boolean> {
-  const { data: member, error: memberError } = await admin
-    .from('account_members')
-    .select('role')
-    .eq('account_id', accountId)
-    .eq('user_id', userId)
-    .maybeSingle();
+  const { data, error } = await admin.rpc('can_user_access_line', {
+    p_account_id: accountId,
+    p_line_id: whatsappConfigId,
+    p_user_id: userId,
+  });
 
-  if (memberError || !member) return false;
-
-  if (member.role === 'owner' || member.role === 'admin') {
-    return true;
+  if (error) {
+    throw new Error(`can_user_access_line failed: ${error.message}`);
   }
 
-  const { data: grant, error: grantError } = await admin
-    .from('member_line_grants')
-    .select('whatsapp_config_id')
-    .eq('account_id', accountId)
-    .eq('user_id', userId)
-    .eq('whatsapp_config_id', whatsappConfigId)
-    .maybeSingle();
-
-  return !grantError && Boolean(grant);
+  return data === true;
 }
 
 /**
