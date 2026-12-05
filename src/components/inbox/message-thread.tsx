@@ -712,6 +712,7 @@ export function MessageThread({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contact_id: contact.id,
+            conversation_id: conversation.id,
             template_id: template.id,
             client_request_id: templateRequestIdRef.current,
             acknowledge_recipient_restriction:

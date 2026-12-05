@@ -38,17 +38,34 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
     }
 
-    // Line-grant check BEFORE anything reaches Meta: a new conversation is
-    // created on the account's default line, so the caller must hold a grant
-    // for it. Admins pass unconditionally; members without the grant 403
-    // before a contact/conversation is created or a message is sent.
-    const { data: defaultLine } = await supabase
-      .from('whatsapp_config')
-      .select('id')
-      .eq('account_id', accountId)
-      .eq('is_default', true)
-      .maybeSingle();
-    await requireLine(ctx, defaultLine?.id ?? null);
+    // Line-grant check BEFORE anything reaches Meta. The caller must hold
+    // a grant for the line the send will use: the conversation's own line
+    // when a conversation id is passed, otherwise the account's default
+    // line (where resolution would create a new conversation). Admins pass
+    // unconditionally; members without the grant 403 before a
+    // contact/conversation is created or a message is sent.
+    let lineIdToCheck: string | null = null;
+    const conversationIdInput =
+      typeof body.conversation_id === 'string' ? body.conversation_id : '';
+    if (conversationIdInput) {
+      const { data: targetConversation } = await supabase
+        .from('conversations')
+        .select('id, whatsapp_config_id')
+        .eq('id', conversationIdInput)
+        .eq('account_id', accountId)
+        .maybeSingle();
+      lineIdToCheck = targetConversation?.whatsapp_config_id ?? null;
+    }
+    if (!lineIdToCheck) {
+      const { data: defaultLine } = await supabase
+        .from('whatsapp_config')
+        .select('id')
+        .eq('account_id', accountId)
+        .eq('is_default', true)
+        .maybeSingle();
+      lineIdToCheck = defaultLine?.id ?? null;
+    }
+    await requireLine(ctx, lineIdToCheck);
 
     try {
       const result = await initiateConversationWithTemplate(supabase, {
@@ -58,6 +75,7 @@ export async function POST(request: Request) {
           typeof body.contact_id === 'string' ? body.contact_id : undefined,
         phone: typeof body.phone === 'string' ? body.phone : undefined,
         name: typeof body.name === 'string' ? body.name : undefined,
+        conversationId: conversationIdInput || undefined,
         templateId:
           typeof body.template_id === 'string' ? body.template_id : '',
         clientRequestId:

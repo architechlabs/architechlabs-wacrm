@@ -2,12 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { MessageTemplate } from '@/types';
 
-const { resolveConversationByPhone } = vi.hoisted(() => ({ resolveConversationByPhone: vi.fn() }));
+const { resolveConversationByPhone, bindStickyRoute } = vi.hoisted(() => ({
+  resolveConversationByPhone: vi.fn(),
+  bindStickyRoute: vi.fn(),
+}));
 vi.mock('@/lib/whatsapp/resolve-conversation', () => ({ resolveConversationByPhone }));
+vi.mock('@/lib/whatsapp/sticky-routing', () => ({ bindStickyRoute }));
 import { reserveBroadcastMessage, saveBroadcastMessage } from './broadcast-message';
 
 describe('saveBroadcastMessage', () => {
-  beforeEach(() => resolveConversationByPhone.mockResolvedValue({ conversationId: 'conv' }));
+  beforeEach(() => {
+    resolveConversationByPhone.mockResolvedValue({ conversationId: 'conv' });
+    bindStickyRoute.mockResolvedValue(undefined);
+  });
 
   it('saves rendered outbound template in the conversation for the selected number', async () => {
     const upsert = vi.fn().mockResolvedValue({ error: null });

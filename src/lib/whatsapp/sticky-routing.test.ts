@@ -255,7 +255,7 @@ describe('sticky-routing', () => {
     // Force the RPC to fail — an errored check must never be treated as
     // "definitively ineligible", or transient failures would strip
     // assignments and delete sticky routes.
-    (admin as { rpc: ReturnType<typeof vi.fn> }).rpc.mockImplementation(
+    (admin as unknown as { rpc: ReturnType<typeof vi.fn> }).rpc.mockImplementation(
       async () => ({ data: null, error: { message: 'connection reset' } })
     );
 
