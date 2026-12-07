@@ -204,6 +204,7 @@ export async function middleware(request: NextRequest) {
     '/pipelines',
     '/broadcasts',
     '/automations',
+    '/my-permissions',
     '/settings',
   ];
   if (

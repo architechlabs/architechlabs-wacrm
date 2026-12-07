@@ -20,6 +20,7 @@ import {
   Radio,
   Settings,
   Shield,
+  ShieldCheck,
   User,
   Users,
   UsersRound,
@@ -64,8 +65,14 @@ const navItems: NavItem[] = [
   { href: '/agents', labelKey: 'aiAgents', icon: Bot },
 ];
 
-const bottomNavItems = [
+interface BottomNavItem extends NavItem {
+  adminOnly?: boolean;
+  memberOnly?: boolean;
+}
+
+const bottomNavItems: BottomNavItem[] = [
   { href: '/settings/scopes', labelKey: 'permissionScopes', icon: KeyRound, adminOnly: true },
+  { href: '/my-permissions', labelKey: 'myPermissions', icon: ShieldCheck, memberOnly: true },
   { href: '/settings', labelKey: 'settings', icon: Settings },
 ];
 
@@ -251,11 +258,12 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
 
           <ul className="flex flex-col gap-1">
             {bottomNavItems
-            .filter(
-              (item) =>
-                !(item as { adminOnly?: boolean }).adminOnly ||
-                ['owner', 'admin'].includes(access?.membership?.membership_role ?? '')
-            )
+            .filter((item) => {
+              const membershipRole = access?.membership?.membership_role ?? '';
+              if (item.adminOnly) return ['owner', 'admin'].includes(membershipRole);
+              if (item.memberOnly) return membershipRole === 'member';
+              return true;
+            })
             .map((item) => {
               const isActive = pathname.startsWith(item.href);
               return (

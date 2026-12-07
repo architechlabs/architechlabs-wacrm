@@ -51,7 +51,7 @@ describe('root request policy', () => {
 });
 
 describe('response cache policy', () => {
-  it.each(['/dashboard', '/inbox', '/contacts', '/settings'])(
+  it.each(['/dashboard', '/inbox', '/contacts', '/my-permissions', '/settings'])(
     'marks %s HTML private and non-cacheable',
     async (pathname) => {
       const response = await nextTesting.unstable_getResponseFromNextConfig({

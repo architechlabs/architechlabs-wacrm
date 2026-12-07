@@ -40,6 +40,7 @@
     "menuSettings": "설정",
     "menuSignOut": "로그아웃",
     "permissionScopes": "사용자 권한",
+    "myPermissions": "내 권한",
     "roleUser": "사용자"
   },
   "Header": {
@@ -60,7 +61,8 @@
     "menuSignOut": "로그아웃",
     "whatsappNumber": "WhatsApp 번호",
     "defaultNumber": "기본",
-    "permissionScopes": "사용자 권한"
+    "permissionScopes": "사용자 권한",
+    "myPermissions": "내 권한"
   },
   "ModeToggle": {
     "switchMode": "{mode} 모드로 전환"
