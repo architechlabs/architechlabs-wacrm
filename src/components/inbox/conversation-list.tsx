@@ -10,9 +10,11 @@ import {
 } from "@/lib/inbox/conversations";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, Plus } from "lucide-react";
+import { Search, ChevronDown, X, Plus, Download, Loader2 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
+import { downloadChatExport } from "@/lib/inbox/download-export";
 import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
@@ -81,7 +83,21 @@ export function ConversationList({
   const [retryRead, setRetryRead] = useState(0);
   const [awaitingReply, setAwaitingReply] = useState<Record<string, string>>({});
   const [awaitingError, setAwaitingError] = useState(false);
+  const [exportingLine, setExportingLine] = useState(false);
   const conversationVersion = conversations.map((c) => `${c.id}:${c.last_message_at ?? ''}`).join('|');
+
+  const handleExportLine = useCallback(async () => {
+    if (!whatsappConfigId || exportingLine) return;
+    setExportingLine(true);
+    try {
+      await downloadChatExport({ configId: whatsappConfigId });
+      toast.success(t("exportReady"));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("exportFailed"));
+    } finally {
+      setExportingLine(false);
+    }
+  }, [whatsappConfigId, exportingLine, t]);
 
   useEffect(() => {
     if (!lineReady || !whatsappConfigId) return;
@@ -414,6 +430,27 @@ export function ConversationList({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
+          )}
+
+          {/* Line-wide chat export — downloads every visible conversation
+              on the selected WhatsApp number as one .txt. Rendered only
+              once a line is actually selected; the server scopes the
+              content to exactly what the user may see (RLS). */}
+          {whatsappConfigId && (
+            <button
+              type="button"
+              onClick={handleExportLine}
+              disabled={exportingLine}
+              aria-label={t("exportAllChats")}
+              title={t("exportAllChats")}
+              className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+            >
+              {exportingLine ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+            </button>
           )}
         </div>
 

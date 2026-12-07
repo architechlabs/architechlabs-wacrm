@@ -159,7 +159,10 @@
       "noConversations": "No conversations found",
       "noMessagesYet": "No messages yet",
       "unknown": "Unknown",
-      "newMessage": "New Message"
+      "newMessage": "New Message",
+      "exportAllChats": "Export all chats",
+      "exportReady": "Chat export downloaded.",
+      "exportFailed": "Export failed"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",
@@ -183,7 +186,10 @@
       "selectConversation": "Select a conversation",
       "selectConversationHint": "Choose a conversation from the left to start messaging",
       "today": "Today",
-      "yesterday": "Yesterday"
+      "yesterday": "Yesterday",
+      "exportChat": "Export chat",
+      "exportReady": "Chat export downloaded.",
+      "exportFailed": "Export failed"
     },
     "sessionTimer": {
       "expired": "Expired",
