@@ -228,7 +228,7 @@ export function MessageThread({
   }, [isRefreshing, onRefresh]);
 
   // Per-conversation chat export — downloads this thread's full message
-  // history as a .txt through the same endpoint as the line-wide export.
+  // history as a .zip through the same endpoint as the line-wide export.
   const [exportingChat, setExportingChat] = useState(false);
   const handleExportChat = useCallback(async () => {
     if (!conversation || exportingChat) return;
