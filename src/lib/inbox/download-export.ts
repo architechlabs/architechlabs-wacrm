@@ -23,7 +23,7 @@ function filenameFromDisposition(disposition: string | null): string | null {
 }
 
 /**
- * Download the export as a .txt file.
+ * Download the export as a .zip archive.
  * Throws an Error with the server's message on failure — callers
  * decide how to surface it (both use toast.error today).
  */
@@ -54,7 +54,7 @@ export async function downloadChatExport(options: DownloadChatExportOptions): Pr
 
   const blob = await res.blob();
   const filename =
-    filenameFromDisposition(res.headers.get('Content-Disposition')) ?? 'chat-export.txt';
+    filenameFromDisposition(res.headers.get('Content-Disposition')) ?? 'chat-export.zip';
 
   const objectUrl = URL.createObjectURL(blob);
   try {

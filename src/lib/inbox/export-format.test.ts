@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  formatConversationTranscript,
+  formatIndexDocument,
   describeMessageContent,
   formatChatExport,
   formatMessageLine,
@@ -293,5 +295,126 @@ describe('sanitizeFileName', () => {
     const name = sanitizeFileName(['chat', '🌸Yolanda'], new Date('2026-12-07T00:00:00Z'));
     expect(name).toMatch(/^chat-[\w.-]+-2026-12-07\.txt$/);
     expect(name).not.toContain('🌸');
+  });
+});
+
+describe('media reference annotations', () => {
+  const mediaMsg = (id: string) =>
+    msg({
+      id,
+      content_type: 'image',
+      media_type: 'image/jpeg',
+      content_text: 'look at this',
+      media_url: 'https://example.supabase.co/storage/v1/object/public/chat-media/x.jpg',
+    });
+
+  it('renders the archived file name when present in the zip', () => {
+    const line = describeMessageContent(mediaMsg('m1'), { kind: 'archived', fileName: 'x.jpg' });
+    expect(line).toBe('[image/image/jpeg] caption: look at this — attached: x.jpg');
+    expect(line).not.toContain('https://');
+  });
+
+  it('explains expired or unreachable media', () => {
+    expect(describeMessageContent(mediaMsg('m1'), { kind: 'unavailable' })).toContain(
+      'media unavailable (expired or unreachable)'
+    );
+  });
+
+  it('explains oversized media', () => {
+    expect(describeMessageContent(mediaMsg('m1'), { kind: 'tooLarge' })).toContain(
+      'media skipped (too large)'
+    );
+  });
+
+  it('points document-delivery PDFs at the app', () => {
+    expect(describeMessageContent(mediaMsg('m1'), { kind: 'inApp' })).toContain(
+      'PDF available in app document deliveries'
+    );
+  });
+
+  it('keeps the raw url when no ref is passed (legacy behavior)', () => {
+    expect(describeMessageContent(mediaMsg('m1'))).toContain('https://example.supabase.co');
+  });
+
+  it('formatMessageLine resolves refs through the message id map', () => {
+    const fmt = new Intl.DateTimeFormat('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'UTC',
+    });
+    const refs = new Map([['m1', { kind: 'archived', fileName: 'photo.jpg' } as const]]);
+    const line = formatMessageLine(mediaMsg('m1'), 'Shikha', PROFILES, fmt, refs);
+    expect(line).toContain('attached: photo.jpg');
+    expect(line).not.toContain('https://');
+  });
+});
+
+describe('formatConversationTranscript', () => {
+  it('builds a standalone document with contact header and footer', () => {
+    const doc = formatConversationTranscript(
+      {
+        id: 'conv-1',
+        status: 'open',
+        contactName: 'Shikha',
+        contactPhone: '917879716775',
+        messages: [
+          msg({ content_text: 'hi', created_at: '2026-11-18T06:30:00.000Z' }),
+        ],
+      },
+      {
+        scopeLines: ['Line: +91 70422 29637 (Satya - Architech Labs)'],
+        profileNames: PROFILES,
+        timeZone: 'UTC',
+        exportedAt: new Date('2026-12-07T06:36:00.000Z'),
+      }
+    );
+
+    expect(doc).toContain('WhatsApp chat export');
+    expect(doc).toContain('Contact: Shikha');
+    expect(doc).toContain('Phone: 917879716775');
+    expect(doc).toContain('Line: +91 70422 29637 (Satya - Architech Labs)');
+    expect(doc).toContain('Exported at: 07 Dec 2026, 06:36 am');
+    expect(doc).toContain('Conversation status: open | Messages: 1');
+    expect(doc).toContain('--- 18 Nov 2026 ---');
+    expect(doc).toContain('] Shikha: hi');
+    expect(doc).toContain('End of chat.');
+  });
+
+  it('handles an empty conversation', () => {
+    const doc = formatConversationTranscript(
+      { id: 'c', status: 'open', contactName: 'X', messages: [] },
+      { profileNames: new Map(), timeZone: 'UTC' }
+    );
+    expect(doc).toContain('(no messages)');
+  });
+});
+
+describe('formatIndexDocument', () => {
+  it('lists folders with counts and totals', () => {
+    const doc = formatIndexDocument({
+      scopeLines: ['Line: +91 70422 29637 (Satya - Architech Labs)'],
+      entries: [
+        { folder: '001 - Shikha - 917879716775', contactName: 'Shikha', messageCount: 18, mediaCount: 5 },
+        { folder: '002 - Mahima Gaur - 918178354841', contactName: 'Mahima Gaur', messageCount: 28, mediaCount: 0 },
+      ],
+      timeZone: 'UTC',
+      exportedAt: new Date('2026-12-07T06:36:00.000Z'),
+    });
+
+    expect(doc).toContain('WhatsApp chat history export');
+    expect(doc).toContain('Conversations: 2 | Messages: 46 | Media files archived: 5');
+    expect(doc).toContain('01  001 - Shikha - 917879716775/  —  18 messages, 5 media files');
+    expect(doc).toContain('02  002 - Mahima Gaur - 918178354841/  —  28 messages, 0 media files');
+  });
+});
+
+describe('sanitizeFileName zip extension', () => {
+  it('produces .zip when requested', () => {
+    const name = sanitizeFileName(['chat-export', '91x'], new Date('2026-12-07T00:00:00Z'), 'zip');
+    expect(name).toBe('chat-export-91x-2026-12-07.zip');
   });
 });

@@ -1,11 +1,16 @@
 // ============================================================
 // GET /api/whatsapp/export?config_id=<line> | conversation_id=<id> [&tz=IANA]
 //
-// Plain-text chat-history export, generated server-side and returned
-// as an attachment download. Two scopes, mutually exclusive:
+// Chat-history export as a streaming .zip archive. Two scopes,
+// mutually exclusive:
 //
 //   - config_id       → every conversation visible on that WhatsApp line
 //   - conversation_id → just that one thread
+//
+// Archive layout: `index.txt` at the root, then one numbered folder
+// per conversation holding `chat.txt` plus whatever media files could
+// be archived. Generation streams entry-by-entry so even a line with
+// hundreds of media files never buffers more than one in memory.
 //
 // SECURITY MODEL: every query runs through the caller's RLS-scoped
 // session client (getCurrentAccount) — never the service role — so the
@@ -22,18 +27,17 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit';
-import {
-  formatChatExport,
-  sanitizeFileName,
-  type ExportConversationSection,
-  type ExportMessageRow,
-} from '@/lib/inbox/export-format';
+import { decrypt } from '@/lib/whatsapp/encryption';
+import { sanitizeFileName, type ExportConversationSection, type ExportMessageRow } from '@/lib/inbox/export-format';
+import { createStreamingZip, writeExportZip } from '@/lib/inbox/export-zip';
+import { makeExportMediaFetcher } from '@/lib/inbox/export-media';
 
 export const dynamic = 'force-dynamic';
 
 const CONVERSATION_PAGE = 500;
 const MESSAGE_CHUNK = 150;
 const MESSAGE_PAGE = 1000;
+const MESSAGE_FETCH_CONCURRENCY = 4;
 
 interface ContactEmbed {
   name?: string | null;
@@ -48,6 +52,13 @@ interface ConversationRow {
   created_at: string;
   whatsapp_config_id?: string | null;
   contacts?: ContactEmbed | ContactEmbed[] | null;
+}
+
+interface LineRow {
+  id: string;
+  display_phone_number?: string | null;
+  verified_name?: string | null;
+  access_token?: string | null;
 }
 
 function embedOne<T>(embed: T | T[] | null | undefined): T | null {
@@ -77,8 +88,11 @@ async function fetchLineConversations(
 
 /**
  * Fetch every message for a set of conversations. `.in()` is chunked so
- * the query string stays well within PostgREST URL limits, and each chunk
- * is range-paged since a busy chunk can exceed the server's row cap.
+ * the query string stays well within PostgREST URL limits; each chunk is
+ * range-paged since a busy chunk can exceed the server's row cap. Chunks
+ * are independent, so a small concurrency pool overlaps their round
+ * trips — strictly sequential fetching made a line export take ~16 s of
+ * pure network latency even before media enters the picture.
  */
 async function fetchMessagesForConversations(
   supabase: SupabaseClient,
@@ -88,8 +102,12 @@ async function fetchMessagesForConversations(
     conversationIds.map((id) => [id, []])
   );
 
+  const chunks: string[][] = [];
   for (let i = 0; i < conversationIds.length; i += MESSAGE_CHUNK) {
-    const chunk = conversationIds.slice(i, i + MESSAGE_CHUNK);
+    chunks.push(conversationIds.slice(i, i + MESSAGE_CHUNK));
+  }
+
+  const fetchChunk = async (chunk: string[]) => {
     for (let from = 0; ; from += MESSAGE_PAGE) {
       const { data, error } = await supabase
         .from('messages')
@@ -106,9 +124,20 @@ async function fetchMessagesForConversations(
       }
       if ((data ?? []).length < MESSAGE_PAGE) break;
     }
-  }
+  };
 
-  // Chunks return in creation order within the chunk, but a conversation's
+  let next = 0;
+  const lanes = Array.from(
+    { length: Math.min(MESSAGE_FETCH_CONCURRENCY, chunks.length) },
+    async () => {
+      while (next < chunks.length) {
+        await fetchChunk(chunks[next++]);
+      }
+    }
+  );
+  await Promise.all(lanes);
+
+  // Parallel lanes interleave chunk completion order, and a conversation's
   // messages can span pages — sort each bucket defensively.
   for (const rows of byConversation.values()) {
     rows.sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -151,11 +180,11 @@ async function fetchProfileNames(
   return names;
 }
 
-function textResponse(body: string, filename: string): Response {
-  return new Response(body, {
+function zipResponse(stream: ReadableStream<Uint8Array>, filename: string): Response {
+  return new Response(stream, {
     status: 200,
     headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Type': 'application/zip',
       'Content-Disposition': `attachment; filename="${filename}"`,
       // Same posture as every other private response: never cacheable.
       'Cache-Control': 'no-store',
@@ -174,7 +203,8 @@ function lineLabelOf(line: {
 export async function GET(request: Request) {
   try {
     const ctx = await getCurrentAccount();
-    // Per-user budget — a line export costs dozens of DB round trips.
+    // Per-user budget — a line export costs dozens of DB round trips
+    // plus a media fetch per attachment.
     const limit = checkRateLimit(`export:${ctx.userId}`, RATE_LIMITS.export);
     if (!limit.success) {
       return rateLimitResponse(limit);
@@ -199,23 +229,27 @@ export async function GET(request: Request) {
     }
 
     // --------------------------------------------------------
-    // Resolve the conversation set + scope header lines.
+    // Resolve the conversation set + scope header lines. The line row is
+    // also the source of the access token meta-proxy media needs — kept
+    // encrypted until (and unless) such media actually appears.
     // --------------------------------------------------------
     const scopeLines: string[] = [];
     let conversations: ConversationRow[];
     const filenameParts: Array<string | number | null> = [];
+    let lineRow: LineRow | null = null;
 
     if (configId) {
-      const { data: lineRow, error: lineError } = await ctx.supabase
+      const { data, error: lineError } = await ctx.supabase
         .from('whatsapp_config')
-        .select('id, display_phone_number, verified_name')
+        .select('id, display_phone_number, verified_name, access_token')
         .eq('id', configId)
         .eq('account_id', ctx.accountId)
         .maybeSingle();
       if (lineError) throw new Error(`Line read failed: ${lineError.message}`);
-      if (!lineRow) {
+      if (!data) {
         return NextResponse.json({ error: 'Line not found' }, { status: 404 });
       }
+      lineRow = data as LineRow;
       scopeLines.push(`Line: ${lineLabelOf(lineRow)}`);
       filenameParts.push('chat-export', (lineRow.display_phone_number ?? '').replace(/\D/g, '') || lineRow.id);
 
@@ -234,14 +268,15 @@ export async function GET(request: Request) {
       conversations = [conv as ConversationRow];
 
       // Include the line in the header when the thread belongs to one —
-      // useful context once the file is detached from the app.
+      // useful context once the archive is detached from the app.
       if (conv.whatsapp_config_id) {
-        const { data: lineRow } = await ctx.supabase
+        const { data } = await ctx.supabase
           .from('whatsapp_config')
-          .select('id, display_phone_number, verified_name')
+          .select('id, display_phone_number, verified_name, access_token')
           .eq('id', conv.whatsapp_config_id)
           .maybeSingle();
-        if (lineRow) {
+        if (data) {
+          lineRow = data as LineRow;
           scopeLines.push(`Line: ${lineLabelOf(lineRow)}`);
         }
       }
@@ -268,20 +303,41 @@ export async function GET(request: Request) {
 
     if (conversationId) {
       const section = sections[0];
-      scopeLines.unshift(`Contact: ${section.contactName} (${section.contactPhone ?? 'n/a'})`);
       filenameParts.push('chat', (section.contactPhone ?? '').replace(/\D/g, '') || section.id);
     }
 
     const profileNames = await fetchProfileNames(ctx.supabase, sections);
 
-    const document = formatChatExport({
-      scopeLines,
-      conversations: sections,
-      profileNames,
-      timeZone: tz,
+    // --------------------------------------------------------
+    // Stream the archive. The producer runs detached — the response is
+    // handed to the client immediately and zip bytes flow as they're
+    // generated. Per-file media failures are annotated in transcripts;
+    // a catastrophic failure aborts the stream mid-download.
+    // --------------------------------------------------------
+    const { stream, zip } = createStreamingZip();
+
+    const fetchMedia = makeExportMediaFetcher(async () => {
+      if (!lineRow?.access_token) return null;
+      try {
+        return decrypt(lineRow.access_token);
+      } catch (err) {
+        console.warn('[export] access token decrypt failed:', err);
+        return null;
+      }
     });
 
-    return textResponse(document, sanitizeFileName(filenameParts));
+    void writeExportZip(zip, {
+      sections,
+      scopeLines,
+      profileNames,
+      timeZone: tz,
+      fetchMedia,
+    }).catch((err) => {
+      console.error('[export] zip assembly failed:', err);
+      zip.abort(err);
+    });
+
+    return zipResponse(stream, sanitizeFileName(filenameParts, undefined, 'zip'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('read failed')) {
       console.error('[export] generation failed:', error.message);

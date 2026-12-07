@@ -433,7 +433,7 @@ export function ConversationList({
           )}
 
           {/* Line-wide chat export — downloads every visible conversation
-              on the selected WhatsApp number as one .txt. Rendered only
+              on the selected WhatsApp number as one .zip. Rendered only
               once a line is actually selected; the server scopes the
               content to exactly what the user may see (RLS). */}
           {whatsappConfigId && (

@@ -1,23 +1,19 @@
 // ============================================================
 // Chat export formatting — pure functions that turn conversation
-// and message rows into the plain-text export document downloaded
-// from the inbox. No I/O, no Supabase — fully unit-testable.
+// and message rows into the plain-text documents inside the export
+// archive downloaded from the inbox. No I/O, no Supabase — fully
+// unit-testable.
 //
-// The output format mirrors the proven standalone script
+// Three document shapes:
+//
+//   formatConversationTranscript — one per-conversation `chat.txt`
+//   formatIndexDocument          — the archive-root `index.txt`
+//   formatChatExport             — legacy combined multi-conversation
+//                                  transcript (no longer served by the
+//                                  export route, kept for reuse)
+//
+// Message lines mirror the proven standalone script
 // (`scripts/export-line-chat-history.mjs`):
-//
-//   ========================================================================
-//   WhatsApp chat history export
-//   Line: +91 70422 29637 (Satya - Architech Labs)
-//   Exported at: 07 Dec 2026, 12:06 pm
-//   Conversations: 43
-//   ========================================================================
-//
-//   ------------------------------------------------------------------------
-//   CONTACT: ~Shikha
-//   Phone: 917879716775 | Email: .. | Company: ..
-//   Conversation status: open | Messages: 18
-//   ------------------------------------------------------------------------
 //
 //   --- 18 Nov 2026 ---
 //   [18 Nov 2026, 11:56 am] Agent: Hi....Satya this side  (read)
@@ -26,6 +22,9 @@
 
 /** Message row shape the export needs — a subset of the messages table. */
 export interface ExportMessageRow {
+  /** Present on real rows (`select('*')`); optional only so bare test
+   *  fixtures don't need to invent ids. Media references key on it. */
+  id?: string;
   sender_type: string;
   sender_id?: string | null;
   sent_by_user_id?: string | null;
@@ -40,6 +39,19 @@ export interface ExportMessageRow {
   failure_reason?: string | null;
   broadcast_id?: string | null;
 }
+
+/**
+ * How one message's media ended up in the archive. Keyed by message id
+ * and passed into the formatters so transcript lines can point at the
+ * archived file — or say honestly why there isn't one.
+ */
+export type MediaRef =
+  | { kind: 'archived'; fileName: string }
+  | { kind: 'unavailable' }
+  | { kind: 'tooLarge' }
+  | { kind: 'inApp' };
+
+export type MediaRefMap = ReadonlyMap<string, MediaRef>;
 
 /** One conversation section of the export, messages pre-sorted ascending. */
 export interface ExportConversationSection {
@@ -61,6 +73,34 @@ export interface FormatChatExportOptions {
   /** IANA timezone — validated; invalid values fall back to UTC. */
   timeZone?: string | null;
   /** "Exported at" timestamp — injectable for tests. Defaults to now. */
+  exportedAt?: Date;
+  /** Archive outcomes per message id — drives media annotations. */
+  mediaRefs?: MediaRefMap;
+}
+
+export interface FormatTranscriptOptions {
+  /** Extra header lines scoping the transcript, e.g. `Line: +91 …`. */
+  scopeLines?: string[];
+  profileNames: ReadonlyMap<string, string>;
+  timeZone?: string | null;
+  exportedAt?: Date;
+  mediaRefs?: MediaRefMap;
+}
+
+/** One row of the archive-root index. */
+export interface ExportIndexEntry {
+  /** Folder name within the zip, without a trailing slash. */
+  folder: string;
+  contactName: string;
+  messageCount: number;
+  /** Media files actually archived into the folder. */
+  mediaCount: number;
+}
+
+export interface FormatIndexOptions {
+  scopeLines: string[];
+  entries: ExportIndexEntry[];
+  timeZone?: string | null;
   exportedAt?: Date;
 }
 
@@ -122,7 +162,10 @@ export function resolveSenderName(
 }
 
 /** Render the body of one message line according to its content type. */
-export function describeMessageContent(message: ExportMessageRow): string {
+export function describeMessageContent(
+  message: ExportMessageRow,
+  mediaRef?: MediaRef
+): string {
   const text = message.content_text ?? '';
   switch (message.content_type) {
     case 'text':
@@ -137,7 +180,7 @@ export function describeMessageContent(message: ExportMessageRow): string {
       return (
         `[${message.content_type}${message.media_type ? '/' + message.media_type : ''}]` +
         `${text ? ' caption: ' + text : ''}` +
-        `${message.media_url ? ' — ' + message.media_url : ''}`
+        describeMediaRef(message, mediaRef)
       );
     case 'interactive':
       return `[interactive reply${text ? ': ' + text : ''}]`;
@@ -150,16 +193,40 @@ export function describeMessageContent(message: ExportMessageRow): string {
   }
 }
 
+/**
+ * The media tail of a media message line. With no ref information the
+ * legacy behavior stands: print the stored URL verbatim. Once the export
+ * archives files into the zip the URL is dead weight — what matters is
+ * which local file holds the bytes, or why none does.
+ */
+function describeMediaRef(message: ExportMessageRow, mediaRef?: MediaRef): string {
+  if (!mediaRef) {
+    return message.media_url ? ' — ' + message.media_url : '';
+  }
+  switch (mediaRef.kind) {
+    case 'archived':
+      return ` — attached: ${mediaRef.fileName}`;
+    case 'unavailable':
+      return ' — media unavailable (expired or unreachable)';
+    case 'tooLarge':
+      return ' — media skipped (too large)';
+    case 'inApp':
+      return ' — PDF available in app document deliveries';
+  }
+}
+
 /** Render one full message line: `[time] Sender: body  (meta)`. */
 export function formatMessageLine(
   message: ExportMessageRow,
   contactName: string,
   profileNames: ReadonlyMap<string, string>,
-  fmt: Intl.DateTimeFormat
+  fmt: Intl.DateTimeFormat,
+  mediaRefs?: MediaRefMap
 ): string {
   const time = fmt.format(new Date(message.created_at));
   const who = resolveSenderName(message, contactName, profileNames);
-  const body = describeMessageContent(message);
+  const ref = message.id ? mediaRefs?.get(message.id) : undefined;
+  const body = describeMessageContent(message, ref);
 
   const meta: string[] = [];
   if (message.broadcast_id) meta.push('broadcast');
@@ -172,7 +239,115 @@ export function formatMessageLine(
   return `[${time}] ${who}: ${body}${meta.length ? '  (' + meta.join(', ') + ')' : ''}`;
 }
 
-/** Build the complete export document. */
+/**
+ * The day-separated message lines of one conversation. Shared by the
+ * standalone transcript and the combined multi-conversation document.
+ */
+function renderConversationLines(
+  conv: ExportConversationSection,
+  profileNames: ReadonlyMap<string, string>,
+  fmtTime: Intl.DateTimeFormat,
+  fmtDay: Intl.DateTimeFormat,
+  mediaRefs?: MediaRefMap
+): string[] {
+  const out: string[] = [];
+  if (conv.messages.length === 0) {
+    out.push('(no messages)');
+    return out;
+  }
+
+  let lastDay = '';
+  for (const message of conv.messages) {
+    const day = fmtDay.format(new Date(message.created_at));
+    if (day !== lastDay) {
+      out.push('');
+      out.push(`--- ${day} ---`);
+      lastDay = day;
+    }
+    out.push(formatMessageLine(message, conv.contactName, profileNames, fmtTime, mediaRefs));
+  }
+  return out;
+}
+
+function contactLineOf(conv: ExportConversationSection): string {
+  const bits = [`Phone: ${conv.contactPhone ?? 'n/a'}`];
+  if (conv.contactEmail) bits.push(`Email: ${conv.contactEmail}`);
+  if (conv.contactCompany) bits.push(`Company: ${conv.contactCompany}`);
+  return bits.join(' | ');
+}
+
+/**
+ * One conversation as a standalone `chat.txt` — the document that sits
+ * inside the conversation's archive folder, next to its media files.
+ */
+export function formatConversationTranscript(
+  conv: ExportConversationSection,
+  options: FormatTranscriptOptions
+): string {
+  const tz = safeTimeZone(options.timeZone);
+  const fmtTime = timeFormatter(tz);
+  const fmtDay = dayFormatter(tz);
+  const exportedAt = options.exportedAt ?? new Date();
+
+  const out: string[] = [];
+  out.push(RULE);
+  out.push('WhatsApp chat export');
+  out.push(`Contact: ${conv.contactName}`);
+  out.push(contactLineOf(conv));
+  for (const line of options.scopeLines ?? []) out.push(line);
+  out.push(`Exported at: ${fmtTime.format(exportedAt)}`);
+  out.push(`Conversation status: ${conv.status} | Messages: ${conv.messages.length}`);
+  out.push(RULE);
+
+  out.push(...renderConversationLines(conv, options.profileNames, fmtTime, fmtDay, options.mediaRefs));
+
+  out.push('');
+  out.push(RULE);
+  out.push('End of chat.');
+  out.push(RULE);
+
+  return out.join('\n');
+}
+
+/**
+ * The archive-root `index.txt` — what the export is, plus the folder
+ * listing so a reader can find a conversation without extracting first.
+ */
+export function formatIndexDocument(options: FormatIndexOptions): string {
+  const tz = safeTimeZone(options.timeZone);
+  const fmtTime = timeFormatter(tz);
+  const exportedAt = options.exportedAt ?? new Date();
+
+  const totalMessages = options.entries.reduce((n, e) => n + e.messageCount, 0);
+  const totalMedia = options.entries.reduce((n, e) => n + e.mediaCount, 0);
+
+  const out: string[] = [];
+  out.push(RULE);
+  out.push('WhatsApp chat history export');
+  for (const line of options.scopeLines) out.push(line);
+  out.push(`Exported at: ${fmtTime.format(exportedAt)}`);
+  out.push(
+    `Conversations: ${options.entries.length} | Messages: ${totalMessages} | Media files archived: ${totalMedia}`
+  );
+  out.push(RULE);
+  out.push('');
+  out.push('Each conversation is in its own folder: chat.txt plus the media');
+  out.push('files that could be archived. Transcript lines reference media by');
+  out.push('the file name in the same folder.');
+  out.push('');
+
+  const width = Math.max(2, String(options.entries.length).length);
+  options.entries.forEach((entry, i) => {
+    const num = String(i + 1).padStart(width, '0');
+    out.push(
+      `${num}  ${entry.folder}/  —  ${entry.messageCount} messages, ${entry.mediaCount} media files`
+    );
+  });
+
+  return out.join('\n');
+}
+
+/** Build the combined multi-conversation export document. */
 export function formatChatExport(options: FormatChatExportOptions): string {
   const tz = safeTimeZone(options.timeZone);
   const fmtTime = timeFormatter(tz);
@@ -196,28 +371,11 @@ export function formatChatExport(options: FormatChatExportOptions): string {
     out.push('');
     out.push(SECTION_RULE);
     out.push(`CONTACT: ${conv.contactName}`);
-    const contactBits = [`Phone: ${conv.contactPhone ?? 'n/a'}`];
-    if (conv.contactEmail) contactBits.push(`Email: ${conv.contactEmail}`);
-    if (conv.contactCompany) contactBits.push(`Company: ${conv.contactCompany}`);
-    out.push(contactBits.join(' | '));
+    out.push(contactLineOf(conv));
     out.push(`Conversation status: ${conv.status} | Messages: ${messages.length}`);
     out.push(SECTION_RULE);
 
-    if (messages.length === 0) {
-      out.push('(no messages)');
-      continue;
-    }
-
-    let lastDay = '';
-    for (const message of messages) {
-      const day = fmtDay.format(new Date(message.created_at));
-      if (day !== lastDay) {
-        out.push('');
-        out.push(`--- ${day} ---`);
-        lastDay = day;
-      }
-      out.push(formatMessageLine(message, conv.contactName, options.profileNames, fmtTime));
-    }
+    out.push(...renderConversationLines(conv, options.profileNames, fmtTime, fmtDay, options.mediaRefs));
   }
 
   out.push('');
@@ -235,7 +393,8 @@ export function formatChatExport(options: FormatChatExportOptions): string {
  */
 export function sanitizeFileName(
   parts: Array<string | number | null | undefined>,
-  date: Date = new Date()
+  date: Date = new Date(),
+  extension: string = 'txt'
 ): string {
   const cleaned = parts
     .filter((p): p is string | number => p !== null && p !== undefined && p !== '')
@@ -247,5 +406,5 @@ export function sanitizeFileName(
     )
     .filter(Boolean);
   const stamp = date.toISOString().slice(0, 10);
-  return `${cleaned.join('-')}-${stamp}.txt`;
+  return `${cleaned.join('-')}-${stamp}.${extension}`;
 }
