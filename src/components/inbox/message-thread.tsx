@@ -30,6 +30,8 @@ import {
   RefreshCw,
   PanelRightOpen,
   PanelRightClose,
+  FileDown,
+  Loader2,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useTranslations } from "next-intl";
@@ -59,6 +61,7 @@ import {
 import { AiThreadBanner } from "./ai-thread-banner";
 import { buildReplyPreview } from "./reply-quote";
 import { renderTemplateBody } from "@/lib/whatsapp/template-body";
+import { downloadChatExport } from "@/lib/inbox/download-export";
 import { toast } from "sonner";
 import {
   isNoCustomerResponseConversation,
@@ -223,6 +226,22 @@ export function MessageThread({
       refreshTimerRef.current = null;
     }, 700);
   }, [isRefreshing, onRefresh]);
+
+  // Per-conversation chat export — downloads this thread's full message
+  // history as a .txt through the same endpoint as the line-wide export.
+  const [exportingChat, setExportingChat] = useState(false);
+  const handleExportChat = useCallback(async () => {
+    if (!conversation || exportingChat) return;
+    setExportingChat(true);
+    try {
+      await downloadChatExport({ conversationId: conversation.id });
+      toast.success(t("exportReady"));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("exportFailed"));
+    } finally {
+      setExportingChat(false);
+    }
+  }, [conversation, exportingChat, t]);
   const [replyTo, setReplyTo] = useState<ReplyDraft | null>(null);
   // Which attachment the media viewer is showing. Lives here rather than in
   // the bubble so the viewer can page through every image/video in the
@@ -1008,6 +1027,24 @@ export function MessageThread({
               )}
             </button>
           )}
+
+          {/* Export this conversation — downloads the full thread as a
+              .txt file. Uses the shared export endpoint, so content is
+              scoped by the same RLS rules that render the inbox. */}
+          <button
+            type="button"
+            onClick={handleExportChat}
+            disabled={exportingChat}
+            aria-label={t("exportChat")}
+            title={t("exportChat")}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+          >
+            {exportingChat ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FileDown className="h-3.5 w-3.5" />
+            )}
+          </button>
 
           {/* Manual refresh — forces a refetch of the messages + the
               conversation list (the parent bumps its resyncToken). Useful
