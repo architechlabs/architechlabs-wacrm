@@ -21,6 +21,7 @@ import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
+import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit';
 import {
   formatChatExport,
   sanitizeFileName,
@@ -173,6 +174,12 @@ function lineLabelOf(line: {
 export async function GET(request: Request) {
   try {
     const ctx = await getCurrentAccount();
+    // Per-user budget — a line export costs dozens of DB round trips.
+    const limit = checkRateLimit(`export:${ctx.userId}`, RATE_LIMITS.export);
+    if (!limit.success) {
+      return rateLimitResponse(limit);
+    }
+
     const url = new URL(request.url);
     const configId = url.searchParams.get('config_id');
     const conversationId = url.searchParams.get('conversation_id');

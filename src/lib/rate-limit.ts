@@ -131,6 +131,12 @@ export const RATE_LIMITS = {
    *  fidget with reactions and a single "swap" is actually two calls
    *  (remove + add) under the hood. */
   react: { limit: 120, windowMs: 60_000 },
+  /** Chat-history export. Read-only but expensive: a line export pages
+   *  every conversation on the line plus their messages, dozens of DB
+   *  round trips for a busy number. 10/min per user is far above what
+   *  the two inbox buttons can legitimately trigger (both disable while
+   *  a download is in flight) while bounding a scripted loop. */
+  export: { limit: 10, windowMs: 60_000 },
   /** Invitation peek (public, per-IP). 30/min lets a forwarded link
    *  retry a handful of times under flaky connectivity without
    *  enabling brute-force token enumeration. With 256-bit tokens the
