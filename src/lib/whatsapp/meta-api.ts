@@ -228,6 +228,13 @@ export async function getSubscribedApps(
 // Sending
 // ============================================================
 
+export type DirectSendCategory = 'utility' | 'authentication' | 'service'
+
+export interface DirectSendConfig {
+  /** Optional business-named template attribution (lowercase alphanumeric + underscores, max 512 chars). Utility only. */
+  template_name?: string
+}
+
 export interface SendTextMessageArgs {
   phoneNumberId: string
   accessToken: string
@@ -236,16 +243,29 @@ export interface SendTextMessageArgs {
   /** Meta's message_id of the message being replied to. Adds a `context` field
    *  so WhatsApp renders the new message as a reply with a quote preview. */
   contextMessageId?: string
+  /** Direct Send category. Set to `'utility'` to send a business-initiated utility message without a pre-approved template. */
+  category?: DirectSendCategory
+  /** Optional Direct Send configuration, applied only when `category` is set. */
+  directSendConfig?: DirectSendConfig
 }
 
 /**
- * Send a free-form WhatsApp text message.
- * Only works inside the 24-hour customer service window.
+ * Send a WhatsApp text message.
+ * Without `category` (or `category: 'service'`), only works inside the 24-hour customer service window.
+ * With `category: 'utility'`, uses Meta Direct Send to send business-initiated utility messages.
  */
 export async function sendTextMessage(
   args: SendTextMessageArgs
 ): Promise<MetaSendResult> {
-  const { phoneNumberId, accessToken, to, text, contextMessageId } = args
+  const {
+    phoneNumberId,
+    accessToken,
+    to,
+    text,
+    contextMessageId,
+    category,
+    directSendConfig,
+  } = args
   const url = `${graphApiBase()}/${phoneNumberId}/messages`
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
@@ -256,6 +276,12 @@ export async function sendTextMessage(
   }
   if (contextMessageId) {
     body.context = { message_id: contextMessageId }
+  }
+  if (category) {
+    body.category = category
+    if (directSendConfig?.template_name) {
+      body.direct_send_config = { template_name: directSendConfig.template_name }
+    }
   }
   const response = await fetch(url, {
     method: 'POST',
