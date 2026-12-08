@@ -414,16 +414,32 @@ export async function POST(request: Request) {
     // Resolve the selected conversations. RLS decides visibility — ids
     // the caller can't see simply don't come back, and if nothing comes
     // back the selection is indistinguishable from nonexistent: 404.
+    // The .in() is chunked for the same reason message fetching is:
+    // 200 UUIDs in one filter put ~7.5 KB into the request URL, which
+    // borders on proxy request-line limits — chunking keeps each query
+    // comfortably small.
     // --------------------------------------------------------
-    const { data, error: convError } = await ctx.supabase
-      .from('conversations')
-      .select(CONVERSATION_SELECT)
-      .in('id', parsed.conversationIds)
-      .eq('account_id', ctx.accountId)
-      .order('created_at', { ascending: true });
-    if (convError) throw new Error(`Conversation read failed: ${convError.message}`);
-
-    const conversations = (data ?? []) as ConversationRow[];
+    const RESOLVE_CHUNK = 100;
+    const idChunks: string[][] = [];
+    for (let i = 0; i < parsed.conversationIds.length; i += RESOLVE_CHUNK) {
+      idChunks.push(parsed.conversationIds.slice(i, i + RESOLVE_CHUNK));
+    }
+    const resolved = await Promise.all(
+      idChunks.map(async (chunk) => {
+        const { data, error: convError } = await ctx.supabase
+          .from('conversations')
+          .select(CONVERSATION_SELECT)
+          .in('id', chunk)
+          .eq('account_id', ctx.accountId);
+        if (convError) throw new Error(`Conversation read failed: ${convError.message}`);
+        return (data ?? []) as ConversationRow[];
+      })
+    );
+    // Chunks resolve independently — merge, then restore chronological
+    // order across the whole selection.
+    const conversations = resolved
+      .flat()
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
     if (conversations.length === 0) {
       return NextResponse.json({ error: 'No accessible conversations in selection' }, { status: 404 });
     }
