@@ -162,7 +162,13 @@
       "newMessage": "New Message",
       "exportAllChats": "Export all chats",
       "exportReady": "Chat export downloaded.",
-      "exportFailed": "Export failed"
+      "exportFailed": "Export failed",
+      "selectChatsToExport": "Select chats to export",
+      "selectedCount": "{count} selected",
+      "selectAll": "Select all",
+      "deselectAll": "Deselect all",
+      "exportSelected": "Export",
+      "cancelSelection": "Cancel selection"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",

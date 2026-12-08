@@ -1,11 +1,13 @@
 // ============================================================
-// GET /api/whatsapp/export?config_id=<line> | conversation_id=<id> [&tz=IANA]
+// GET  /api/whatsapp/export?config_id=<line> | conversation_id=<id> [&tz=IANA]
+// POST /api/whatsapp/export  { conversation_ids: string[], tz?: string }
 //
-// Chat-history export as a streaming .zip archive. Two scopes,
-// mutually exclusive:
+// Chat-history export as a streaming .zip archive. Three scopes:
 //
-//   - config_id       → every conversation visible on that WhatsApp line
-//   - conversation_id → just that one thread
+//   - config_id (GET)        → every conversation visible on that line
+//   - conversation_id (GET)  → just that one thread
+//   - conversation_ids (POST) → an explicit selection from the inbox
+//                              (GET can't carry 50+ UUIDs of query string)
 //
 // Archive layout: `index.txt` at the root, then one numbered folder
 // per conversation holding `chat.txt` plus whatever media files could
@@ -17,7 +19,8 @@
 // export can only contain what the caller already sees in the inbox:
 // agents get their sticky-routed + unassigned threads on granted lines,
 // managers/owners everything. A line the caller has no grant for doesn't
-// even resolve, so the export of an invisible line is a clean 404.
+// even resolve, so the export of an invisible line is a clean 404 — and
+// a crafted POST body can only ever select what RLS would show anyway.
 // Platform-owner workspace impersonation inherits correct scoping from
 // the same RLS context without any special-casing.
 // ============================================================
@@ -25,12 +28,13 @@
 import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
+import { getCurrentAccount, toErrorResponse, type AccountContext } from '@/lib/auth/account';
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from '@/lib/rate-limit';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { sanitizeFileName, type ExportConversationSection, type ExportMessageRow } from '@/lib/inbox/export-format';
 import { createStreamingZip, writeExportZip } from '@/lib/inbox/export-zip';
 import { makeExportMediaFetcher } from '@/lib/inbox/export-media';
+import { parseExportSelectionBody } from './selection-validation';
 
 export const dynamic = 'force-dynamic';
 
@@ -61,6 +65,10 @@ interface LineRow {
   access_token?: string | null;
 }
 
+const CONVERSATION_SELECT =
+  'id, status, created_at, whatsapp_config_id, contacts(name, phone, email, company)';
+const LINE_SELECT = 'id, display_phone_number, verified_name, access_token';
+
 function embedOne<T>(embed: T | T[] | null | undefined): T | null {
   if (!embed) return null;
   return Array.isArray(embed) ? (embed[0] ?? null) : embed;
@@ -75,7 +83,7 @@ async function fetchLineConversations(
   for (let from = 0; ; from += CONVERSATION_PAGE) {
     const { data, error } = await supabase
       .from('conversations')
-      .select('id, status, created_at, whatsapp_config_id, contacts(name, phone, email, company)')
+      .select(CONVERSATION_SELECT)
       .eq('whatsapp_config_id', configId)
       .order('created_at', { ascending: true })
       .range(from, from + CONVERSATION_PAGE - 1);
@@ -180,18 +188,6 @@ async function fetchProfileNames(
   return names;
 }
 
-function zipResponse(stream: ReadableStream<Uint8Array>, filename: string): Response {
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename="${filename}"`,
-      // Same posture as every other private response: never cacheable.
-      'Cache-Control': 'no-store',
-    },
-  });
-}
-
 function lineLabelOf(line: {
   display_phone_number?: string | null;
   verified_name?: string | null;
@@ -200,15 +196,106 @@ function lineLabelOf(line: {
   return line.verified_name ? `${number} (${line.verified_name})` : number;
 }
 
-export async function GET(request: Request) {
+/** Auth + per-user rate-limit prelude shared by GET and POST. Returns
+ *  the account context, or a ready-to-return error response. */
+async function guardExport(): Promise<AccountContext | NextResponse> {
   try {
     const ctx = await getCurrentAccount();
-    // Per-user budget — a line export costs dozens of DB round trips
+    // Per-user budget — an export costs dozens of DB round trips
     // plus a media fetch per attachment.
     const limit = checkRateLimit(`export:${ctx.userId}`, RATE_LIMITS.export);
     if (!limit.success) {
       return rateLimitResponse(limit);
     }
+    return ctx;
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+/**
+ * Everything after the conversation set is known, identical across all
+ * three scopes: fetch messages, shape sections, resolve sender names,
+ * stream the zip. Media for Meta-proxy URLs needs a line access token —
+ * selections are single-line in practice (the inbox shows one line at a
+ * time), so the first token-bearing line covers it; a hand-crafted
+ * cross-line POST degrades those files to 'unavailable' annotations,
+ * never wrong data.
+ */
+async function respondWithZipExport(args: {
+  ctx: AccountContext;
+  conversations: ConversationRow[];
+  lineRows: LineRow[];
+  scopeLines: string[];
+  filenameParts: Array<string | number | null>;
+  tz: string | null;
+}): Promise<Response> {
+  const { ctx, conversations, lineRows, scopeLines, filenameParts, tz } = args;
+
+  const convIds = conversations.map((c) => c.id);
+  const messagesByConversation = await fetchMessagesForConversations(ctx.supabase, convIds);
+
+  const sections: ExportConversationSection[] = conversations.map((conv) => {
+    const contact = embedOne(conv.contacts);
+    return {
+      id: conv.id,
+      status: conv.status,
+      contactName: contact?.name || contact?.phone || 'Unknown',
+      contactPhone: contact?.phone ?? null,
+      contactEmail: contact?.email ?? null,
+      contactCompany: contact?.company ?? null,
+      messages: messagesByConversation.get(conv.id) ?? [],
+    };
+  });
+
+  const profileNames = await fetchProfileNames(ctx.supabase, sections);
+
+  // --------------------------------------------------------
+  // Stream the archive. The producer runs detached — the response is
+  // handed to the client immediately and zip bytes flow as they're
+  // generated. Per-file media failures are annotated in transcripts;
+  // a catastrophic failure aborts the stream mid-download.
+  // --------------------------------------------------------
+  const { stream, zip } = createStreamingZip();
+
+  const tokenLine = lineRows.find((l) => l.access_token) ?? null;
+  const fetchMedia = makeExportMediaFetcher(async () => {
+    if (!tokenLine?.access_token) return null;
+    try {
+      return decrypt(tokenLine.access_token);
+    } catch (err) {
+      console.warn('[export] access token decrypt failed:', err);
+      return null;
+    }
+  });
+
+  void writeExportZip(zip, {
+    sections,
+    scopeLines,
+    profileNames,
+    timeZone: tz,
+    fetchMedia,
+  }).catch((err) => {
+    console.error('[export] zip assembly failed:', err);
+    zip.abort(err);
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${sanitizeFileName(filenameParts, undefined, 'zip')}"`,
+      // Same posture as every other private response: never cacheable.
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+export async function GET(request: Request) {
+  try {
+    const guarded = await guardExport();
+    if (guarded instanceof NextResponse) return guarded;
+    const ctx = guarded;
 
     const url = new URL(request.url);
     const configId = url.searchParams.get('config_id');
@@ -229,19 +316,17 @@ export async function GET(request: Request) {
     }
 
     // --------------------------------------------------------
-    // Resolve the conversation set + scope header lines. The line row is
-    // also the source of the access token meta-proxy media needs — kept
-    // encrypted until (and unless) such media actually appears.
+    // Resolve the conversation set + scope header lines.
     // --------------------------------------------------------
     const scopeLines: string[] = [];
     let conversations: ConversationRow[];
     const filenameParts: Array<string | number | null> = [];
-    let lineRow: LineRow | null = null;
+    const lineRows: LineRow[] = [];
 
     if (configId) {
       const { data, error: lineError } = await ctx.supabase
         .from('whatsapp_config')
-        .select('id, display_phone_number, verified_name, access_token')
+        .select(LINE_SELECT)
         .eq('id', configId)
         .eq('account_id', ctx.accountId)
         .maybeSingle();
@@ -249,7 +334,8 @@ export async function GET(request: Request) {
       if (!data) {
         return NextResponse.json({ error: 'Line not found' }, { status: 404 });
       }
-      lineRow = data as LineRow;
+      const lineRow = data as LineRow;
+      lineRows.push(lineRow);
       scopeLines.push(`Line: ${lineLabelOf(lineRow)}`);
       filenameParts.push('chat-export', (lineRow.display_phone_number ?? '').replace(/\D/g, '') || lineRow.id);
 
@@ -257,7 +343,7 @@ export async function GET(request: Request) {
     } else {
       const { data: conv, error: convError } = await ctx.supabase
         .from('conversations')
-        .select('id, status, created_at, whatsapp_config_id, contacts(name, phone, email, company)')
+        .select(CONVERSATION_SELECT)
         .eq('id', conversationId)
         .eq('account_id', ctx.accountId)
         .maybeSingle();
@@ -272,72 +358,128 @@ export async function GET(request: Request) {
       if (conv.whatsapp_config_id) {
         const { data } = await ctx.supabase
           .from('whatsapp_config')
-          .select('id, display_phone_number, verified_name, access_token')
+          .select(LINE_SELECT)
           .eq('id', conv.whatsapp_config_id)
           .maybeSingle();
         if (data) {
-          lineRow = data as LineRow;
+          const lineRow = data as LineRow;
+          lineRows.push(lineRow);
           scopeLines.push(`Line: ${lineLabelOf(lineRow)}`);
         }
       }
+
+      const sectionContact = embedOne(conversations[0].contacts);
+      filenameParts.push(
+        'chat',
+        (sectionContact?.phone ?? '').replace(/\D/g, '') || conversations[0].id
+      );
     }
 
-    // --------------------------------------------------------
-    // Shape sections, fetch messages, resolve sender names.
-    // --------------------------------------------------------
-    const convIds = conversations.map((c) => c.id);
-    const messagesByConversation = await fetchMessagesForConversations(ctx.supabase, convIds);
-
-    const sections: ExportConversationSection[] = conversations.map((conv) => {
-      const contact = embedOne(conv.contacts);
-      return {
-        id: conv.id,
-        status: conv.status,
-        contactName: contact?.name || contact?.phone || 'Unknown',
-        contactPhone: contact?.phone ?? null,
-        contactEmail: contact?.email ?? null,
-        contactCompany: contact?.company ?? null,
-        messages: messagesByConversation.get(conv.id) ?? [],
-      };
-    });
-
-    if (conversationId) {
-      const section = sections[0];
-      filenameParts.push('chat', (section.contactPhone ?? '').replace(/\D/g, '') || section.id);
-    }
-
-    const profileNames = await fetchProfileNames(ctx.supabase, sections);
-
-    // --------------------------------------------------------
-    // Stream the archive. The producer runs detached — the response is
-    // handed to the client immediately and zip bytes flow as they're
-    // generated. Per-file media failures are annotated in transcripts;
-    // a catastrophic failure aborts the stream mid-download.
-    // --------------------------------------------------------
-    const { stream, zip } = createStreamingZip();
-
-    const fetchMedia = makeExportMediaFetcher(async () => {
-      if (!lineRow?.access_token) return null;
-      try {
-        return decrypt(lineRow.access_token);
-      } catch (err) {
-        console.warn('[export] access token decrypt failed:', err);
-        return null;
-      }
-    });
-
-    void writeExportZip(zip, {
-      sections,
+    return await respondWithZipExport({
+      ctx,
+      conversations,
+      lineRows,
       scopeLines,
-      profileNames,
-      timeZone: tz,
-      fetchMedia,
-    }).catch((err) => {
-      console.error('[export] zip assembly failed:', err);
-      zip.abort(err);
+      filenameParts,
+      tz,
     });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('read failed')) {
+      console.error('[export] generation failed:', error.message);
+      return NextResponse.json({ error: 'Export generation failed' }, { status: 500 });
+    }
+    return toErrorResponse(error);
+  }
+}
 
-    return zipResponse(stream, sanitizeFileName(filenameParts, undefined, 'zip'));
+export async function POST(request: Request) {
+  try {
+    const guarded = await guardExport();
+    if (guarded instanceof NextResponse) return guarded;
+    const ctx = guarded;
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Body must be valid JSON' }, { status: 400 });
+    }
+
+    const parsed = parseExportSelectionBody(body);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    }
+
+    // --------------------------------------------------------
+    // Resolve the selected conversations. RLS decides visibility — ids
+    // the caller can't see simply don't come back, and if nothing comes
+    // back the selection is indistinguishable from nonexistent: 404.
+    // The .in() is chunked for the same reason message fetching is:
+    // 200 UUIDs in one filter put ~7.5 KB into the request URL, which
+    // borders on proxy request-line limits — chunking keeps each query
+    // comfortably small.
+    // --------------------------------------------------------
+    const RESOLVE_CHUNK = 100;
+    const idChunks: string[][] = [];
+    for (let i = 0; i < parsed.conversationIds.length; i += RESOLVE_CHUNK) {
+      idChunks.push(parsed.conversationIds.slice(i, i + RESOLVE_CHUNK));
+    }
+    const resolved = await Promise.all(
+      idChunks.map(async (chunk) => {
+        const { data, error: convError } = await ctx.supabase
+          .from('conversations')
+          .select(CONVERSATION_SELECT)
+          .in('id', chunk)
+          .eq('account_id', ctx.accountId);
+        if (convError) throw new Error(`Conversation read failed: ${convError.message}`);
+        return (data ?? []) as ConversationRow[];
+      })
+    );
+    // Chunks resolve independently — merge, then restore chronological
+    // order across the whole selection.
+    const conversations = resolved
+      .flat()
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    if (conversations.length === 0) {
+      return NextResponse.json({ error: 'No accessible conversations in selection' }, { status: 404 });
+    }
+
+    // Line rows for scope headers + the media token. Selections are
+    // single-line in practice; distinct ids keep the header honest even
+    // for a hand-crafted cross-line request.
+    const lineIds = [
+      ...new Set(
+        conversations.map((c) => c.whatsapp_config_id).filter((id): id is string => Boolean(id))
+      ),
+    ];
+    const lineRows: LineRow[] = [];
+    const scopeLines: string[] = [];
+    if (lineIds.length > 0) {
+      const { data: lines } = await ctx.supabase
+        .from('whatsapp_config')
+        .select(LINE_SELECT)
+        .in('id', lineIds);
+      for (const line of (lines ?? []) as LineRow[]) {
+        lineRows.push(line);
+        scopeLines.push(`Line: ${lineLabelOf(line)}`);
+      }
+    }
+
+    const firstLine = lineRows[0];
+    const filenameParts: Array<string | number | null> = [
+      'chat-selection',
+      (firstLine?.display_phone_number ?? '').replace(/\D/g, '') || 'mixed',
+    ];
+    scopeLines.push('Export scope: selected conversations');
+
+    return await respondWithZipExport({
+      ctx,
+      conversations,
+      lineRows,
+      scopeLines,
+      filenameParts,
+      tz: parsed.tz,
+    });
   } catch (error) {
     if (error instanceof Error && error.message.includes('read failed')) {
       console.error('[export] generation failed:', error.message);
