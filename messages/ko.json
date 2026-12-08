@@ -162,7 +162,13 @@
       "newMessage": "새 메시지",
       "exportAllChats": "모든 대화 내보내기",
       "exportReady": "대화 내보내기가 다운로드되었습니다.",
-      "exportFailed": "내보내기에 실패했습니다"
+      "exportFailed": "내보내기에 실패했습니다",
+      "selectChatsToExport": "내보낼 대화 선택",
+      "selectedCount": "{count}개 선택됨",
+      "selectAll": "모두 선택",
+      "deselectAll": "모두 해제",
+      "exportSelected": "내보내기",
+      "cancelSelection": "선택 취소"
     },
     "messageThread": {
       "backToConversations": "대화 목록으로 돌아가기",

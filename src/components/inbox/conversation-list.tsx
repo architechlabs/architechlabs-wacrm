@@ -10,7 +10,7 @@ import {
 } from "@/lib/inbox/conversations";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, Plus, Download, Loader2 } from "lucide-react";
+import { Search, ChevronDown, X, Plus, Download, Loader2, Check } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -84,6 +84,12 @@ export function ConversationList({
   const [awaitingReply, setAwaitingReply] = useState<Record<string, string>>({});
   const [awaitingError, setAwaitingError] = useState(false);
   const [exportingLine, setExportingLine] = useState(false);
+  // Chat selection for selective export. `selectionMode` is explicit (not
+  // derived from selectedIds.size) so the dropdown entry point can enter
+  // the mode before anything is picked.
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [exportingSelection, setExportingSelection] = useState(false);
   const conversationVersion = conversations.map((c) => `${c.id}:${c.last_message_at ?? ''}`).join('|');
 
   const handleExportLine = useCallback(async () => {
@@ -98,6 +104,49 @@ export function ConversationList({
       setExportingLine(false);
     }
   }, [whatsappConfigId, exportingLine, t]);
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  }, []);
+
+  // Selections are single-line by construction — the list only ever shows
+  // one line, so a line switch would leave the user exporting threads they
+  // can no longer see or verify. Reset instead.
+  useEffect(() => {
+    exitSelectionMode();
+  }, [whatsappConfigId, exitSelectionMode]);
+
+  const toggleSelected = useCallback((conversationId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(conversationId)) {
+        next.delete(conversationId);
+      } else {
+        next.add(conversationId);
+      }
+      return next;
+    });
+  }, []);
+
+  const enterSelectionWith = useCallback((conversationId: string) => {
+    setSelectionMode(true);
+    setSelectedIds((prev) => new Set(prev).add(conversationId));
+  }, []);
+
+  const handleExportSelection = useCallback(async () => {
+    if (exportingSelection || selectedIds.size === 0) return;
+    setExportingSelection(true);
+    try {
+      await downloadChatExport({ conversationIds: [...selectedIds] });
+      toast.success(t("exportReady"));
+      exitSelectionMode();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("exportFailed"));
+    } finally {
+      setExportingSelection(false);
+    }
+  }, [exportingSelection, selectedIds, t, exitSelectionMode]);
 
   useEffect(() => {
     if (!lineReady || !whatsappConfigId) return;
@@ -432,25 +481,39 @@ export function ConversationList({
             </DropdownMenu>
           )}
 
-          {/* Line-wide chat export — downloads every visible conversation
-              on the selected WhatsApp number as one .zip. Rendered only
+          {/* Chat export menu — line-wide archive in one click, or entry
+              into selection mode for picking specific chats. Rendered only
               once a line is actually selected; the server scopes the
               content to exactly what the user may see (RLS). */}
           {whatsappConfigId && (
-            <button
-              type="button"
-              onClick={handleExportLine}
-              disabled={exportingLine}
-              aria-label={t("exportAllChats")}
-              title={t("exportAllChats")}
-              className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
-            >
-              {exportingLine ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label={t("exportAllChats")}
+                title={t("exportAllChats")}
+                disabled={exportingLine}
+                className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+              >
+                {exportingLine ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="border-border bg-popover">
+                <DropdownMenuItem
+                  onClick={handleExportLine}
+                  className="text-sm text-popover-foreground"
+                >
+                  {t("exportAllChats")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => setSelectionMode(true)}
+                  className="text-sm text-popover-foreground"
+                >
+                  {t("selectChatsToExport")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
 
@@ -523,12 +586,74 @@ export function ConversationList({
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
                 awaitingSince={awaitingReply[conv.id]}
+                selectionMode={selectionMode}
+                isSelected={selectedIds.has(conv.id)}
+                onToggleSelect={toggleSelected}
+                onEnterSelection={enterSelectionWith}
                 t={t}
               />
             ))}
           </div>
         )}
       </ScrollArea>
+
+      {/* Selection action bar — sticky at the bottom of the pane while
+          selection mode is active. Select-all operates on the currently
+          FILTERED rows, so filtering by tag/company first and selecting
+          all doubles as a filtered bulk export. */}
+      {selectionMode && (
+        <div className="flex items-center gap-2 border-t border-border px-3 py-2">
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {t("selectedCount", { count: selectedIds.size })}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const visibleIds = filtered.map((c) => c.id);
+              const allVisible = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+              setSelectedIds((prev) => {
+                const next = new Set(prev);
+                if (allVisible) {
+                  for (const id of visibleIds) next.delete(id);
+                } else {
+                  for (const id of visibleIds) next.add(id);
+                }
+                return next;
+              });
+            }}
+            className="shrink-0 text-xs text-primary hover:underline"
+          >
+            {filtered.length > 0 && filtered.every((c) => selectedIds.has(c.id))
+              ? t("deselectAll")
+              : t("selectAll")}
+          </button>
+          <div className="ml-auto flex items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleExportSelection}
+              disabled={selectedIds.size === 0 || exportingSelection}
+              className="h-7 gap-1 px-2 text-xs"
+            >
+              {exportingSelection ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              {t("exportSelected")}
+            </Button>
+            <button
+              type="button"
+              onClick={exitSelectionMode}
+              aria-label={t("cancelSelection")}
+              title={t("cancelSelection")}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -539,6 +664,12 @@ interface ConversationItemProps {
   onSelect: (conversation: Conversation) => void;
   t: ReturnType<typeof useTranslations>;
   awaitingSince?: string;
+  /** Selection mode active — row clicks toggle selection instead of opening. */
+  selectionMode?: boolean;
+  isSelected?: boolean;
+  onToggleSelect?: (conversationId: string) => void;
+  /** Hover-checkbox entry: select this row and switch the list into selection mode. */
+  onEnterSelection?: (conversationId: string) => void;
 }
 
 function ConversationItem({
@@ -547,14 +678,33 @@ function ConversationItem({
   onSelect,
   t,
   awaitingSince,
+  selectionMode = false,
+  isSelected = false,
+  onToggleSelect,
+  onEnterSelection,
 }: ConversationItemProps) {
   const contact = conversation.contact;
   const displayName = contact?.name || contact?.phone || t("unknown");
   const initials = displayName.charAt(0).toUpperCase();
 
   const handleClick = useCallback(() => {
-    onSelect(conversation);
-  }, [onSelect, conversation]);
+    if (selectionMode) {
+      onToggleSelect?.(conversation.id);
+    } else {
+      onSelect(conversation);
+    }
+  }, [selectionMode, onToggleSelect, onSelect, conversation]);
+
+  const handleEnterSelection = useCallback(
+    (e: React.MouseEvent) => {
+      // The hover checkbox sits inside the row button — without this the
+      // click would also open the chat.
+      e.stopPropagation();
+      e.preventDefault();
+      onEnterSelection?.(conversation.id);
+    },
+    [onEnterSelection, conversation.id]
+  );
 
   const timeAgo = conversation.last_message_at
     ? formatDistanceToNow(new Date(conversation.last_message_at), {
@@ -566,20 +716,53 @@ function ConversationItem({
     <button
       onClick={handleClick}
       className={cn(
-        "flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
-        isActive && "border-l-2 border-primary bg-muted/70"
+        "group flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
+        isActive && !selectionMode && "border-l-2 border-primary bg-muted/70",
+        isSelected && "bg-primary/10"
       )}
     >
-      {/* Avatar */}
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
-        {contact?.avatar_url ? (
-          <img
-            src={contact.avatar_url}
-            alt={displayName}
-            className="h-10 w-10 rounded-full object-cover"
-          />
+      {/* Avatar / selection checkbox. In selection mode the avatar is
+          replaced by the check circle outright; otherwise an overlay
+          fades in on hover as the entry point into selection mode
+          (touch users get the dropdown menu entry instead). */}
+      <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
+        {selectionMode ? (
+          <span
+            className={cn(
+              "flex h-6 w-6 items-center justify-center rounded-full border-2 transition-colors",
+              isSelected
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-muted-foreground/50 text-transparent"
+            )}
+          >
+            <Check className="h-4 w-4" />
+          </span>
         ) : (
-          initials
+          <>
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
+              {contact?.avatar_url ? (
+                <img
+                  src={contact.avatar_url}
+                  alt={displayName}
+                  className="h-10 w-10 rounded-full object-cover"
+                />
+              ) : (
+                initials
+              )}
+            </div>
+            {onEnterSelection && (
+              <span
+                role="checkbox"
+                aria-checked={false}
+                aria-label={t("selectChatsToExport")}
+                tabIndex={-1}
+                onClick={handleEnterSelection}
+                className="absolute inset-0 hidden cursor-pointer items-center justify-center rounded-full bg-background/80 group-hover:flex"
+              >
+                <span className="h-5 w-5 rounded-full border-2 border-muted-foreground" />
+              </span>
+            )}
+          </>
         )}
       </div>
 
