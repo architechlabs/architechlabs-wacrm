@@ -12,7 +12,14 @@
     "signingIn": "로그인 중...",
     "signIn": "로그인",
     "noAccount": "계정이 없으신가요?",
-    "createAccount": "계정 만들기"
+    "createAccount": "계정 만들기",
+    "marketingTitleLine1": "좋은 엔지니어링.",
+    "marketingTitleAccent": "더 나은 일상을 만듭니다.",
+    "marketingDescription": "홈 오토메이션과 빌딩 제어, 네트워킹, 그리고 이를 연결하는 소프트웨어를 설계하고 통합합니다.",
+    "marketingCopyright": "© Architech Labs",
+    "continueWithGoogle": "Google로 계속하기",
+    "openingGoogle": "Google 여는 중…",
+    "orSignInWithEmail": "또는 이메일로 로그인"
   },
   "Sidebar": {
     "title": "Architech Labs — WhatsApp Desk",
