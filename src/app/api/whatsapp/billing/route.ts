@@ -14,6 +14,11 @@ import {
   extractTierProgress,
   stripCosts,
 } from '@/lib/billing/aggregate';
+import {
+  billingResponseCacheKey,
+  readBillingResponseCache,
+  writeBillingResponseCache,
+} from '@/lib/billing/response-cache';
 import type {
   BillingResponse,
   LineBillingResult,
@@ -37,6 +42,18 @@ interface ConfigRow {
   status: string;
 }
 
+/** Promise wrapper whose rejection is always handled, so a promise can
+ *  be fired off in parallel and awaited (or abandoned) later without
+ *  ever surfacing an unhandled rejection. */
+function settle<T>(
+  promise: Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> {
+  return promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error) => ({ ok: false as const, error }),
+  );
+}
+
 /**
  * Fetch everything Meta knows about one line's billing, then aggregate.
  *
@@ -45,6 +62,12 @@ interface ConfigRow {
  * extras (waba metadata, tier progress) are best-effort: their failure
  * just omits those keys, so a line with working analytics never goes
  * blank because a secondary field hiccuped.
+ *
+ * Latency contract: the admin extras are fired IMMEDIATELY in parallel
+ * with the daily analytics, not awaited afterwards. Meta round trips
+ * dominate this route's latency (1.5-2s each) and the COST→VOLUME
+ * fallback already costs one serial retry, so serializing the extras
+ * behind it pushed cold loads to 3 sequential round trips (5-7s).
  */
 async function loadLineBilling(
   row: ConfigRow,
@@ -86,6 +109,31 @@ async function loadLineBilling(
       },
     };
   }
+
+  // Admin extras fired NOW, in parallel with the daily analytics below
+  // — see the latency contract in the function docblock. Wrapped in
+  // settle() immediately so their rejections are always handled even
+  // when the analytics path returns early with an error.
+  const nowDate = new Date(nowSeconds * 1000);
+  const monthStart = Math.floor(
+    Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), 1) / 1000,
+  );
+  const wabaSettledP = isAdminTier
+    ? settle(getWabaBillingInfo({ wabaId: row.waba_id, accessToken }))
+    : null;
+  const tierSettledP = isAdminTier
+    ? settle(
+        getPricingAnalytics({
+          wabaId: row.waba_id,
+          accessToken,
+          start: monthStart,
+          end: nowSeconds,
+          granularity: 'MONTHLY',
+          metricTypes: ['VOLUME'],
+          dimensions: ['PRICING_CATEGORY', 'TIER', 'COUNTRY'],
+        }),
+      )
+    : null;
 
   const start = nowSeconds - rangeDays * DAY_SECONDS;
   // Member-tier requests ask for VOLUME only — the least data needed for
@@ -153,27 +201,15 @@ async function loadLineBilling(
     ...(costUnavailable ? { costUnavailable: true } : {}),
   };
 
-  if (isAdminTier) {
-    // Best-effort extras. Promise.allSettled so one failure doesn't sink
-    // the other, and neither sinks the analytics already in hand.
-    const nowDate = new Date(nowSeconds * 1000);
-    const monthStart = Math.floor(
-      Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), 1) / 1000,
-    );
-    const [wabaSettled, tierSettled] = await Promise.allSettled([
-      getWabaBillingInfo({ wabaId: row.waba_id, accessToken }),
-      getPricingAnalytics({
-        wabaId: row.waba_id,
-        accessToken,
-        start: monthStart,
-        end: nowSeconds,
-        granularity: 'MONTHLY',
-        metricTypes: ['VOLUME'],
-        dimensions: ['PRICING_CATEGORY', 'TIER', 'COUNTRY'],
-      }),
+  if (isAdminTier && wabaSettledP && tierSettledP) {
+    // Best-effort extras — fired in parallel with the daily analytics
+    // above; by now they've usually already resolved.
+    const [wabaSettled, tierSettled] = await Promise.all([
+      wabaSettledP,
+      tierSettledP,
     ]);
 
-    if (wabaSettled.status === 'fulfilled') {
+    if (wabaSettled.ok) {
       const info = wabaSettled.value;
       result.waba = {
         name: info.name,
@@ -190,19 +226,19 @@ async function loadLineBilling(
     } else {
       console.error(
         `[billing] waba info failed for line ${row.id}:`,
-        wabaSettled.reason instanceof Error
-          ? wabaSettled.reason.message
+        wabaSettled.error instanceof Error
+          ? wabaSettled.error.message
           : 'unknown',
       );
     }
 
-    if (tierSettled.status === 'fulfilled') {
+    if (tierSettled.ok) {
       result.tiers = extractTierProgress(tierSettled.value);
     } else {
       console.error(
         `[billing] tier analytics failed for line ${row.id}:`,
-        tierSettled.reason instanceof Error
-          ? tierSettled.reason.message
+        tierSettled.error instanceof Error
+          ? tierSettled.error.message
           : 'unknown',
       );
     }
@@ -259,6 +295,21 @@ export async function GET(request: Request) {
       );
     }
 
+    // Short-lived in-memory response cache — see response-cache.ts for
+    // the keying contract (admins share per account+range, members are
+    // per-user because line grants differ). A hit skips even the
+    // whatsapp_config read; a miss is exactly today's behavior.
+    const cacheKey = billingResponseCacheKey({
+      isAdminTier,
+      accountId: access.account!.id,
+      userId: user.id,
+      range,
+    });
+    const cached = readBillingResponseCache(cacheKey);
+    if (cached) {
+      return NextResponse.json(cached);
+    }
+
     const { data: rows, error: configError } = await supabase
       .from('whatsapp_config')
       .select(
@@ -310,6 +361,10 @@ export async function GET(request: Request) {
           })),
       );
     }
+
+    // Cache the FINAL body — for members this is post-stripCosts, so
+    // no cost fields can ever cross tier boundaries through the cache.
+    writeBillingResponseCache(cacheKey, response);
 
     return NextResponse.json(response);
   } catch (error) {

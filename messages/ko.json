@@ -57,7 +57,10 @@
       "emptyNoGrants": "할당된 회선이 없습니다",
       "emptyNoGrantsHint": "관리자에게 WhatsApp 회선 접근 권한을 요청하면 사용량을 볼 수 있습니다.",
       "memberUsageNotice": "할당된 회선의 메시지 사용량만 볼 수 있습니다. 비용 및 청구 세부 정보는 조직 관리자만 볼 수 있습니다.",
-      "approximateNotice": "비용 수치는 각 WhatsApp 비즈니스 계정의 통화로 Meta가 보고하는 대략적인 금액이며, 실제 사용량보다 몇 시간 늦을 수 있습니다. 최종 청구 금액은 다를 수 있습니다."
+      "approximateNotice": "비용 수치는 각 WhatsApp 비즈니스 계정의 통화로 Meta가 보고하는 대략적인 금액이며, 실제 사용량보다 몇 시간 늦을 수 있습니다. 최종 청구 금액은 다를 수 있습니다.",
+      "refresh": "새로고침",
+      "updatedJustNow": "방금 업데이트됨",
+      "updatedAgo": "{count}분 전 업데이트"
     },
     "overview": {
       "spendInCurrency": "지출 ({currency})",

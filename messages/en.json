@@ -57,7 +57,10 @@
       "emptyNoGrants": "No lines assigned to you",
       "emptyNoGrantsHint": "Ask an administrator to grant you access to a WhatsApp line to see its usage.",
       "memberUsageNotice": "You can see message usage for your assigned lines. Cost and billing details are visible to organization admins.",
-      "approximateNotice": "Cost figures are approximate charges reported by Meta in each WhatsApp Business Account's own currency, and may lag real usage by a few hours. Final invoiced amounts can differ."
+      "approximateNotice": "Cost figures are approximate charges reported by Meta in each WhatsApp Business Account's own currency, and may lag real usage by a few hours. Final invoiced amounts can differ.",
+      "refresh": "Refresh",
+      "updatedJustNow": "Updated just now",
+      "updatedAgo": "Updated {count} min ago"
     },
     "overview": {
       "spendInCurrency": "Spend ({currency})",

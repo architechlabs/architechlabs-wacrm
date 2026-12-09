@@ -4,6 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { AlertTriangle, Loader2, RefreshCw, Wallet } from 'lucide-react';
 import type { BillingResponse } from '@/lib/billing/types';
+import {
+  billingCacheKey,
+  isBillingCacheFresh,
+  readBillingCache,
+  writeBillingCache,
+} from '@/lib/billing/client-cache';
 import { useAuth } from '@/hooks/use-auth';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -22,60 +28,95 @@ type LoadState =
 
 export default function BillingPage() {
   const t = useTranslations('Billing.page');
-  const { profileLoading } = useAuth();
+  const { profileLoading, user, accountId } = useAuth();
   const [range, setRange] = useState<RangeDays>(30);
-  // Per-range cache mirrors the dashboard: switching back to a range
-  // the user already opened is instant and doesn't re-hit Meta.
-  const [cache, setCache] = useState<Partial<Record<RangeDays, LoadState>>>({});
+  // Render mirror per range. The source of truth across navigations is
+  // the module-level session cache (lib/billing/client-cache) — this
+  // state is only what the current mount is showing.
+  const [states, setStates] = useState<Partial<Record<RangeDays, LoadState>>>(
+    {},
+  );
   const [reloadToken, setReloadToken] = useState(0);
-  // Ranges with a request in flight. Results are cached per-range and
-  // never invalidated, so a fetch completing "late" (after the user
-  // switched ranges) is still valid data for that range — there is no
-  // cancellation anywhere in this page on purpose. An earlier version
-  // aborted on effect cleanup, but the cleanup fired the moment the
-  // loading state landed in the cache (cache is an effect dep), killing
-  // every request before it could finish and leaving the page stuck on
-  // "Fetching live data" forever.
-  const inflight = useRef(new Set<RangeDays>());
+  const [refreshing, setRefreshing] = useState(false);
+  // In-flight request keys (user:account:range). Results are cached
+  // per-range and never invalidated, so a fetch completing "late"
+  // (after the user switched ranges) is still valid data for that
+  // range — there is no cancellation anywhere in this page on purpose.
+  const inflight = useRef(new Set<string>());
 
-  const load = useCallback(async (r: RangeDays) => {
-    if (inflight.current.has(r)) return;
-    inflight.current.add(r);
-    setCache((prev) =>
-      prev[r] ? prev : { ...prev, [r]: { status: 'loading' } },
-    );
-    try {
-      const response = await fetch(`/api/whatsapp/billing?range=${r}`);
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(body?.error ?? `Request failed (${response.status})`);
+  const userId = user?.id ?? null;
+
+  const load = useCallback(
+    async (r: RangeDays) => {
+      if (!userId || !accountId) return;
+      const key = billingCacheKey(userId, accountId, r);
+      if (inflight.current.has(key)) return;
+      inflight.current.add(key);
+      setStates((prev) =>
+        prev[r] ? prev : { ...prev, [r]: { status: 'loading' } },
+      );
+      try {
+        const response = await fetch(`/api/whatsapp/billing?range=${r}`);
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          throw new Error(body?.error ?? `Request failed (${response.status})`);
+        }
+        const data = (await response.json()) as BillingResponse;
+        writeBillingCache(key, data);
+        setStates((prev) => ({ ...prev, [r]: { status: 'ready', data } }));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Request failed';
+        // A failed BACKGROUND revalidation must not blank data already
+        // on screen — only surface the error state when there was
+        // nothing cached to show.
+        setStates((prev) =>
+          prev[r]?.status === 'ready'
+            ? prev
+            : { ...prev, [r]: { status: 'error', message } },
+        );
+      } finally {
+        inflight.current.delete(key);
       }
-      const data = (await response.json()) as BillingResponse;
-      setCache((prev) => ({ ...prev, [r]: { status: 'ready', data } }));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Request failed';
-      setCache((prev) => ({ ...prev, [r]: { status: 'error', message } }));
-    } finally {
-      inflight.current.delete(r);
-    }
-  }, []);
+    },
+    [userId, accountId],
+  );
 
   useEffect(() => {
-    if (profileLoading) return;
-    if (cache[range]) return;
-    void load(range);
-  }, [range, cache, load, profileLoading, reloadToken]);
+    if (profileLoading || !userId || !accountId) return;
+    const key = billingCacheKey(userId, accountId, range);
+    const entry = readBillingCache(key);
 
-  const state = cache[range] ?? { status: 'loading' as const };
+    // Seed from the session cache first — this is what makes revisits
+    // render instantly instead of showing skeletons for 5-7s.
+    setStates((prev) => {
+      if (prev[range]) return prev;
+      if (entry) return { ...prev, [range]: { status: 'ready', data: entry.data } };
+      return { ...prev, [range]: { status: 'loading' } };
+    });
 
-  const handleRangeChange = (r: RangeDays) => {
-    setRange(r);
+    // Stale-while-revalidate: fresh entries render as-is, stale entries
+    // render instantly AND refresh silently in the background, missing
+    // entries go through the normal skeleton flow.
+    if (!entry || !isBillingCacheFresh(entry)) {
+      void load(range);
+    }
+  }, [range, profileLoading, userId, accountId, load, reloadToken]);
+
+  const state = states[range] ?? { status: 'loading' as const };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await load(range);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleRetry = () => {
-    setCache((prev) => {
+    setStates((prev) => {
       const next = { ...prev };
       delete next[range];
       return next;
@@ -93,22 +134,39 @@ export default function BillingPage() {
             {t('description')}
           </p>
         </div>
-        <div className="flex items-center gap-1 rounded-lg bg-muted/60 p-1">
-          {RANGES.map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => handleRangeChange(r)}
-              className={cn(
-                'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-                range === r
-                  ? 'bg-secondary text-secondary-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg bg-muted/60 p-1">
+              {RANGES.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  className={cn(
+                    'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                    range === r
+                      ? 'bg-secondary text-secondary-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {t('days', { count: r })}
+                </button>
+              ))}
+            </div>
+            <Button
+              variant="outline"
+              size="icon-sm"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              aria-label={t('refresh')}
+              title={t('refresh')}
             >
-              {t('days', { count: r })}
-            </button>
-          ))}
+              <RefreshCw className={cn(refreshing && 'animate-spin')} />
+            </Button>
+          </div>
+          {state.status === 'ready' ? (
+            <DataAge generatedAt={state.data.generatedAt} />
+          ) : null}
         </div>
       </div>
 
@@ -140,6 +198,33 @@ export default function BillingPage() {
         <BillingContent data={state.data} range={range} />
       )}
     </div>
+  );
+}
+
+/**
+ * How old the server's data is, computed from generatedAt — the honest
+ * staleness signal, since the server cache may serve a body generated
+ * up to its TTL ago. Ticks every 30s so the label never lies by much.
+ * The clock lives in an effect because Date.now() during render
+ * violates React's purity rules.
+ */
+function DataAge({ generatedAt }: { generatedAt: number }) {
+  const t = useTranslations('Billing.page');
+  const [nowSeconds, setNowSeconds] = useState<number | null>(null);
+
+  useEffect(() => {
+    const tick = () => setNowSeconds(Math.floor(Date.now() / 1000));
+    tick();
+    const id = setInterval(tick, 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  if (nowSeconds === null) return null;
+  const minutes = Math.max(0, Math.floor((nowSeconds - generatedAt) / 60));
+  return (
+    <p className="text-xs text-muted-foreground">
+      {minutes < 1 ? t('updatedJustNow') : t('updatedAgo', { count: minutes })}
+    </p>
   );
 }
 
