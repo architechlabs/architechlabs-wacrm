@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { AlertTriangle, Loader2, RefreshCw, Wallet } from 'lucide-react';
 import type { BillingResponse } from '@/lib/billing/types';
@@ -28,37 +28,44 @@ export default function BillingPage() {
   // the user already opened is instant and doesn't re-hit Meta.
   const [cache, setCache] = useState<Partial<Record<RangeDays, LoadState>>>({});
   const [reloadToken, setReloadToken] = useState(0);
+  // Ranges with a request in flight. Results are cached per-range and
+  // never invalidated, so a fetch completing "late" (after the user
+  // switched ranges) is still valid data for that range — there is no
+  // cancellation anywhere in this page on purpose. An earlier version
+  // aborted on effect cleanup, but the cleanup fired the moment the
+  // loading state landed in the cache (cache is an effect dep), killing
+  // every request before it could finish and leaving the page stuck on
+  // "Fetching live data" forever.
+  const inflight = useRef(new Set<RangeDays>());
 
-  const load = useCallback(
-    async (r: RangeDays, signal: AbortSignal) => {
-      setCache((prev) => ({ ...prev, [r]: { status: 'loading' } }));
-      try {
-        const response = await fetch(`/api/whatsapp/billing?range=${r}`, {
-          signal,
-        });
-        if (!response.ok) {
-          const body = (await response.json().catch(() => null)) as {
-            error?: string;
-          } | null;
-          throw new Error(body?.error ?? `Request failed (${response.status})`);
-        }
-        const data = (await response.json()) as BillingResponse;
-        setCache((prev) => ({ ...prev, [r]: { status: 'ready', data } }));
-      } catch (err) {
-        if (signal.aborted) return;
-        const message = err instanceof Error ? err.message : 'Request failed';
-        setCache((prev) => ({ ...prev, [r]: { status: 'error', message } }));
+  const load = useCallback(async (r: RangeDays) => {
+    if (inflight.current.has(r)) return;
+    inflight.current.add(r);
+    setCache((prev) =>
+      prev[r] ? prev : { ...prev, [r]: { status: 'loading' } },
+    );
+    try {
+      const response = await fetch(`/api/whatsapp/billing?range=${r}`);
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        throw new Error(body?.error ?? `Request failed (${response.status})`);
       }
-    },
-    [],
-  );
+      const data = (await response.json()) as BillingResponse;
+      setCache((prev) => ({ ...prev, [r]: { status: 'ready', data } }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Request failed';
+      setCache((prev) => ({ ...prev, [r]: { status: 'error', message } }));
+    } finally {
+      inflight.current.delete(r);
+    }
+  }, []);
 
   useEffect(() => {
     if (profileLoading) return;
     if (cache[range]) return;
-    const controller = new AbortController();
-    void load(range, controller.signal);
-    return () => controller.abort();
+    void load(range);
   }, [range, cache, load, profileLoading, reloadToken]);
 
   const state = cache[range] ?? { status: 'loading' as const };
@@ -130,7 +137,7 @@ export default function BillingPage() {
           </Button>
         </div>
       ) : (
-        <BillingContent key={reloadToken} data={state.data} range={range} />
+        <BillingContent data={state.data} range={range} />
       )}
     </div>
   );
