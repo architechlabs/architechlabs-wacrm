@@ -1161,3 +1161,176 @@ export async function requestSmbAppData(args: {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
 }
+
+// ============================================================
+// Billing / spend analytics (Business Management API)
+// ============================================================
+//
+// Meta's per-message pricing era (since July 2025) exposes spend through
+// the pricing_analytics field on the WABA node — conversation_analytics
+// was shut off in November 2025. Cost values are APPROXIMATE charges in
+// the WABA's own currency, per Meta's documentation, and trail reality
+// by a few hours. Lookback is capped at one year.
+
+export interface GetWabaBillingInfoArgs {
+  wabaId: string
+  accessToken: string
+}
+
+export interface WabaBillingInfo {
+  id: string
+  name?: string
+  /** ISO-4217 currency the WABA is charged in (e.g. "INR", "USD"). */
+  currency?: string
+  timezone_id?: string
+  account_review_status?: string
+  business_verification_status?: string
+  ownership_type?: string
+  purchase_order_number?: string
+  /**
+   * Meta's payment-instrument identifier for the WABA. SERVER-SIDE ONLY:
+   * API routes must reduce this to a boolean ("has payment method")
+   * before anything reaches a client response.
+   */
+  primary_funding_id?: string
+  owner_business_info?: {
+    id?: string
+    name?: string
+  }
+}
+
+/**
+ * Fetch billing-relevant WABA metadata: owning business portfolio,
+ * currency, payment method id, and account/verification status.
+ */
+export async function getWabaBillingInfo(
+  args: GetWabaBillingInfoArgs,
+): Promise<WabaBillingInfo> {
+  const { wabaId, accessToken } = args
+  const fields =
+    'name,currency,timezone_id,account_review_status,business_verification_status,ownership_type,purchase_order_number,owner_business_info'
+  const url = `${graphApiBase()}/${wabaId}?fields=${encodeURIComponent(fields)}`
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  return response.json()
+}
+
+export type PricingAnalyticsGranularity = 'DAILY' | 'MONTHLY' | 'HALF_HOUR'
+export type PricingMetricType = 'COST' | 'VOLUME'
+export type PricingDimension =
+  | 'COUNTRY'
+  | 'PHONE'
+  | 'PRICING_CATEGORY'
+  | 'PRICING_TYPE'
+  | 'TIER'
+
+export interface GetPricingAnalyticsArgs {
+  wabaId: string
+  accessToken: string
+  /** Unix timestamp, inclusive range start. */
+  start: number
+  /** Unix timestamp, exclusive range end. */
+  end: number
+  granularity: PricingAnalyticsGranularity
+  metricTypes: PricingMetricType[]
+  dimensions: PricingDimension[]
+  /** Optional 2-letter country filters. */
+  countryCodes?: string[]
+  /** Optional business phone number filters (E.164 digits). */
+  phoneNumbers?: string[]
+}
+
+export interface PricingAnalyticsPoint {
+  start: number
+  end: number
+  phoneNumber?: string
+  country?: string
+  pricingType?: string
+  pricingCategory?: string
+  /** "<lower>:<upper>" volume-tier bounds; upper is "MAX" when unbounded. */
+  tier?: string
+  volume: number
+  /** Approximate charge in the WABA's currency for this bucket. */
+  cost: number
+}
+
+interface RawPricingDataPoint {
+  start?: number
+  end?: number
+  phone_number?: string
+  country?: string
+  pricing_type?: string
+  pricing_category?: string
+  tier?: string
+  volume?: number
+  cost?: number
+}
+
+/**
+ * Fetch per-message pricing analytics (cost + volume) for a WABA.
+ *
+ * The nested field syntax — `pricing_analytics.start(..).end(..)...` —
+ * embeds JSON arrays with double quotes, so the whole `fields` value is
+ * percent-encoded; passing it raw breaks the query string. The response
+ * nests data_points inside per-metric data entries, which this flattens.
+ */
+export async function getPricingAnalytics(
+  args: GetPricingAnalyticsArgs,
+): Promise<PricingAnalyticsPoint[]> {
+  const {
+    wabaId,
+    accessToken,
+    start,
+    end,
+    granularity,
+    metricTypes,
+    dimensions,
+    countryCodes,
+    phoneNumbers,
+  } = args
+
+  const jsonArray = (values: string[]) =>
+    `[${values.map((v) => `"${v}"`).join(',')}]`
+
+  let field = `pricing_analytics.start(${start}).end(${end}).granularity(${granularity})`
+  if (metricTypes.length > 0) field += `.metric_types(${jsonArray(metricTypes)})`
+  if (dimensions.length > 0) field += `.dimensions(${jsonArray(dimensions)})`
+  if (countryCodes && countryCodes.length > 0)
+    field += `.country_codes(${jsonArray(countryCodes)})`
+  if (phoneNumbers && phoneNumbers.length > 0)
+    field += `.phone_numbers(${jsonArray(phoneNumbers)})`
+
+  const url = `${graphApiBase()}/${wabaId}?fields=${encodeURIComponent(field)}`
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+
+  const data = (await response.json()) as {
+    pricing_analytics?: { data?: { data_points?: RawPricingDataPoint[] }[] }
+  }
+
+  const points: PricingAnalyticsPoint[] = []
+  for (const entry of data.pricing_analytics?.data ?? []) {
+    for (const point of entry.data_points ?? []) {
+      points.push({
+        start: typeof point.start === 'number' ? point.start : 0,
+        end: typeof point.end === 'number' ? point.end : 0,
+        phoneNumber: point.phone_number,
+        country: point.country,
+        pricingType: point.pricing_type,
+        pricingCategory: point.pricing_category,
+        tier: point.tier,
+        volume: typeof point.volume === 'number' ? point.volume : 0,
+        cost: typeof point.cost === 'number' ? point.cost : 0,
+      })
+    }
+  }
+  return points
+}
