@@ -8,6 +8,12 @@ import {
   matchesContactFilters,
   normalizeConversations,
 } from "@/lib/inbox/conversations";
+import {
+  conversationCacheKey,
+  readConversationCache,
+  writeConversationCache,
+} from "@/lib/inbox/conversation-cache";
+import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
 import { Search, ChevronDown, X, Plus, Download, Loader2, Check } from "lucide-react";
@@ -32,6 +38,13 @@ interface ConversationListProps {
   conversations: Conversation[];
   onConversationsLoaded: (conversations: Conversation[]) => void;
   /**
+   * Merge additional rows into the parent's conversation state by id
+   * (used by the background completion tier of the two-tier load).
+   * Unlike onConversationsLoaded this must NOT replace wholesale —
+   * rows already in state may carry fresher realtime patches.
+   */
+  onConversationsMerge?: (conversations: Conversation[]) => void;
+  /**
    * Increment to force the fetch effect below to refire. The parent
    * bumps this on realtime reconnect / tab visibility → visible so the
    * list catches up on any events sent while the WS was disconnected
@@ -55,11 +68,20 @@ const STATUS_COLORS: Record<ConversationStatus, string> = {
 type InboxFilter = ConversationStatus | "all" | "unread" | "awaiting_reply";
 type InboxTag = Pick<Tag, "id" | "name" | "color">;
 
+/** Rows in the first (blocking) page of the two-tier conversation load. */
+const FIRST_PAGE_SIZE = 100;
+/** Chunk size for the background completion tier. */
+const COMPLETION_PAGE_SIZE = 1000;
+/** Max conversation rows rendered to the DOM at once — the data model
+ *  is complete regardless, this caps only render weight. */
+const RENDER_PAGE_SIZE = 150;
+
 export function ConversationList({
   activeConversationId,
   onSelect,
   conversations,
   onConversationsLoaded,
+  onConversationsMerge,
   resyncToken = 0,
   onNewMessage,
   whatsappConfigId = null,
@@ -76,11 +98,16 @@ export function ConversationList({
     { label: t("filterClosed"), value: "closed" },
   ], [t]);
 
+  const { accountId } = useAuth();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [retryRead, setRetryRead] = useState(0);
+  /** True while the background completion tier is still pulling older
+   *  conversations — the list footer shows a hint so partial search /
+   *  filter results are never silently misleading. */
+  const [completing, setCompleting] = useState(false);
   const [awaitingReply, setAwaitingReply] = useState<Record<string, string>>({});
   const [awaitingError, setAwaitingError] = useState(false);
   const [exportingLine, setExportingLine] = useState(false);
@@ -90,7 +117,14 @@ export function ConversationList({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [exportingSelection, setExportingSelection] = useState(false);
-  const conversationVersion = conversations.map((c) => `${c.id}:${c.last_message_at ?? ''}`).join('|');
+  // Memoized so it only rebuilds when the array identity changes. The
+  // un-memoized version re-joined every id+timestamp into a ~100KB
+  // string on EVERY render — with 2,500+ conversations that was a
+  // measurable render tax on each realtime patch.
+  const conversationVersion = useMemo(
+    () => conversations.map((c) => `${c.id}:${c.last_message_at ?? ''}`).join('|'),
+    [conversations],
+  );
 
   const handleExportLine = useCallback(async () => {
     if (!whatsappConfigId || exportingLine) return;
@@ -194,6 +228,16 @@ export function ConversationList({
   useEffect(() => {
     onConversationsLoadedRef.current = onConversationsLoaded;
   });
+  const onConversationsMergeRef = useRef(onConversationsMerge);
+  useEffect(() => {
+    onConversationsMergeRef.current = onConversationsMerge;
+  });
+
+  // Tracks which line the cache-seed wholesale replacement ran for, so
+  // resync bumps on the SAME line don't re-seed (the cache is staler
+  // than the realtime-converged state by definition) while switching
+  // lines still flushes foreign rows immediately.
+  const seededLineRef = useRef<string | null>(null);
 
   useEffect(() => {
     const supabase = createClient();
@@ -208,12 +252,36 @@ export function ConversationList({
         setLoading(false);
         return;
       }
+
+      // Instant paint from the session cache — once per line per mount.
+      // Always a wholesale replacement: on line switch this is what
+      // flushes the previous line's rows, and on fresh mounts state is
+      // empty anyway. Everything after this point MERGES instead of
+      // replacing, so seeded rows outside the first page's window never
+      // vanish while the background completion is still in flight.
+      if (accountId && seededLineRef.current !== whatsappConfigId) {
+        seededLineRef.current = whatsappConfigId;
+        const cached = readConversationCache(
+          conversationCacheKey(accountId, whatsappConfigId),
+        );
+        onConversationsLoadedRef.current(cached ?? []);
+        if (cached && cached.length > 0) setLoading(false);
+      }
+
+      const merge = onConversationsMergeRef.current ?? onConversationsLoadedRef.current;
+
       try {
+        // Tier 1: the most recent page only — a ~150KB payload instead
+        // of the multi-MB full read this used to be. `id` tiebreak makes
+        // the ordering total, which the chunked completion below relies
+        // on for stable pagination.
         const { data, error } = await readWithTimeout(signal => supabase
           .from("conversations")
           .select(CONVERSATION_SELECT)
           .eq("whatsapp_config_id", whatsappConfigId)
           .order("last_message_at", { ascending: false })
+          .order("id", { ascending: true })
+          .limit(FIRST_PAGE_SIZE)
           .abortSignal(signal), controller.signal);
 
         if (cancelled) return;
@@ -222,11 +290,50 @@ export function ConversationList({
           throw new Error('Conversation read failed');
         }
 
-        onConversationsLoadedRef.current(normalizeConversations(data ?? []));
-      } catch {
-        if (!cancelled) setLoadError(true);
-      } finally {
+        merge(normalizeConversations(data ?? []));
         if (!cancelled) setLoading(false);
+
+        // A short first page means the list is already complete.
+        if ((data ?? []).length < FIRST_PAGE_SIZE) return;
+
+        // Tier 2: background completion. First paint already happened;
+        // older conversations stream in chunk by chunk and merge by id.
+        if (!cancelled) setCompleting(true);
+        try {
+          let offset = FIRST_PAGE_SIZE;
+          for (;;) {
+            const { data: chunk, error: chunkError } = await readWithTimeout(signal => supabase
+              .from("conversations")
+              .select(CONVERSATION_SELECT)
+              .eq("whatsapp_config_id", whatsappConfigId)
+              .order("last_message_at", { ascending: false })
+              .order("id", { ascending: true })
+              .range(offset, offset + COMPLETION_PAGE_SIZE - 1)
+              .abortSignal(signal), controller.signal);
+
+            if (cancelled) return;
+
+            if (chunkError) {
+              // Partial list — converges on the next resync/mount, so
+              // just stop the indicator and log.
+              console.error('Conversation completion read failed');
+              return;
+            }
+
+            if ((chunk ?? []).length > 0) {
+              merge(normalizeConversations(chunk ?? []));
+            }
+            if ((chunk ?? []).length < COMPLETION_PAGE_SIZE) return;
+            offset += COMPLETION_PAGE_SIZE;
+          }
+        } finally {
+          if (!cancelled) setCompleting(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setLoadError(true);
+          setLoading(false);
+        }
       }
     })();
 
@@ -237,7 +344,22 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken, retryRead, whatsappConfigId, lineReady]);
+  }, [resyncToken, retryRead, whatsappConfigId, lineReady, accountId]);
+
+  // Mirror the list into the session cache for instant paint on the
+  // next visit. Guards against the line-switch transition frame where
+  // the new line id is active but the rows are still the old line's.
+  useEffect(() => {
+    if (!accountId || !whatsappConfigId || conversations.length === 0) return;
+    const foreign = conversations.some(
+      (c) => c.whatsapp_config_id && c.whatsapp_config_id !== whatsappConfigId,
+    );
+    if (foreign) return;
+    writeConversationCache(
+      conversationCacheKey(accountId, whatsappConfigId),
+      conversations,
+    );
+  }, [accountId, whatsappConfigId, conversations]);
 
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
@@ -307,6 +429,16 @@ export function ConversationList({
 
     return result;
   }, [conversations, filter, search, selectedTagIds, selectedCompany, awaitingReply]);
+
+  // Render cap: with thousands of conversations the full DOM is the
+  // render-cost bottleneck, so only the first chunk mounts; a "show
+  // more" button grows it. Resets whenever the visible set changes
+  // definition so the user always starts at the top of the list.
+  const [renderLimit, setRenderLimit] = useState(RENDER_PAGE_SIZE);
+  useEffect(() => {
+    setRenderLimit(RENDER_PAGE_SIZE);
+  }, [search, filter, selectedTagIds, selectedCompany, whatsappConfigId]);
+  const visibleRows = filtered.slice(0, renderLimit);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -579,7 +711,7 @@ export function ConversationList({
           </div>
         ) : (
           <div className="flex flex-col">
-            {filtered.map((conv) => (
+            {visibleRows.map((conv) => (
               <ConversationItem
                 key={conv.id}
                 conversation={conv}
@@ -593,6 +725,21 @@ export function ConversationList({
                 t={t}
               />
             ))}
+            {filtered.length > visibleRows.length && (
+              <button
+                type="button"
+                onClick={() => setRenderLimit((n) => n + RENDER_PAGE_SIZE)}
+                className="px-4 py-2.5 text-center text-xs font-medium text-primary hover:bg-muted/60"
+              >
+                {t("showMore", { count: filtered.length - visibleRows.length })}
+              </button>
+            )}
+            {completing && (
+              <p className="flex items-center justify-center gap-1.5 px-4 py-2 text-[11px] text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {t("loadingAll")}
+              </p>
+            )}
           </div>
         )}
       </ScrollArea>

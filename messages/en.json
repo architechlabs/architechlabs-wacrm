@@ -246,7 +246,9 @@
       "selectAll": "Select all",
       "deselectAll": "Deselect all",
       "exportSelected": "Export",
-      "cancelSelection": "Cancel selection"
+      "cancelSelection": "Cancel selection",
+      "loadingAll": "Loading all conversations…",
+      "showMore": "Show more ({count} more)"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",

@@ -202,6 +202,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         async (isCurrent) => {
           const supabase = createClient();
           try {
+            // The RBAC context does not depend on the profile row, so
+            // it fires in parallel with the profile fetch instead of
+            // behind it — one less serial roundtrip on the critical
+            // path of every page's first load. The noop catch marks
+            // rejections as handled even when the profile path returns
+            // early and never awaits this promise.
+            const rbacPromise = readWithTimeout((signal) =>
+              supabase.rpc('get_rbac_context').abortSignal(signal)
+            );
+            rbacPromise.catch(() => {});
             let data: ProfileRow | null = null;
             for (let attempt = 1; ; attempt++) {
               const result = await readWithTimeout((signal) =>
@@ -243,9 +253,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
 
             if (data) {
-              const resolved = await readWithTimeout((signal) =>
-                supabase.rpc('get_rbac_context').abortSignal(signal)
-              );
+              // Fired in parallel with the profile fetch above — by
+              // now it has usually already resolved.
+              const resolved = await rbacPromise;
               if (resolved.error || !resolved.data)
                 throw new Error('Could not load access');
               const sessionAccess = resolved.data as RbacSession;

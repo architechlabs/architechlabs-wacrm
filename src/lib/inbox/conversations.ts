@@ -42,6 +42,52 @@ export function normalizeConversations(
   return rows.map(normalizeConversation);
 }
 
+/**
+ * Postgres DESC ordering puts NULLs first (nulls rank larger than any
+ * value), which is what the conversation list query produces — never-
+ * messaged conversations sort above everything else. The merge below
+ * re-sorts client-side and must match that ordering exactly or rows
+ * would jump around when a background completion lands.
+ */
+function compareByLastMessageDesc(a: Conversation, b: Conversation): number {
+  const ta = a.last_message_at;
+  const tb = b.last_message_at;
+  if (ta == null && tb == null) return a.id.localeCompare(b.id);
+  if (ta == null) return -1;
+  if (tb == null) return 1;
+  const byTs = tb.localeCompare(ta);
+  // The list query orders by (last_message_at desc, id asc) so the
+  // chunked completion pages are stable — the merge sort must match
+  // exactly or rows shuffle when a background chunk lands.
+  return byTs !== 0 ? byTs : a.id.localeCompare(b.id);
+}
+
+/**
+ * Union-merge two conversation snapshots by id, re-sorted by
+ * last_message_at desc. Incoming rows win on overlap: they are the
+ * fresher authoritative DB read, while rows only in `existing` survive
+ * untouched (realtime-inserted rows, or newer rows outside the
+ * incoming fetch window).
+ *
+ * The acknowledged race — a realtime patch landing while the incoming
+ * fetch was in flight gets overwritten — is identical to the semantics
+ * the inbox always had with full-list replacement fetches, and
+ * self-corrects on the next resync.
+ *
+ * Used by the two-tier inbox load: the background completion window
+ * merges into the already-rendered first page this way, so realtime
+ * updates applied in the meantime are never lost wholesale.
+ */
+export function mergeConversations(
+  existing: Conversation[],
+  incoming: Conversation[],
+): Conversation[] {
+  const byId = new Map<string, Conversation>();
+  for (const c of existing) byId.set(c.id, c);
+  for (const c of incoming) byId.set(c.id, c);
+  return [...byId.values()].sort(compareByLastMessageDesc);
+}
+
 export interface ContactFilters {
   /** Tag ids; a conversation matches if its contact has ANY of them (OR). */
   tagIds: string[];

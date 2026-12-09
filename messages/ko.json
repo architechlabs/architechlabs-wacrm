@@ -246,7 +246,9 @@
       "selectAll": "모두 선택",
       "deselectAll": "모두 해제",
       "exportSelected": "내보내기",
-      "cancelSelection": "선택 취소"
+      "cancelSelection": "선택 취소",
+      "loadingAll": "모든 대화를 불러오는 중…",
+      "showMore": "더 보기({count}개 더)"
     },
     "messageThread": {
       "backToConversations": "대화 목록으로 돌아가기",
