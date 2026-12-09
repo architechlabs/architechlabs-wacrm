@@ -41,7 +41,82 @@
     "menuSignOut": "Sign out",
     "permissionScopes": "User Permissions",
     "myPermissions": "My Permissions",
-    "roleUser": "User"
+    "roleUser": "User",
+    "paymentBilling": "Payment & Billing"
+  },
+  "Billing": {
+    "page": {
+      "title": "Payment & Billing",
+      "description": "Live WhatsApp messaging spend and usage for every line in your organization, straight from Meta.",
+      "days": "{count} days",
+      "fetchingLive": "Fetching live data from Meta…",
+      "loadError": "Could not load billing data",
+      "retry": "Retry",
+      "emptyNoLines": "No WhatsApp lines yet",
+      "emptyNoLinesHint": "Connect a WhatsApp number in Settings to see its billing data here.",
+      "emptyNoGrants": "No lines assigned to you",
+      "emptyNoGrantsHint": "Ask an administrator to grant you access to a WhatsApp line to see its usage.",
+      "memberUsageNotice": "You can see message usage for your assigned lines. Cost and billing details are visible to organization admins.",
+      "approximateNotice": "Cost figures are approximate charges reported by Meta in each WhatsApp Business Account's own currency, and may lag real usage by a few hours. Final invoiced amounts can differ."
+    },
+    "overview": {
+      "spendInCurrency": "Spend ({currency})",
+      "spendWindow": "Last {days} days",
+      "spendEmpty": "Spend",
+      "volume": "Messages delivered",
+      "volumeWindow": "All lines, last {days} days"
+    },
+    "line": {
+      "defaultBadge": "Default",
+      "errorNoWabaTitle": "Billing unavailable for this line",
+      "errorTokenTitle": "Credentials need attention",
+      "errorMetaTitle": "Meta data unavailable",
+      "portfolio": "Portfolio",
+      "wabaName": "WABA:",
+      "paymentAttached": "Payment method attached",
+      "paymentMissing": "No payment method",
+      "verification": "Verification: {status}",
+      "reviewStatus": "Review: {status}",
+      "billedIn": "Billed in {currency}",
+      "chartCostTitle": "Daily spend",
+      "chartVolumeTitle": "Daily usage",
+      "chartDescription": "Delivered messages by category, per day"
+    },
+    "chart": {
+      "metricCost": "Cost",
+      "metricVolume": "Volume",
+      "noUsage": "No usage in this period",
+      "noUsageHint": "Delivered messages will show up here once this line starts messaging.",
+      "ariaUsage": "Stacked daily messaging usage by category",
+      "total": "Total"
+    },
+    "categories": {
+      "MARKETING": "Marketing",
+      "MARKETING_LITE": "Marketing lite",
+      "UTILITY": "Utility",
+      "AUTHENTICATION": "Authentication",
+      "AUTHENTICATION_INTERNATIONAL": "Authentication (international)",
+      "SERVICE": "Service",
+      "REFERRAL_CONVERSION": "Referral conversion",
+      "UNKNOWN": "Other"
+    },
+    "breakdown": {
+      "byCategory": "By category",
+      "byCountry": "By country",
+      "colName": "Name",
+      "colVolume": "Messages",
+      "colCost": "Cost",
+      "empty": "No usage in this period."
+    },
+    "tiers": {
+      "title": "Volume tier progress",
+      "description": "Utility and authentication messages are priced in monthly volume brackets per country. Approximate, per Meta's analytics.",
+      "empty": "No tiered usage yet this month.",
+      "volumeUnbounded": "{volume} messages",
+      "volumeOfTier": "{volume} of {upper} messages",
+      "remaining": "{remaining} messages until the next tier",
+      "highestTier": "Top tier reached — no further bracket."
+    }
   },
   "Header": {
     "dashboard": "Dashboard",
