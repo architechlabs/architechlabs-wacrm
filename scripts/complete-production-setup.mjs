@@ -29,10 +29,12 @@ const WORKER_SECRETS = [
   'META_GRAPH_API_VERSION',
   'META_SYSTEM_USER_TOKEN',
   'DEFAULT_WABA_ID',
+  'INSTAGRAM_APP_ID',
+  'INSTAGRAM_APP_SECRET',
 ];
 
-function loadEnvLocal() {
-  const file = path.join(process.cwd(), '.env.local');
+function loadEnvFile(filename) {
+  const file = path.join(process.cwd(), filename);
   if (!fs.existsSync(file)) return {};
   const out = {};
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
@@ -45,7 +47,11 @@ function loadEnvLocal() {
 }
 
 function mergeEnv() {
-  return { ...loadEnvLocal(), ...process.env };
+  return {
+    ...loadEnvFile('.env.local'),
+    ...loadEnvFile('.env.production.local'),
+    ...process.env,
+  };
 }
 
 async function migration047Applied(env) {

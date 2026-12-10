@@ -73,6 +73,17 @@ const modules = {
       'Manage organization WhatsApp connections.',
     ],
   },
+  instagram: {
+    view: [
+      'View Instagram Inbox',
+      'Read Instagram DM conversations and messages.',
+    ],
+    send: ['Send Instagram Messages', 'Reply to Instagram DM conversations.'],
+    manage: [
+      'Manage Instagram Connection',
+      'Connect or disconnect the organization Instagram account.',
+    ],
+  },
   reports: {
     view: ['View Reports', 'Read organization analytics and reports.'],
     export: ['Export Reports', 'Export organization analytics and reports.'],

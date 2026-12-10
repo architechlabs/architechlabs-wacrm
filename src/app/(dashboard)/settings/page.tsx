@@ -13,6 +13,7 @@ import { ProfileForm } from '@/components/settings/profile-form';
 import { SecurityPanel } from '@/components/settings/security-panel';
 import { AppearancePanel } from '@/components/settings/appearance-panel';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
+import { InstagramConfig } from '@/components/settings/instagram-config';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { QuickRepliesManager } from '@/components/settings/quick-replies-manager';
 import { FieldsAndTagsPanel } from '@/components/settings/fields-and-tags-panel';
@@ -45,6 +46,7 @@ function SettingsPageInner() {
   const searchParams = useSearchParams();
   const { defaultCurrency } = useAuth();
   const canViewWhatsapp = usePermission('whatsapp.view');
+  const canManageInstagram = usePermission('instagram.manage');
   const canViewTemplates = usePermission('templates.view');
   const canViewWorkspaceSettings = usePermission('settings.view');
   const canViewMembers = usePermission('members.view');
@@ -60,6 +62,7 @@ function SettingsPageInner() {
 
   const sectionAccess: Partial<Record<SettingsSection, boolean>> = {
     whatsapp: canViewWhatsapp,
+    instagram: canManageInstagram,
     templates: canViewTemplates,
     'quick-replies': canViewWorkspaceSettings,
     fields: canViewWorkspaceSettings,
@@ -96,6 +99,7 @@ function SettingsPageInner() {
     security: <SecurityPanel />,
     appearance: <AppearancePanel />,
     whatsapp: <WhatsAppConfig />,
+    instagram: <InstagramConfig />,
     templates: <TemplateManager />,
     'quick-replies': <QuickRepliesManager />,
     fields: <FieldsAndTagsPanel />,
