@@ -13,6 +13,7 @@ import {
   KeyRound,
   Bell,
   Bot,
+  CreditCard,
   GitBranch,
   LayoutDashboard,
   LogOut,
@@ -63,6 +64,10 @@ const navItems: NavItem[] = [
   { href: '/automations', labelKey: 'automations', icon: Zap },
   { href: '/flows', labelKey: 'flows', icon: Workflow, beta: true },
   { href: '/agents', labelKey: 'aiAgents', icon: Bot },
+  // No PAGE_PERMISSIONS key on purpose: billing isn't a permission-gated
+  // module. Admins get cost data, members get usage for their granted
+  // lines — the API decides, the nav row is for everyone.
+  { href: '/billing', labelKey: 'paymentBilling', icon: CreditCard },
 ];
 
 interface BottomNavItem extends NavItem {

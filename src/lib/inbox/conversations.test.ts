@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  mergeConversations,
   matchesContactFilters,
   normalizeConversation,
 } from "./conversations";
@@ -141,5 +142,52 @@ describe("normalizeConversation", () => {
     };
     // A contactless row passes through untouched (consumers use `?.`).
     expect(normalizeConversation(raw).contact).toBeNull();
+  });
+});
+
+describe("mergeConversations", () => {
+  const conv = (id: string, ts: string | null, extra?: Partial<Conversation>): Conversation => ({
+    ...makeConversation(null),
+    id,
+    last_message_at: ts ?? undefined,
+    ...extra,
+  });
+
+  it("appends rows only in incoming, ordered by last_message_at desc", () => {
+    const existing = [conv("a", "2024-01-05T00:00:00Z"), conv("b", "2024-01-03T00:00:00Z")];
+    const incoming = [conv("c", "2024-01-04T00:00:00Z"), conv("d", "2024-01-01T00:00:00Z")];
+    const merged = mergeConversations(existing, incoming);
+    expect(merged.map((c) => c.id)).toEqual(["a", "c", "b", "d"]);
+  });
+
+  it("incoming rows win on overlap", () => {
+    const existing = [conv("a", "2024-01-05T00:00:00Z", { unread_count: 9 })];
+    const incoming = [conv("a", "2024-01-05T00:00:00Z", { unread_count: 2 })];
+    const merged = mergeConversations(existing, incoming);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].unread_count).toBe(2);
+  });
+
+  it("keeps rows only in existing (realtime-inserted) and re-sorts them correctly", () => {
+    // Realtime prepended a brand-new conversation after the incoming
+    // window was queried — it must survive the merge at the top.
+    const existing = [conv("new", "2024-01-09T00:00:00Z"), conv("a", "2024-01-05T00:00:00Z")];
+    const incoming = [conv("a", "2024-01-05T00:00:00Z"), conv("b", "2024-01-03T00:00:00Z")];
+    const merged = mergeConversations(existing, incoming);
+    expect(merged.map((c) => c.id)).toEqual(["new", "a", "b"]);
+  });
+
+  it("sorts null last_message_at first, matching postgres desc ordering", () => {
+    const existing = [conv("a", "2024-01-05T00:00:00Z")];
+    const incoming = [conv("never", null)];
+    const merged = mergeConversations(existing, incoming);
+    expect(merged.map((c) => c.id)).toEqual(["never", "a"]);
+  });
+
+  it("produces no duplicates when windows overlap", () => {
+    const existing = [conv("a", "2024-01-05T00:00:00Z"), conv("b", "2024-01-04T00:00:00Z")];
+    const incoming = [conv("b", "2024-01-04T00:00:00Z"), conv("c", "2024-01-03T00:00:00Z")];
+    const merged = mergeConversations(existing, incoming);
+    expect(merged.map((c) => c.id)).toEqual(["a", "b", "c"]);
   });
 });

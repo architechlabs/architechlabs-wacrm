@@ -60,6 +60,8 @@ export async function POST(request: Request) {
       template_message_params,
       interactive_payload,
       reply_to_message_id,
+      direct_send_category,
+      direct_send_template_name,
     } = body;
 
     if ((!conversationIdInput && !contact_id) || !message_type) {
@@ -82,6 +84,11 @@ export async function POST(request: Request) {
         mediaUrl: media_url,
         templateName: template_name,
         interactivePayload: interactive_payload,
+        directSendCategory: direct_send_category,
+        directSendTemplateName:
+          typeof direct_send_template_name === 'string'
+            ? direct_send_template_name.trim()
+            : direct_send_template_name,
       });
     } catch (err) {
       if (err instanceof SendMessageError) {
@@ -172,6 +179,8 @@ export async function POST(request: Request) {
         interactivePayload: interactive_payload,
         replyToMessageId: reply_to_message_id,
         sentByUserId: userId,
+        directSendCategory: direct_send_category,
+        directSendTemplateName: direct_send_template_name,
       });
 
       return NextResponse.json({

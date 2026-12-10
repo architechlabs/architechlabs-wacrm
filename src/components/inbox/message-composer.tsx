@@ -109,10 +109,15 @@ interface MediaDraft {
   caption: string;
 }
 
+export interface DirectSendOptions {
+  category: "utility";
+  templateName?: string;
+}
+
 interface MessageComposerProps {
   conversationId: string;
   sessionExpired: boolean;
-  onSend: (text: string, replyToId?: string) => void;
+  onSend: (text: string, replyToId?: string, directSend?: DirectSendOptions) => void;
   onSendMedia: (payload: SendMediaPayload) => void;
   onSendInteractive: (payload: InteractiveMessagePayload, replyToId?: string) => void;
   onOpenTemplates: () => void;
@@ -146,7 +151,14 @@ export function MessageComposer({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  const [directSendMode, setDirectSendMode] = useState(false);
+  const [directSendTemplateName, setDirectSendTemplateName] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    setDirectSendMode(false);
+    setDirectSendTemplateName("");
+  }, [conversationId, sessionExpired]);
 
   // Interactive-message builder dialog + quick-reply picker.
   const [interactiveOpen, setInteractiveOpen] = useState(false);
@@ -191,6 +203,8 @@ export function MessageComposer({
   const readOnly = !canSend;
   // Media (like free-form text) is only allowed inside the 24h window.
   const inputsDisabled = readOnly || sessionExpired;
+  const isDirectSendActive = sessionExpired && directSendMode && !readOnly;
+  const textInputDisabled = readOnly || (sessionExpired && !directSendMode);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -222,11 +236,30 @@ export function MessageComposer({
 
   const handleSend = useCallback(async () => {
     const trimmed = text.trim();
-    if (!trimmed || sending || sessionExpired) return;
+    if (!trimmed || sending || textInputDisabled) return;
+
+    const trimmedTemplateName = directSendTemplateName.trim();
+    if (
+      isDirectSendActive &&
+      trimmedTemplateName &&
+      !/^[a-z0-9_]+$/.test(trimmedTemplateName)
+    ) {
+      toast.error(t("directSendTemplateNameInvalid"));
+      return;
+    }
 
     setSending(true);
     try {
-      onSend(trimmed, replyTo?.id);
+      onSend(
+        trimmed,
+        replyTo?.id,
+        isDirectSendActive
+          ? {
+              category: "utility",
+              templateName: trimmedTemplateName || undefined,
+            }
+          : undefined
+      );
       setText("");
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
@@ -234,7 +267,16 @@ export function MessageComposer({
     } finally {
       setSending(false);
     }
-  }, [text, sending, sessionExpired, onSend, replyTo?.id]);
+  }, [
+    text,
+    sending,
+    textInputDisabled,
+    directSendTemplateName,
+    isDirectSendActive,
+    onSend,
+    replyTo?.id,
+    t,
+  ]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -547,19 +589,55 @@ export function MessageComposer({
         </div>
       )}
       {sessionExpired && (
-        <div className="mb-2 flex items-center justify-between rounded-lg bg-amber-500/10 px-3 py-2">
-          <p className="text-xs text-amber-400">
-            {t("sessionExpiredHint")}
-          </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 text-xs text-amber-400 hover:text-amber-300"
-            onClick={onOpenTemplates}
-          >
-            <LayoutTemplate className="mr-1 h-3 w-3" />
-            {t("templates")}
-          </Button>
+        <div className="mb-2 space-y-2 rounded-lg bg-amber-500/10 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-amber-400">
+              {isDirectSendActive
+                ? t("directSendActiveHint")
+                : t("sessionExpiredHint")}
+            </p>
+            <div className="flex items-center gap-1">
+              {!readOnly && (
+                <Button
+                  variant={directSendMode ? "secondary" : "ghost"}
+                  size="sm"
+                  className={cn(
+                    "h-7 text-xs",
+                    directSendMode
+                      ? "bg-amber-500/20 text-amber-300 hover:bg-amber-500/30"
+                      : "text-amber-400 hover:text-amber-300"
+                  )}
+                  onClick={() => setDirectSendMode((prev) => !prev)}
+                >
+                  <Zap className="mr-1 h-3 w-3" />
+                  {t("directSend")}
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 text-xs text-amber-400 hover:text-amber-300"
+                onClick={onOpenTemplates}
+              >
+                <LayoutTemplate className="mr-1 h-3 w-3" />
+                {t("templates")}
+              </Button>
+            </div>
+          </div>
+          {isDirectSendActive && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-amber-500/20 pt-2">
+              <input
+                type="text"
+                value={directSendTemplateName}
+                onChange={(e) => setDirectSendTemplateName(e.target.value)}
+                placeholder={t("directSendTemplateNamePlaceholder")}
+                className="h-7 min-w-[200px] flex-1 rounded-md border border-amber-500/30 bg-background/60 px-2.5 text-xs text-foreground placeholder-muted-foreground outline-none focus:border-amber-400"
+              />
+              <span className="text-[11px] text-amber-400/80">
+                {t("directSendUtilityOnly")}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -734,11 +812,13 @@ export function MessageComposer({
             placeholder={
               readOnly
                 ? t("readOnlyPlaceholder")
-                : sessionExpired
-                  ? t("sessionExpiredPlaceholder")
-                  : t("typeMessagePlaceholder")
+                : isDirectSendActive
+                  ? t("directSendPlaceholder")
+                  : sessionExpired
+                    ? t("sessionExpiredPlaceholder")
+                    : t("typeMessagePlaceholder")
             }
-            disabled={sessionExpired || readOnly}
+            disabled={textInputDisabled}
             rows={1}
             // Textarea keeps its own inline title — the GatedButton
             // wrapping pattern doesn't apply to non-button inputs.
@@ -746,7 +826,7 @@ export function MessageComposer({
             title={readOnly ? t("readOnlyTitle") : undefined}
             className={cn(
               "flex-1 resize-none rounded-xl border border-border bg-muted px-4 py-2.5 text-sm text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50",
-              (sessionExpired || readOnly) && "cursor-not-allowed opacity-50"
+              textInputDisabled && "cursor-not-allowed opacity-50"
             )}
           />
 
@@ -754,7 +834,7 @@ export function MessageComposer({
             size="sm"
             canAct={!readOnly}
             gateReason="send messages"
-            disabled={!text.trim() || sessionExpired || sending}
+            disabled={!text.trim() || textInputDisabled || sending}
             onClick={handleSend}
             className="h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40"
           >

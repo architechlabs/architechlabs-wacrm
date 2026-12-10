@@ -9,6 +9,7 @@ import {
   enforceTemplateDeliveryRestriction,
   SendMessageError,
   sendMessageToConversation,
+  validateSendMessageParams,
 } from '@/lib/whatsapp/send-message';
 import {
   buildSendComponents,
@@ -438,6 +439,172 @@ export async function initiateConversationWithTemplate(
     templateParams: templateParams.body,
     templateMessageParams: templateParams,
     contentText: renderedText,
+    reservedMessageId: reservation.id,
+    sentByUserId: input.userId,
+  });
+
+  return {
+    conversationId: resolved.conversationId,
+    contactId: resolved.contactId,
+    messageId: sent.messageId,
+    whatsappMessageId: sent.whatsappMessageId,
+    contactCreated: resolved.contactCreated,
+    conversationCreated: resolved.conversationCreated,
+    deduplicated: false,
+  };
+}
+
+export interface InitiateDirectSendParams {
+  accountId: string;
+  userId: string;
+  contactId?: string | null;
+  phone?: string | null;
+  name?: string | null;
+  conversationId?: string | null;
+  contentText: string;
+  directSendCategory: string;
+  directSendTemplateName?: string | null;
+  clientRequestId: string;
+}
+
+/**
+ * Initiate a WhatsApp conversation using Meta Direct Send (utility).
+ * Uses the same durable idempotency reservation as template initiation.
+ */
+export async function initiateConversationWithDirectSend(
+  db: SupabaseClient,
+  input: InitiateDirectSendParams
+): Promise<InitiateConversationResult> {
+  const contactId = input.contactId?.trim() || null;
+  const phone = input.phone?.trim() || null;
+  const name = input.name?.trim() || null;
+  const conversationId = input.conversationId?.trim() || null;
+  const contentText = input.contentText.trim();
+  const directSendTemplateName =
+    input.directSendTemplateName?.trim() || undefined;
+
+  if (conversationId) {
+    if (!UUID_PATTERN.test(conversationId)) {
+      badRequest('conversation_id must be a valid UUID');
+    }
+    if (phone) {
+      badRequest('phone cannot be combined with conversation_id');
+    }
+  } else if ((contactId && phone) || (!contactId && !phone)) {
+    badRequest('Choose one existing contact or enter one new phone number');
+  }
+  if (contactId && !UUID_PATTERN.test(contactId)) {
+    badRequest('contact_id must be a valid UUID');
+  }
+  if (!UUID_PATTERN.test(input.clientRequestId)) {
+    badRequest('client_request_id must be a valid UUID');
+  }
+  if (phone && phone.length > MAX_PHONE_INPUT_LENGTH) {
+    badRequest('Phone number is too long');
+  }
+  if (name && name.length > MAX_NAME_LENGTH) {
+    badRequest(`Customer name must be ${MAX_NAME_LENGTH} characters or fewer`);
+  }
+
+  validateSendMessageParams({
+    messageType: 'text',
+    contentText,
+    directSendCategory: input.directSendCategory,
+    directSendTemplateName,
+  });
+
+  const targetPhone = conversationId
+    ? null
+    : await loadTargetPhone(db, input.accountId, contactId, phone);
+  const resolved = conversationId
+    ? await loadExistingConversation(db, input.accountId, conversationId, contactId)
+    : await resolveConversationByPhone(
+        db,
+        input.accountId,
+        targetPhone!,
+        contactId ? null : name,
+        input.userId,
+        contactId
+      );
+
+  const reservationPayload = {
+    conversation_id: resolved.conversationId,
+    sender_type: 'agent',
+    sender_id: input.userId,
+    content_type: 'text',
+    content_text: contentText,
+    template_name: directSendTemplateName ?? null,
+    client_request_id: input.clientRequestId,
+    status: 'sending',
+  };
+
+  let { data: reservation, error: reservationError } = await db
+    .from('messages')
+    .insert(reservationPayload)
+    .select('id, status, message_id')
+    .single();
+
+  if (isUniqueViolation(reservationError)) {
+    const existing = await findReservation(
+      db,
+      resolved.conversationId,
+      input.clientRequestId
+    );
+    if (existing.error || !existing.data) {
+      throw new SendMessageError(
+        'db_error',
+        'Could not resolve the existing send attempt',
+        500
+      );
+    }
+    if (existing.data.message_id) {
+      return {
+        conversationId: resolved.conversationId,
+        contactId: resolved.contactId,
+        messageId: existing.data.id,
+        whatsappMessageId: existing.data.message_id,
+        contactCreated: false,
+        conversationCreated: false,
+        deduplicated: true,
+      };
+    }
+    if (existing.data.status === 'sending') {
+      throw new SendMessageError(
+        'duplicate_in_progress',
+        'This message is already being sent',
+        409
+      );
+    }
+
+    const retry = await db
+      .from('messages')
+      .update({ ...reservationPayload, message_id: null })
+      .eq('id', existing.data.id)
+      .eq('status', 'failed')
+      .select('id, status, message_id')
+      .single();
+    reservation = retry.data;
+    reservationError = retry.error;
+  }
+
+  if (reservationError || !reservation) {
+    await rollbackEmptyEntities(db, resolved);
+    console.error('[initiate-conversation] direct-send reservation failed:', {
+      code: reservationError?.code ?? 'missing_row',
+    });
+    throw new SendMessageError(
+      'db_error',
+      'Could not reserve the outbound message',
+      500
+    );
+  }
+
+  const sent = await sendMessageToConversation(db, input.accountId, {
+    conversationId: resolved.conversationId,
+    messageType: 'text',
+    contentText,
+    directSendCategory: input.directSendCategory,
+    directSendTemplateName,
     reservedMessageId: reservation.id,
     sentByUserId: input.userId,
   });

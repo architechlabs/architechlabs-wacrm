@@ -100,6 +100,10 @@ export interface SendMessageParams {
   reservedMessageId?: string | null;
   /** CRM user sending this outbound message (used for sticky routing). */
   sentByUserId?: string | null;
+  /** Meta Direct Send category (`'utility'` only). Allows business-initiated text messages outside the 24h window. */
+  directSendCategory?: string | null;
+  /** Optional business-named template attribution for Direct Send utility messages (`^[a-z0-9_]+$`, max 512 chars). */
+  directSendTemplateName?: string | null;
 }
 
 export interface SendMessageResult {
@@ -130,6 +134,8 @@ export function validateSendMessageParams(params: {
   mediaUrl?: string | null;
   templateName?: string | null;
   interactivePayload?: InteractiveMessagePayload | null;
+  directSendCategory?: string | null;
+  directSendTemplateName?: string | null;
 }): void {
   const {
     messageType,
@@ -137,6 +143,8 @@ export function validateSendMessageParams(params: {
     mediaUrl,
     templateName,
     interactivePayload,
+    directSendCategory,
+    directSendTemplateName,
   } = params;
 
   if (!messageType) {
@@ -199,6 +207,43 @@ export function validateSendMessageParams(params: {
       400
     );
   }
+
+  if (directSendCategory !== undefined && directSendCategory !== null && directSendCategory !== '') {
+    if (directSendCategory !== 'utility') {
+      throw new SendMessageError(
+        'bad_request',
+        'direct_send_category must be "utility"',
+        400
+      );
+    }
+    if (messageType !== 'text') {
+      throw new SendMessageError(
+        'bad_request',
+        'Direct Send is only supported for text messages',
+        400
+      );
+    }
+  }
+
+  if (directSendTemplateName !== undefined && directSendTemplateName !== null && directSendTemplateName !== '') {
+    if (directSendCategory !== 'utility') {
+      throw new SendMessageError(
+        'bad_request',
+        'direct_send_template_name requires direct_send_category to be "utility"',
+        400
+      );
+    }
+    if (
+      directSendTemplateName.length > 512 ||
+      !/^[a-z0-9_]+$/.test(directSendTemplateName)
+    ) {
+      throw new SendMessageError(
+        'bad_request',
+        'direct_send_template_name must use only lowercase letters, numbers, and underscores (max 512 chars)',
+        400
+      );
+    }
+  }
 }
 
 /**
@@ -256,6 +301,8 @@ export async function sendMessageToConversation(
     interactivePayload,
     replyToMessageId,
     reservedMessageId,
+    directSendCategory,
+    directSendTemplateName,
   } = params;
 
   if (!conversationId) {
@@ -266,12 +313,21 @@ export async function sendMessageToConversation(
     );
   }
 
+  const normalizedDirectSendCategory =
+    directSendCategory === 'utility' ? 'utility' : undefined;
+  const normalizedDirectSendTemplateName =
+    typeof directSendTemplateName === 'string' && directSendTemplateName.trim()
+      ? directSendTemplateName.trim()
+      : undefined;
+
   validateSendMessageParams({
     messageType,
     contentText,
     mediaUrl,
     templateName,
     interactivePayload,
+    directSendCategory,
+    directSendTemplateName: normalizedDirectSendTemplateName,
   });
 
   const isMediaKind = (MEDIA_KINDS as readonly string[]).includes(messageType);
@@ -471,6 +527,10 @@ export async function sendMessageToConversation(
       to: phone,
       text: contentText!,
       contextMessageId,
+      category: normalizedDirectSendCategory,
+      directSendConfig: normalizedDirectSendTemplateName
+        ? { template_name: normalizedDirectSendTemplateName }
+        : undefined,
     });
     return result.messageId;
   };

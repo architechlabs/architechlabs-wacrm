@@ -7,11 +7,17 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit';
-import { initiateConversationWithTemplate } from '@/lib/whatsapp/initiate-conversation';
+import {
+  initiateConversationWithDirectSend,
+  initiateConversationWithTemplate,
+} from '@/lib/whatsapp/initiate-conversation';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
 
-function publicSendError(error: SendMessageError): string {
+function publicSendError(error: SendMessageError, isDirectSend: boolean): string {
   if (error.code === 'meta_error') {
+    if (isDirectSend) {
+      return error.message || 'Meta rejected the Direct Send message. Check Direct Send eligibility and utility guidelines.';
+    }
     return 'Meta rejected the message. Check the recipient and approved template configuration.';
   }
   if (error.code === 'db_error') {
@@ -67,25 +73,51 @@ export async function POST(request: Request) {
     }
     await requireLine(ctx, lineIdToCheck);
 
+    const isDirectSend = body.direct_send_category !== undefined;
+
     try {
-      const result = await initiateConversationWithTemplate(supabase, {
-        accountId,
-        userId,
-        contactId:
-          typeof body.contact_id === 'string' ? body.contact_id : undefined,
-        phone: typeof body.phone === 'string' ? body.phone : undefined,
-        name: typeof body.name === 'string' ? body.name : undefined,
-        conversationId: conversationIdInput || undefined,
-        templateId:
-          typeof body.template_id === 'string' ? body.template_id : '',
-        clientRequestId:
-          typeof body.client_request_id === 'string'
-            ? body.client_request_id
-            : '',
-        templateMessageParams: body.template_message_params,
-        acknowledgeRecipientRestriction:
-          body.acknowledge_recipient_restriction === true,
-      });
+      const result = isDirectSend
+        ? await initiateConversationWithDirectSend(supabase, {
+            accountId,
+            userId,
+            contactId:
+              typeof body.contact_id === 'string' ? body.contact_id : undefined,
+            phone: typeof body.phone === 'string' ? body.phone : undefined,
+            name: typeof body.name === 'string' ? body.name : undefined,
+            conversationId: conversationIdInput || undefined,
+            contentText:
+              typeof body.content_text === 'string' ? body.content_text : '',
+            directSendCategory:
+              typeof body.direct_send_category === 'string'
+                ? body.direct_send_category
+                : '',
+            directSendTemplateName:
+              typeof body.direct_send_template_name === 'string'
+                ? body.direct_send_template_name
+                : undefined,
+            clientRequestId:
+              typeof body.client_request_id === 'string'
+                ? body.client_request_id
+                : '',
+          })
+        : await initiateConversationWithTemplate(supabase, {
+            accountId,
+            userId,
+            contactId:
+              typeof body.contact_id === 'string' ? body.contact_id : undefined,
+            phone: typeof body.phone === 'string' ? body.phone : undefined,
+            name: typeof body.name === 'string' ? body.name : undefined,
+            conversationId: conversationIdInput || undefined,
+            templateId:
+              typeof body.template_id === 'string' ? body.template_id : '',
+            clientRequestId:
+              typeof body.client_request_id === 'string'
+                ? body.client_request_id
+                : '',
+            templateMessageParams: body.template_message_params,
+            acknowledgeRecipientRestriction:
+              body.acknowledge_recipient_restriction === true,
+          });
 
       return NextResponse.json({
         success: true,
@@ -104,7 +136,7 @@ export async function POST(request: Request) {
           status: error.status,
         });
         return NextResponse.json(
-          { error: publicSendError(error), code: error.code },
+          { error: publicSendError(error, isDirectSend), code: error.code },
           { status: error.status }
         );
       }

@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { createClient } from "@/lib/supabase/client";
 import {
   CONVERSATION_SELECT,
+  mergeConversations,
   normalizeConversation,
 } from "@/lib/inbox/conversations";
 import type { Conversation, Message, Contact, ConversationStatus } from "@/types";
@@ -437,50 +438,78 @@ function InboxPageInner() {
     setResyncToken((n) => n + 1);
   }, []);
 
-  const handleConversationsLoaded = useCallback(
-    (loaded: Conversation[]) => {
-      setConversations(loaded);
-      // Resolve a pending deep-link here rather than in an effect — this
-      // is an event handler, so the setState calls below are allowed by
-      // react-hooks/set-state-in-effect. Runs once per ?c=<id> URL value
-      // via the ref, so realtime refreshes of the list can't snap the
-      // user back to the deep-linked thread after they've navigated.
+  // Resolve a pending ?c=<id> deep-link against a batch of rows. Shared
+  // by the wholesale-load and the merge paths because the two-tier load
+  // can deliver the deep-linked conversation in ANY chunk — first page,
+  // cache seed, or a late background completion window. Only a batch
+  // that actually contains the conversation consumes the ref: setting
+  // it before the match would mean a deep link into an old conversation
+  // never resolves once loading became incremental.
+  const maybeResolveDeepLink = useCallback(
+    (rows: Conversation[]) => {
       if (
-        deepLinkConvId &&
-        autoSelectedForDeepLinkRef.current !== deepLinkConvId &&
-        loaded.length > 0
+        !deepLinkConvId ||
+        autoSelectedForDeepLinkRef.current === deepLinkConvId
       ) {
+        return;
+      }
+      // If the deep-linked conversation is already the active one
+      // (e.g. because the user clicked it in the list and we
+      // router.replace()'d the URL, which made the ConversationList
+      // refetch and land us back here), do NOT re-apply it. Doing so
+      // would setMessages([]) on a thread whose messages have
+      // already been loaded by MessageThread — and because
+      // conversationId didn't change, MessageThread wouldn't
+      // refetch. The thread would read "No messages yet" until a
+      // full page reload rehydrated state from scratch.
+      if (activeConversation?.id === deepLinkConvId) {
         autoSelectedForDeepLinkRef.current = deepLinkConvId;
-        // If the deep-linked conversation is already the active one
-        // (e.g. because the user clicked it in the list and we
-        // router.replace()'d the URL, which made the ConversationList
-        // refetch and land us back here), do NOT re-apply it. Doing so
-        // would setMessages([]) on a thread whose messages have
-        // already been loaded by MessageThread — and because
-        // conversationId didn't change, MessageThread wouldn't
-        // refetch. The thread would read "No messages yet" until a
-        // full page reload rehydrated state from scratch.
-        if (activeConversation?.id === deepLinkConvId) return;
-        const match = loaded.find((c) => c.id === deepLinkConvId);
-        if (match) {
-          setActiveConversation(match);
-          setActiveContact(match.contact ?? null);
-          setMessages([]);
-          // Mirror the optimistic unread reset that handleSelectConversation
-          // does — the user just deep-linked into this conv, treat that the
-          // same as a click. Leaves activeConversation.unread_count alone so
-          // the MessageThread reset effect still fires the server UPDATE.
-          if (match.unread_count > 0) {
-            setConversations((prev) =>
-              prev.map((c) =>
-                c.id === match.id ? { ...c, unread_count: 0 } : c,
-              ),
-            );
-          }
-        }
+        return;
+      }
+      const match = rows.find((c) => c.id === deepLinkConvId);
+      if (!match) return;
+      autoSelectedForDeepLinkRef.current = deepLinkConvId;
+      setActiveConversation(match);
+      setActiveContact(match.contact ?? null);
+      setMessages([]);
+      // Mirror the optimistic unread reset that handleSelectConversation
+      // does — the user just deep-linked into this conv, treat that the
+      // same as a click. Leaves activeConversation.unread_count alone so
+      // the MessageThread reset effect still fires the server UPDATE.
+      if (match.unread_count > 0) {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === match.id ? { ...c, unread_count: 0 } : c,
+          ),
+        );
       }
     },
     [deepLinkConvId, activeConversation?.id]
+  );
+
+  const handleConversationsLoaded = useCallback(
+    (loaded: Conversation[]) => {
+      setConversations(loaded);
+      // Resolve deep-links here rather than in an effect — this is an
+      // event handler, so the setState calls inside are allowed by
+      // react-hooks/set-state-in-effect. The ref guard prevents realtime
+      // refreshes of the list from snapping the user back to the
+      // deep-linked thread after they've navigated.
+      maybeResolveDeepLink(loaded);
+    },
+    [maybeResolveDeepLink]
+  );
+
+  // Merge path for the two-tier conversation load. Goes through the
+  // functional setState form so rows already in state — possibly
+  // carrying realtime patches fresher than the merge window's read —
+  // are never clobbered wholesale.
+  const handleConversationsMerge = useCallback(
+    (incoming: Conversation[]) => {
+      setConversations((prev) => mergeConversations(prev, incoming));
+      maybeResolveDeepLink(incoming);
+    },
+    [maybeResolveDeepLink]
   );
 
   const handleSelectConversation = useCallback(
@@ -663,6 +692,7 @@ function InboxPageInner() {
             onSelect={handleSelectConversation}
             conversations={conversations}
             onConversationsLoaded={handleConversationsLoaded}
+            onConversationsMerge={handleConversationsMerge}
             resyncToken={resyncToken}
             whatsappConfigId={whatsappConfigId}
             lineReady={lineReady}

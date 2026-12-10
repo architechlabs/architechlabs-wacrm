@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Loader2, Search, UserRoundPlus } from 'lucide-react';
+import { Check, Loader2, Search, Send, UserRoundPlus, Zap } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
@@ -70,6 +70,11 @@ export function NewConversationDialog({
   const [targetError, setTargetError] = useState<string | null>(null);
   const [target, setTarget] = useState<TargetSelection | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [directSendOpen, setDirectSendOpen] = useState(false);
+  const [directSendText, setDirectSendText] = useState('');
+  const [directSendTemplateName, setDirectSendTemplateName] = useState('');
+  const [directSendError, setDirectSendError] = useState<string | null>(null);
+  const [directSendSubmitting, setDirectSendSubmitting] = useState(false);
   const clientRequestIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -121,6 +126,10 @@ export function NewConversationDialog({
     setPhone('');
     setTargetError(null);
     setTarget(null);
+    setDirectSendText('');
+    setDirectSendTemplateName('');
+    setDirectSendError(null);
+    setDirectSendSubmitting(false);
     setContactsLoading(true);
     setContactsError(null);
     clientRequestIdRef.current = null;
@@ -131,29 +140,99 @@ export function NewConversationDialog({
     onOpenChange(next);
   }
 
-  function continueToTemplate() {
+  function resolveSelectedTarget(): TargetSelection | null {
     setTargetError(null);
     if (mode === 'existing') {
       if (!selectedContactId) {
         setTargetError(t('selectContactError'));
-        return;
+        return null;
       }
-      setTarget({ contactId: selectedContactId });
-    } else {
-      if (!name.trim()) {
-        setTargetError(t('nameRequired'));
-        return;
-      }
-      if (!isValidE164(normalizedPhone)) {
-        setTargetError(t('invalidPhone'));
-        return;
-      }
-      setTarget({ name: name.trim(), phone: `+${normalizedPhone}` });
+      return { contactId: selectedContactId };
     }
+    if (!name.trim()) {
+      setTargetError(t('nameRequired'));
+      return null;
+    }
+    if (!isValidE164(normalizedPhone)) {
+      setTargetError(t('invalidPhone'));
+      return null;
+    }
+    return { name: name.trim(), phone: `+${normalizedPhone}` };
+  }
 
+  function continueToTemplate() {
+    const resolvedTarget = resolveSelectedTarget();
+    if (!resolvedTarget) return;
+    setTarget(resolvedTarget);
     clientRequestIdRef.current = crypto.randomUUID();
     onOpenChange(false);
     setTemplateOpen(true);
+  }
+
+  function continueToDirectSend() {
+    const resolvedTarget = resolveSelectedTarget();
+    if (!resolvedTarget) return;
+    setTarget(resolvedTarget);
+    setDirectSendError(null);
+    clientRequestIdRef.current = crypto.randomUUID();
+    onOpenChange(false);
+    setDirectSendOpen(true);
+  }
+
+  async function sendDirectUtility() {
+    if (!target || !clientRequestIdRef.current) {
+      setDirectSendError(t('targetMissing'));
+      return;
+    }
+    const trimmedText = directSendText.trim();
+    if (!trimmedText) {
+      setDirectSendError(t('directSendMessageRequired'));
+      return;
+    }
+    const trimmedTemplateName = directSendTemplateName.trim();
+    if (trimmedTemplateName && !/^[a-z0-9_]+$/.test(trimmedTemplateName)) {
+      setDirectSendError(t('directSendTemplateNameInvalid'));
+      return;
+    }
+
+    setDirectSendError(null);
+    setDirectSendSubmitting(true);
+    try {
+      let response: Response;
+      try {
+        response = await fetch('/api/whatsapp/conversations/initiate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contact_id: target.contactId,
+            name: target.name,
+            phone: target.phone,
+            content_text: trimmedText,
+            direct_send_category: 'utility',
+            direct_send_template_name: trimmedTemplateName || undefined,
+            client_request_id: clientRequestIdRef.current,
+          }),
+        });
+      } catch {
+        setDirectSendError(t('networkError'));
+        return;
+      }
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        conversation_id?: string;
+      };
+      if (!response.ok || !payload.conversation_id) {
+        setDirectSendError(payload.error || t('sendFailed'));
+        return;
+      }
+
+      setDirectSendOpen(false);
+      await onConversationReady(payload.conversation_id);
+      reset();
+    } finally {
+      setDirectSendSubmitting(false);
+    }
   }
 
   async function sendTemplate(
@@ -335,12 +414,105 @@ export function NewConversationDialog({
             </p>
           )}
 
-          <DialogFooter>
+          <DialogFooter className="gap-2 sm:gap-2">
             <Button variant="outline" onClick={() => handleOpenChange(false)}>
               {t('cancel')}
             </Button>
+            <Button
+              variant="secondary"
+              disabled={!canContinue}
+              onClick={continueToDirectSend}
+            >
+              <Zap className="mr-1.5 h-4 w-4" />
+              {t('directSend')}
+            </Button>
             <Button disabled={!canContinue} onClick={continueToTemplate}>
               {t('chooseTemplate')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={directSendOpen}
+        onOpenChange={(next) => {
+          setDirectSendOpen(next);
+          if (!next && clientRequestIdRef.current) reset();
+        }}
+      >
+        <DialogContent className="border-border bg-popover sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground flex items-center gap-2">
+              <Zap className="text-primary h-4 w-4" />
+              {t('directSendTitle')}
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {t('directSendDescription')}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="direct-send-message">
+                {t('directSendMessageLabel')}
+              </Label>
+              <textarea
+                id="direct-send-message"
+                value={directSendText}
+                onChange={(event) => setDirectSendText(event.target.value)}
+                rows={4}
+                placeholder={t('directSendMessagePlaceholder')}
+                className="border-border bg-muted text-foreground placeholder-muted-foreground focus:border-primary/50 w-full resize-none rounded-md border px-3 py-2 text-sm outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="direct-send-template-name">
+                {t('directSendTemplateNameLabel')}
+              </Label>
+              <Input
+                id="direct-send-template-name"
+                value={directSendTemplateName}
+                onChange={(event) =>
+                  setDirectSendTemplateName(event.target.value)
+                }
+                maxLength={512}
+                placeholder="order_shipped_update"
+                className="border-border bg-muted"
+              />
+              <p className="text-muted-foreground text-xs">
+                {t('directSendTemplateNameHint')}
+              </p>
+            </div>
+
+            {directSendError && (
+              <p role="alert" className="text-sm text-red-400">
+                {directSendError}
+              </p>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={directSendSubmitting}
+              onClick={() => {
+                setDirectSendOpen(false);
+                reset();
+              }}
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              disabled={!directSendText.trim() || directSendSubmitting}
+              onClick={sendDirectUtility}
+            >
+              {directSendSubmitting ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="mr-1.5 h-4 w-4" />
+              )}
+              {t('directSendSubmit')}
             </Button>
           </DialogFooter>
         </DialogContent>

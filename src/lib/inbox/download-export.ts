@@ -4,9 +4,9 @@
 // Client-side download helper for the chat export endpoint.
 // Fetches /api/whatsapp/export, turns the response into a file
 // download, and surfaces server error messages to the caller.
-// Shared by the line-wide export button (conversation list) and
-// the per-conversation export button (message thread) so both
-// behave identically.
+// Shared by the line-wide export button (conversation list), the
+// per-conversation export button (message thread), and the
+// selective-export action bar so all three behave identically.
 // ============================================================
 
 export interface DownloadChatExportOptions {
@@ -14,6 +14,9 @@ export interface DownloadChatExportOptions {
   configId?: string;
   /** Single-conversation export. Mutually exclusive with configId. */
   conversationId?: string;
+  /** Explicit selection export — mutually exclusive with both others.
+   *  Uses POST: 50+ UUIDs don't fit comfortably in a GET query string. */
+  conversationIds?: string[];
 }
 
 function filenameFromDisposition(disposition: string | null): string | null {
@@ -22,25 +25,41 @@ function filenameFromDisposition(disposition: string | null): string | null {
   return match?.[1] ?? null;
 }
 
+/** The browser's own IANA timezone, when the engine cooperates. The
+ *  server validates and falls back to UTC either way. */
+function browserTimeZone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Download the export as a .zip archive.
  * Throws an Error with the server's message on failure — callers
- * decide how to surface it (both use toast.error today).
+ * decide how to surface it (all use toast.error today).
  */
 export async function downloadChatExport(options: DownloadChatExportOptions): Promise<void> {
-  const params = new URLSearchParams();
-  if (options.configId) params.set('config_id', options.configId);
-  if (options.conversationId) params.set('conversation_id', options.conversationId);
-  // Render timestamps in the user's own timezone — the server has no
-  // way to know it otherwise. Invalid values fall back to UTC server-side.
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = browserTimeZone();
+
+  let res: Response;
+  if (options.conversationIds) {
+    res = await fetch('/api/whatsapp/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversation_ids: options.conversationIds, tz }),
+    });
+  } else {
+    const params = new URLSearchParams();
+    if (options.configId) params.set('config_id', options.configId);
+    if (options.conversationId) params.set('conversation_id', options.conversationId);
+    // Render timestamps in the user's own timezone — the server has no
+    // way to know it otherwise. Invalid values fall back to UTC server-side.
     if (tz) params.set('tz', tz);
-  } catch {
-    // Intl unavailable or restricted — server falls back to UTC.
+    res = await fetch(`/api/whatsapp/export?${params.toString()}`);
   }
 
-  const res = await fetch(`/api/whatsapp/export?${params.toString()}`);
   if (!res.ok) {
     let reason = `Export failed (HTTP ${res.status})`;
     try {

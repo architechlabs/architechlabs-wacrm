@@ -525,7 +525,11 @@ export function MessageThread({
   }, [messages]);
 
   const handleSend = useCallback(
-    async (text: string, replyToId?: string) => {
+    async (
+      text: string,
+      replyToId?: string,
+      directSend?: { category: "utility"; templateName?: string }
+    ) => {
       if (!conversation) return;
 
       const tempId = `temp-${Date.now()}`;
@@ -553,6 +557,12 @@ export function MessageThread({
             message_type: "text",
             content_text: text,
             reply_to_message_id: replyToId,
+            ...(directSend
+              ? {
+                  direct_send_category: directSend.category,
+                  direct_send_template_name: directSend.templateName,
+                }
+              : {}),
           }),
         });
 

@@ -48,7 +48,85 @@
     "menuSignOut": "Sign out",
     "permissionScopes": "User Permissions",
     "myPermissions": "My Permissions",
-    "roleUser": "User"
+    "roleUser": "User",
+    "paymentBilling": "Payment & Billing"
+  },
+  "Billing": {
+    "page": {
+      "title": "Payment & Billing",
+      "description": "Live WhatsApp messaging spend and usage for every line in your organization, straight from Meta.",
+      "days": "{count} days",
+      "fetchingLive": "Fetching live data from Meta…",
+      "loadError": "Could not load billing data",
+      "retry": "Retry",
+      "emptyNoLines": "No WhatsApp lines yet",
+      "emptyNoLinesHint": "Connect a WhatsApp number in Settings to see its billing data here.",
+      "emptyNoGrants": "No lines assigned to you",
+      "emptyNoGrantsHint": "Ask an administrator to grant you access to a WhatsApp line to see its usage.",
+      "memberUsageNotice": "You can see message usage for your assigned lines. Cost and billing details are visible to organization admins.",
+      "approximateNotice": "Cost figures are approximate charges reported by Meta in each WhatsApp Business Account's own currency, and may lag real usage by a few hours. Final invoiced amounts can differ.",
+      "refresh": "Refresh",
+      "updatedJustNow": "Updated just now",
+      "updatedAgo": "Updated {count} min ago"
+    },
+    "overview": {
+      "spendInCurrency": "Spend ({currency})",
+      "spendWindow": "Last {days} days",
+      "spendEmpty": "Spend",
+      "volume": "Messages delivered",
+      "volumeWindow": "All lines, last {days} days"
+    },
+    "line": {
+      "defaultBadge": "Default",
+      "errorNoWabaTitle": "Billing unavailable for this line",
+      "errorTokenTitle": "Credentials need attention",
+      "errorMetaTitle": "Meta data unavailable",
+      "portfolio": "Portfolio",
+      "wabaName": "WABA:",
+      "paymentAttached": "Payment method attached",
+      "paymentMissing": "No payment method",
+      "verification": "Verification: {status}",
+      "reviewStatus": "Review: {status}",
+      "billedIn": "Billed in {currency}",
+      "chartCostTitle": "Daily spend",
+      "chartVolumeTitle": "Daily usage",
+      "chartDescription": "Delivered messages by category, per day"
+    },
+    "chart": {
+      "metricCost": "Cost",
+      "metricVolume": "Volume",
+      "noUsage": "No usage in this period",
+      "noUsageHint": "Delivered messages will show up here once this line starts messaging.",
+      "ariaUsage": "Stacked daily messaging usage by category",
+      "total": "Total"
+    },
+    "categories": {
+      "MARKETING": "Marketing",
+      "MARKETING_LITE": "Marketing lite",
+      "UTILITY": "Utility",
+      "AUTHENTICATION": "Authentication",
+      "AUTHENTICATION_INTERNATIONAL": "Authentication (international)",
+      "SERVICE": "Service",
+      "REFERRAL_CONVERSION": "Referral conversion",
+      "UNKNOWN": "Other"
+    },
+    "breakdown": {
+      "byCategory": "By category",
+      "byCountry": "By country",
+      "colName": "Name",
+      "colVolume": "Messages",
+      "colCost": "Cost",
+      "empty": "No usage in this period."
+    },
+    "tiers": {
+      "title": "Volume tier progress",
+      "description": "Utility and authentication messages are priced in monthly volume brackets per country. Approximate, per Meta's analytics.",
+      "empty": "No tiered usage yet this month.",
+      "volumeUnbounded": "{volume} messages",
+      "volumeOfTier": "{volume} of {upper} messages",
+      "remaining": "{remaining} messages until the next tier",
+      "highestTier": "Top tier reached — no further bracket."
+    }
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -169,7 +247,15 @@
       "newMessage": "New Message",
       "exportAllChats": "Export all chats",
       "exportReady": "Chat export downloaded.",
-      "exportFailed": "Export failed"
+      "exportFailed": "Export failed",
+      "selectChatsToExport": "Select chats to export",
+      "selectedCount": "{count} selected",
+      "selectAll": "Select all",
+      "deselectAll": "Deselect all",
+      "exportSelected": "Export",
+      "cancelSelection": "Cancel selection",
+      "loadingAll": "Loading all conversations…",
+      "showMore": "Show more ({count} more)"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",
@@ -207,7 +293,13 @@
     },
     "composer": {
       "draftHint": "Tap the ✨ to draft a reply with AI — you can edit it before sending",
-      "sessionExpiredHint": "24-hour session expired. Use a template to re-engage.",
+      "sessionExpiredHint": "24-hour session expired. Use a template or Direct Send to re-engage.",
+      "directSend": "Direct Send",
+      "directSendActiveHint": "Direct Send (Utility) active — send a utility update without a pre-approved template.",
+      "directSendPlaceholder": "Type a utility message (e.g. order update, appointment reminder)...",
+      "directSendTemplateNamePlaceholder": "Optional template name (lowercase, numbers, underscores)",
+      "directSendTemplateNameInvalid": "Template name must use only lowercase letters, numbers, and underscores.",
+      "directSendUtilityOnly": "Utility messages only (no marketing).",
       "templates": "Templates",
       "readOnlyPlaceholder": "Read-only — viewers can browse but not reply",
       "sessionExpiredPlaceholder": "Session expired - use a template",
@@ -336,6 +428,16 @@
       "phoneHint": "Include the country code, for example +91 98765 43210.",
       "cancel": "Cancel",
       "chooseTemplate": "Choose template",
+      "directSend": "Direct Send",
+      "directSendTitle": "Direct Send (Utility)",
+      "directSendDescription": "Send a business-initiated utility message (order update, alert, reminder) without waiting for template approval. Marketing messages are not permitted.",
+      "directSendMessageLabel": "Utility message",
+      "directSendMessagePlaceholder": "Hi Jane, your order #12345 has shipped and arrives tomorrow.",
+      "directSendTemplateNameLabel": "Template name (optional)",
+      "directSendTemplateNameHint": "Optional attribution name using lowercase letters, numbers, and underscores only.",
+      "directSendSubmit": "Send Utility Message",
+      "directSendMessageRequired": "Enter a utility message to send.",
+      "directSendTemplateNameInvalid": "Template name must use only lowercase letters, numbers, and underscores.",
       "selectContactError": "Select an existing contact.",
       "nameRequired": "Enter the customer's name.",
       "invalidPhone": "Enter a valid WhatsApp number with country code.",

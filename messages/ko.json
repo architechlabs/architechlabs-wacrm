@@ -48,7 +48,85 @@
     "menuSignOut": "로그아웃",
     "permissionScopes": "사용자 권한",
     "myPermissions": "내 권한",
-    "roleUser": "사용자"
+    "roleUser": "사용자",
+    "paymentBilling": "결제 및 청구"
+  },
+  "Billing": {
+    "page": {
+      "title": "결제 및 청구",
+      "description": "조직의 모든 회선에 대한 WhatsApp 메시지 비용과 사용량을 Meta에서 실시간으로 확인합니다.",
+      "days": "{count}일",
+      "fetchingLive": "Meta에서 실시간 데이터를 가져오는 중…",
+      "loadError": "청구 데이터를 불러오지 못했습니다",
+      "retry": "다시 시도",
+      "emptyNoLines": "아직 WhatsApp 회선이 없습니다",
+      "emptyNoLinesHint": "설정에서 WhatsApp 번호를 연결하면 여기에서 청구 데이터를 볼 수 있습니다.",
+      "emptyNoGrants": "할당된 회선이 없습니다",
+      "emptyNoGrantsHint": "관리자에게 WhatsApp 회선 접근 권한을 요청하면 사용량을 볼 수 있습니다.",
+      "memberUsageNotice": "할당된 회선의 메시지 사용량만 볼 수 있습니다. 비용 및 청구 세부 정보는 조직 관리자만 볼 수 있습니다.",
+      "approximateNotice": "비용 수치는 각 WhatsApp 비즈니스 계정의 통화로 Meta가 보고하는 대략적인 금액이며, 실제 사용량보다 몇 시간 늦을 수 있습니다. 최종 청구 금액은 다를 수 있습니다.",
+      "refresh": "새로고침",
+      "updatedJustNow": "방금 업데이트됨",
+      "updatedAgo": "{count}분 전 업데이트"
+    },
+    "overview": {
+      "spendInCurrency": "지출 ({currency})",
+      "spendWindow": "지난 {days}일",
+      "spendEmpty": "지출",
+      "volume": "전달된 메시지",
+      "volumeWindow": "전체 회선, 지난 {days}일"
+    },
+    "line": {
+      "defaultBadge": "기본",
+      "errorNoWabaTitle": "이 회선은 청구 정보를 사용할 수 없습니다",
+      "errorTokenTitle": "자격 증명을 확인해야 합니다",
+      "errorMetaTitle": "Meta 데이터를 사용할 수 없습니다",
+      "portfolio": "비즈니스 포트폴리오",
+      "wabaName": "WABA:",
+      "paymentAttached": "결제 수단 연결됨",
+      "paymentMissing": "결제 수단 없음",
+      "verification": "인증: {status}",
+      "reviewStatus": "검토: {status}",
+      "billedIn": "{currency}(으)로 청구",
+      "chartCostTitle": "일별 지출",
+      "chartVolumeTitle": "일별 사용량",
+      "chartDescription": "카테고리별 일일 전달 메시지"
+    },
+    "chart": {
+      "metricCost": "비용",
+      "metricVolume": "사용량",
+      "noUsage": "이 기간에 사용량이 없습니다",
+      "noUsageHint": "이 회선이 메시지를 보내기 시작하면 전달된 메시지가 여기에 표시됩니다.",
+      "ariaUsage": "카테고리별 누적 일일 메시지 사용량",
+      "total": "합계"
+    },
+    "categories": {
+      "MARKETING": "마케팅",
+      "MARKETING_LITE": "마케팅 라이트",
+      "UTILITY": "유틸리티",
+      "AUTHENTICATION": "인증",
+      "AUTHENTICATION_INTERNATIONAL": "인증 (국제)",
+      "SERVICE": "서비스",
+      "REFERRAL_CONVERSION": "추천 전환",
+      "UNKNOWN": "기타"
+    },
+    "breakdown": {
+      "byCategory": "카테고리별",
+      "byCountry": "국가별",
+      "colName": "이름",
+      "colVolume": "메시지",
+      "colCost": "비용",
+      "empty": "이 기간에 사용량이 없습니다."
+    },
+    "tiers": {
+      "title": "볼륨 티어 진행 상황",
+      "description": "유틸리티 및 인증 메시지는 국가별 월간 볼륨 구간으로 가격이 책정됩니다. Meta 분석 기준 대략적인 수치입니다.",
+      "empty": "이번 달 티어 사용량이 아직 없습니다.",
+      "volumeUnbounded": "{volume}개 메시지",
+      "volumeOfTier": "{upper}개 중 {volume}개 메시지",
+      "remaining": "다음 티어까지 {remaining}개 메시지",
+      "highestTier": "최고 티어 도달 — 추가 구간 없음"
+    }
   },
   "Header": {
     "dashboard": "대시보드",
@@ -169,7 +247,15 @@
       "newMessage": "새 메시지",
       "exportAllChats": "모든 대화 내보내기",
       "exportReady": "대화 내보내기가 다운로드되었습니다.",
-      "exportFailed": "내보내기에 실패했습니다"
+      "exportFailed": "내보내기에 실패했습니다",
+      "selectChatsToExport": "내보낼 대화 선택",
+      "selectedCount": "{count}개 선택됨",
+      "selectAll": "모두 선택",
+      "deselectAll": "모두 해제",
+      "exportSelected": "내보내기",
+      "cancelSelection": "선택 취소",
+      "loadingAll": "모든 대화를 불러오는 중…",
+      "showMore": "더 보기({count}개 더)"
     },
     "messageThread": {
       "backToConversations": "대화 목록으로 돌아가기",
@@ -207,7 +293,13 @@
     },
     "composer": {
       "draftHint": "✨를 눌러 AI로 답장 초안을 작성하세요 — 보내기 전에 수정할 수 있습니다",
-      "sessionExpiredHint": "24시간 세션이 만료되었습니다. 다시 연결하려면 템플릿을 사용하세요.",
+      "sessionExpiredHint": "24시간 세션이 만료되었습니다. 템플릿 또는 Direct Send를 사용하여 다시 연결하세요.",
+      "directSend": "Direct Send",
+      "directSendActiveHint": "Direct Send(유틸리티) 활성화됨 — 사전 승인 템플릿 없이 유틸리티 메시지를 보냅니다.",
+      "directSendPlaceholder": "유틸리티 메시지를 입력하세요 (예: 주문 업데이트, 예약 알림)...",
+      "directSendTemplateNamePlaceholder": "선택 사항: 템플릿 이름 (소문자, 숫자, 밑줄)",
+      "directSendTemplateNameInvalid": "템플릿 이름은 소문자, 숫자, 밑줄만 사용할 수 있습니다.",
+      "directSendUtilityOnly": "유틸리티 메시지 전용 (마케팅 불가).",
       "templates": "템플릿",
       "readOnlyPlaceholder": "읽기 전용 — 뷰어는 열람만 가능하고 답장할 수 없습니다",
       "sessionExpiredPlaceholder": "세션 만료 - 템플릿을 사용하세요",
@@ -336,6 +428,16 @@
       "phoneHint": "국가 코드를 포함하세요. 예: +91 98765 43210.",
       "cancel": "취소",
       "chooseTemplate": "템플릿 선택",
+      "directSend": "Direct Send",
+      "directSendTitle": "Direct Send (유틸리티)",
+      "directSendDescription": "템플릿 승인 대기 없이 비즈니스 시작 유틸리티 메시지(주문 업데이트, 알림 등)를 보냅니다. 마케팅 메시지는 허용되지 않습니다.",
+      "directSendMessageLabel": "유틸리티 메시지",
+      "directSendMessagePlaceholder": "안녕하세요, 주문 #12345가 발송되어 내일 도착할 예정입니다.",
+      "directSendTemplateNameLabel": "템플릿 이름 (선택 사항)",
+      "directSendTemplateNameHint": "소문자, 숫자, 밑줄만 사용하는 선택적 템플릿 귀속 이름입니다.",
+      "directSendSubmit": "유틸리티 메시지 보내기",
+      "directSendMessageRequired": "보낼 유틸리티 메시지를 입력하세요.",
+      "directSendTemplateNameInvalid": "템플릿 이름은 소문자, 숫자, 밑줄만 사용할 수 있습니다.",
       "selectContactError": "기존 연락처를 선택하세요.",
       "nameRequired": "고객 이름을 입력하세요.",
       "invalidPhone": "국가 코드가 포함된 올바른 WhatsApp 번호를 입력하세요.",

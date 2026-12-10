@@ -64,6 +64,10 @@ import {
   type ContactTagSummary,
   type ContactTagSummaryRow,
 } from '@/lib/contacts/contact-tags';
+import {
+  readContactsCache,
+  writeContactsCache,
+} from '@/lib/contacts/contacts-cache';
 
 const PAGE_SIZE = 25;
 
@@ -113,6 +117,12 @@ export default function ContactsPage() {
   // results. Without this, rapidly toggling tag filters could let a slower
   // earlier request resolve last and render stale rows.
   const fetchSeq = useRef(0);
+  // One-shot flag: set when the table is seeded from the session
+  // cache, consumed by the very next fetchContacts run so its
+  // background revalidation doesn't flash the loading spinner over
+  // the already-visible rows.
+  const silentRevalidateRef = useRef(false);
+  const seededLineRef = useRef<string | null>(null);
 
   const fetchTags = useCallback(async () => {
     const { data } = await supabase.from('tags').select('id, name, color');
@@ -120,6 +130,7 @@ export default function ContactsPage() {
       const map: Record<string, ContactTagSummary> = {};
       data.forEach((t) => (map[t.id] = t));
       setTagsMap(map);
+      if (whatsappConfigId) writeContactsCache(whatsappConfigId, { tagsMap: map });
       // Drop any filter selections whose tag no longer exists (e.g. a tag
       // deleted elsewhere) so it can't linger invisibly in the query.
       setSelectedTagIds((prev) => {
@@ -127,11 +138,19 @@ export default function ContactsPage() {
         return pruned.length === prev.length ? prev : pruned;
       });
     }
-  }, [supabase]);
+  }, [supabase, whatsappConfigId]);
 
   const fetchContacts = useCallback(async () => {
     const seq = ++fetchSeq.current;
-    setLoading(true);
+    // Suppress the spinner for the silent background revalidation that
+    // follows a cache seed — the user is already looking at the table.
+    // One-shot: every subsequent fetch (page turn, search, filter)
+    // shows the normal loading state again.
+    if (silentRevalidateRef.current) {
+      silentRevalidateRef.current = false;
+    } else {
+      setLoading(true);
+    }
     // The visible rows are about to change — drop any selection that
     // referred to the old page/search results so the bulk bar can't
     // act on rows the user can no longer see.
@@ -224,6 +243,16 @@ export default function ContactsPage() {
 
     setContacts(enriched);
     setLoading(false);
+
+    // Cache only the landing view (first page, no search, no tag
+    // filter) — it's what every mount/revisit renders. Paginated or
+    // filtered views are explicit user actions that always fetch live.
+    if (whatsappConfigId && page === 0 && !search.trim() && selectedTagIds.length === 0) {
+      writeContactsCache(whatsappConfigId, {
+        contacts: enriched,
+        totalCount: count,
+      });
+    }
   }, [supabase, page, search, selectedTagIds, t, whatsappConfigId, lineReady]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
@@ -234,6 +263,27 @@ export default function ContactsPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchTags();
   }, [fetchTags]);
+
+  // Seed the landing view from the session cache once per line, so
+  // revisiting Contacts renders instantly instead of a spinner. The
+  // normal fetchContacts effect still fires right after — as a silent
+  // background revalidation thanks to silentRevalidateRef — so stale
+  // rows self-correct within a second or two.
+  useEffect(() => {
+    if (!lineReady || !whatsappConfigId) return;
+    if (seededLineRef.current === whatsappConfigId) return;
+    seededLineRef.current = whatsappConfigId;
+    const cached = readContactsCache(whatsappConfigId);
+    if (!cached) return;
+    if (cached.contacts) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setContacts(cached.contacts);
+      if (cached.totalCount !== undefined) setTotalCount(cached.totalCount);
+      setLoading(false);
+      silentRevalidateRef.current = true;
+    }
+    if (cached.tagsMap) setTagsMap(cached.tagsMap);
+  }, [lineReady, whatsappConfigId]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
