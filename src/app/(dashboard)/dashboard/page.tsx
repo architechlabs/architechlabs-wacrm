@@ -18,6 +18,10 @@ import {
   loadPipelineDonut,
   loadResponseTime,
 } from '@/lib/dashboard/queries'
+import {
+  readDashboardCache,
+  writeDashboardCacheSection,
+} from '@/lib/dashboard/dashboard-cache'
 import type {
   ActivityItem,
   ConversationsSeriesPoint,
@@ -40,7 +44,7 @@ type RangeDays = 7 | 30 | 90
 
 export default function DashboardPage() {
   const t = useTranslations('Dashboard.page')
-  const { defaultCurrency } = useAuth()
+  const { defaultCurrency, accountId } = useAuth()
   const [metrics, setMetrics] = useState<MetricsBundle | null>(null)
   const [metricsLoading, setMetricsLoading] = useState(true)
 
@@ -64,29 +68,52 @@ export default function DashboardPage() {
   const [activity, setActivity] = useState<ActivityItem[] | null>(null)
   const [activityLoading, setActivityLoading] = useState(true)
 
+  const cacheSeries = useCallback(
+    (r: RangeDays, s: ConversationsSeriesPoint[]) => {
+      if (!accountId) return
+      const existing = readDashboardCache(accountId)?.series ?? {}
+      writeDashboardCacheSection(accountId, 'series', { ...existing, [r]: s })
+    },
+    [accountId],
+  )
+
   const loadAll = useCallback(() => {
     const db = createClient()
 
     // Kick everything off in parallel. Each block has its own
     // setState + finally so a slow query doesn't hold up faster
     // sections — each widget shows its own skeleton independently.
+    // Every successful section also writes the session cache so the
+    // next visit renders instantly (stale-while-revalidate).
     void loadMetrics(db)
-      .then((m) => setMetrics(m))
+      .then((m) => {
+        setMetrics(m)
+        if (accountId) writeDashboardCacheSection(accountId, 'metrics', m)
+      })
       .catch((err) => console.error('[dashboard] metrics failed:', err))
       .finally(() => setMetricsLoading(false))
 
     void loadConversationsSeries(db, 30)
-      .then((s) => setSeries((prev) => ({ ...prev, 30: s })))
+      .then((s) => {
+        setSeries((prev) => ({ ...prev, 30: s }))
+        cacheSeries(30, s)
+      })
       .catch((err) => console.error('[dashboard] series failed:', err))
       .finally(() => setSeriesLoading(false))
 
     void loadPipelineDonut(db)
-      .then((p) => setPipeline(p))
+      .then((p) => {
+        setPipeline(p)
+        if (accountId) writeDashboardCacheSection(accountId, 'pipeline', p)
+      })
       .catch((err) => console.error('[dashboard] pipeline failed:', err))
       .finally(() => setPipelineLoading(false))
 
     void loadResponseTime(db)
-      .then((r) => setResponseTime(r))
+      .then((r) => {
+        setResponseTime(r)
+        if (accountId) writeDashboardCacheSection(accountId, 'responseTime', r)
+      })
       .catch((err) => console.error('[dashboard] response time failed:', err))
       .finally(() => setResponseTimeLoading(false))
 
@@ -94,10 +121,50 @@ export default function DashboardPage() {
     // (50 rows) is already in memory — switching sizes then becomes
     // a pure client-side slice with no extra round trip.
     void loadActivity(db, 50)
-      .then((a) => setActivity(a))
+      .then((a) => {
+        setActivity(a)
+        if (accountId) writeDashboardCacheSection(accountId, 'activity', a)
+      })
       .catch((err) => console.error('[dashboard] activity failed:', err))
       .finally(() => setActivityLoading(false))
-  }, [])
+  }, [accountId, cacheSeries])
+
+  // Seed from the session cache BEFORE the background revalidation —
+  // this is what makes revisits render instantly instead of five
+  // skeletons. loadAll still runs every mount: dashboard metrics are
+  // cheap and there is no freshness skip, the refresh just lands
+  // invisibly over the seeded data.
+  useEffect(() => {
+    if (!accountId) return
+    const cached = readDashboardCache(accountId)
+    if (!cached) return
+    // Seeding from the session cache is inherently synchronous — it is
+    // exactly what a cache read is for. The revalidation fetch in
+    // loadAll corrects any staleness asynchronously right after.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    if (cached.metrics) {
+      setMetrics(cached.metrics)
+      setMetricsLoading(false)
+    }
+    if (cached.series) {
+      setSeries((prev) => ({ ...prev, ...cached.series }))
+      // The initial range is 30 — only its bucket gates the spinner.
+      if (cached.series[30]) setSeriesLoading(false)
+    }
+    if (cached.pipeline) {
+      setPipeline(cached.pipeline)
+      setPipelineLoading(false)
+    }
+    if (cached.responseTime) {
+      setResponseTime(cached.responseTime)
+      setResponseTimeLoading(false)
+    }
+    if (cached.activity) {
+      setActivity(cached.activity)
+      setActivityLoading(false)
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [accountId])
 
   useEffect(() => {
     loadAll()
@@ -114,11 +181,14 @@ export default function DashboardPage() {
       setSeriesLoading(true)
       const db = createClient()
       loadConversationsSeries(db, r)
-        .then((s) => setSeries((prev) => ({ ...prev, [r]: s })))
+        .then((s) => {
+          setSeries((prev) => ({ ...prev, [r]: s }))
+          cacheSeries(r, s)
+        })
         .catch((err) => console.error('[dashboard] series failed:', err))
         .finally(() => setSeriesLoading(false))
     },
-    [series],
+    [series, cacheSeries],
   )
 
   return (
