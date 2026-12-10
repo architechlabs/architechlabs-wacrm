@@ -107,18 +107,29 @@ export async function loadConversationsSeries(
   rangeDays: number,
 ): Promise<ConversationsSeriesPoint[]> {
   const start = kolkataDayStart(new Date(), rangeDays - 1).toISOString()
-  const { data, error } = await db
-    .from('messages')
-    .select('created_at, sender_type')
-    .gte('created_at', start)
-    .order('created_at', { ascending: true })
-  if (error) throw error
+  // PostgREST silently caps every response at 1000 rows, so a single
+  // unbounded select quietly dropped messages for busier accounts —
+  // the chart undercounted. Page through the range in chunks instead;
+  // most accounts fit in one round trip anyway.
+  const rows: { created_at: string; sender_type: string }[] = []
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await db
+      .from('messages')
+      .select('created_at, sender_type')
+      .gte('created_at', start)
+      .order('created_at', { ascending: true })
+      .range(offset, offset + 999)
+    if (error) throw error
+    const chunk = (data ?? []) as { created_at: string; sender_type: string }[]
+    rows.push(...chunk)
+    if (chunk.length < 1000) break
+  }
 
   const keys = Array.from({ length: rangeDays }, (_, index) => kolkataDayKey(kolkataDayStart(new Date(), rangeDays - index - 1)))
   const buckets = new Map<string, { incoming: number; outgoing: number }>()
   for (const k of keys) buckets.set(k, { incoming: 0, outgoing: 0 })
 
-  for (const row of (data ?? []) as { created_at: string; sender_type: string }[]) {
+  for (const row of rows) {
     const key = kolkataDayKey(row.created_at)
     const bucket = buckets.get(key)
     if (!bucket) continue
