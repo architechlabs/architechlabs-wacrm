@@ -90,7 +90,7 @@ export default function DashboardPage() {
         setMetrics(m)
         if (accountId) writeDashboardCacheSection(accountId, 'metrics', m)
       })
-      .catch((err) => console.error('[dashboard] metrics failed:', err))
+      .catch((err) => console.error('[dashboard] metrics failed:', err?.message ?? String(err), err?.code ?? ''))
       .finally(() => setMetricsLoading(false))
 
     void loadConversationsSeries(db, 30)
@@ -98,7 +98,7 @@ export default function DashboardPage() {
         setSeries((prev) => ({ ...prev, 30: s }))
         cacheSeries(30, s)
       })
-      .catch((err) => console.error('[dashboard] series failed:', err))
+      .catch((err) => console.error('[dashboard] series failed:', err?.message ?? String(err), err?.code ?? ''))
       .finally(() => setSeriesLoading(false))
 
     void loadPipelineDonut(db)
@@ -106,7 +106,7 @@ export default function DashboardPage() {
         setPipeline(p)
         if (accountId) writeDashboardCacheSection(accountId, 'pipeline', p)
       })
-      .catch((err) => console.error('[dashboard] pipeline failed:', err))
+      .catch((err) => console.error('[dashboard] pipeline failed:', err?.message ?? String(err), err?.code ?? ''))
       .finally(() => setPipelineLoading(false))
 
     void loadResponseTime(db)
@@ -114,7 +114,7 @@ export default function DashboardPage() {
         setResponseTime(r)
         if (accountId) writeDashboardCacheSection(accountId, 'responseTime', r)
       })
-      .catch((err) => console.error('[dashboard] response time failed:', err))
+      .catch((err) => console.error('[dashboard] response time failed:', err?.message ?? String(err), err?.code ?? ''))
       .finally(() => setResponseTimeLoading(false))
 
     // Fetch up to 50 so the biggest page-size option in the feed
@@ -125,7 +125,7 @@ export default function DashboardPage() {
         setActivity(a)
         if (accountId) writeDashboardCacheSection(accountId, 'activity', a)
       })
-      .catch((err) => console.error('[dashboard] activity failed:', err))
+      .catch((err) => console.error('[dashboard] activity failed:', err?.message ?? String(err), err?.code ?? ''))
       .finally(() => setActivityLoading(false))
   }, [accountId, cacheSeries])
 
@@ -185,7 +185,7 @@ export default function DashboardPage() {
           setSeries((prev) => ({ ...prev, [r]: s }))
           cacheSeries(r, s)
         })
-        .catch((err) => console.error('[dashboard] series failed:', err))
+        .catch((err) => console.error('[dashboard] series failed:', err?.message ?? String(err), err?.code ?? ''))
         .finally(() => setSeriesLoading(false))
     },
     [series, cacheSeries],
