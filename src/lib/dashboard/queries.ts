@@ -26,6 +26,16 @@ import type {
 
 type DB = SupabaseClient
 
+class DashboardSeriesHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'DashboardSeriesHttpError'
+  }
+}
+
 // --- 1. Metric cards ---------------------------------------------------
 
 export async function loadMetrics(db: DB): Promise<MetricsBundle> {
@@ -103,41 +113,27 @@ export async function loadMetrics(db: DB): Promise<MetricsBundle> {
 // --- 2. Conversations over time ---------------------------------------
 
 export async function loadConversationsSeries(
-  db: DB,
+  _db: DB,
   rangeDays: number,
 ): Promise<ConversationsSeriesPoint[]> {
-  const start = kolkataDayStart(new Date(), rangeDays - 1).toISOString()
-  // PostgREST silently caps every response at 1000 rows, so a single
-  // unbounded select quietly dropped messages for busier accounts —
-  // the chart undercounted. Page through the range in chunks instead;
-  // most accounts fit in one round trip anyway.
-  const rows: { created_at: string; sender_type: string }[] = []
-  for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await db
-      .from('messages')
-      .select('created_at, sender_type')
-      .gte('created_at', start)
-      .order('created_at', { ascending: true })
-      .range(offset, offset + 999)
-    if (error) throw error
-    const chunk = (data ?? []) as { created_at: string; sender_type: string }[]
-    rows.push(...chunk)
-    if (chunk.length < 1000) break
+  // Aggregate on the server. Downloading every message through the
+  // RLS-heavy messages policies made this widget fail intermittently once
+  // the other dashboard queries ran concurrently, and PostgREST's 1000-row
+  // cap silently truncated busy accounts.
+  const response = await fetch(`/api/dashboard/conversations-series?range=${rangeDays}`, {
+    cache: 'no-store',
+  })
+  const body = (await response.json().catch(() => ({}))) as {
+    data?: ConversationsSeriesPoint[]
+    error?: string
   }
-
-  const keys = Array.from({ length: rangeDays }, (_, index) => kolkataDayKey(kolkataDayStart(new Date(), rangeDays - index - 1)))
-  const buckets = new Map<string, { incoming: number; outgoing: number }>()
-  for (const k of keys) buckets.set(k, { incoming: 0, outgoing: 0 })
-
-  for (const row of rows) {
-    const key = kolkataDayKey(row.created_at)
-    const bucket = buckets.get(key)
-    if (!bucket) continue
-    if (row.sender_type === 'customer') bucket.incoming += 1
-    else bucket.outgoing += 1 // agent + bot both count as outgoing
+  if (!response.ok) {
+    throw new DashboardSeriesHttpError(
+      response.status,
+      body.error ?? `Could not load conversations series (${response.status})`,
+    )
   }
-
-  return keys.map((day) => ({ day, ...(buckets.get(day) ?? { incoming: 0, outgoing: 0 }) }))
+  return body.data ?? []
 }
 
 // --- 3. Pipeline donut -------------------------------------------------
