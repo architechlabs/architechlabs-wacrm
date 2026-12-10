@@ -101,6 +101,7 @@ export const LEGACY_CAPABILITIES = {
 export const PAGE_PERMISSIONS: Record<string, PermissionKey> = {
   '/dashboard': 'dashboard.view',
   '/inbox': 'inbox.view',
+  '/instagram': 'instagram.view',
   '/contacts': 'contacts.view',
   '/pipelines': 'deals.view',
   '/broadcasts': 'campaigns.view',

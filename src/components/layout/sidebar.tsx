@@ -13,6 +13,7 @@ import {
   KeyRound,
   Bell,
   Bot,
+  Camera,
   CreditCard,
   GitBranch,
   LayoutDashboard,
@@ -52,11 +53,13 @@ interface NavItem {
    * Purely informational — doesn't affect routing or access.
    */
   beta?: boolean;
+  adminOnly?: boolean;
 }
 
 const navItems: NavItem[] = [
   { href: '/dashboard', labelKey: 'dashboard', icon: LayoutDashboard },
   { href: '/inbox', labelKey: 'inbox', icon: MessageSquare },
+  { href: '/instagram', labelKey: 'instagram', icon: Camera },
   { href: '/notifications', labelKey: 'notifications', icon: Bell },
   { href: '/contacts', labelKey: 'contacts', icon: Users },
   { href: '/pipelines', labelKey: 'pipelines', icon: GitBranch },
@@ -180,11 +183,19 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
             {navItems
-              .filter(
-                (item) =>
+              .filter((item) => {
+                if (item.adminOnly) {
+                  const membershipRole = access?.membership?.membership_role ?? '';
+                  return Boolean(
+                    access?.isPlatformOwner ||
+                      ['owner', 'admin'].includes(membershipRole)
+                  );
+                }
+                return (
                   !PAGE_PERMISSIONS[item.href] ||
                   hasSessionPermission(access, PAGE_PERMISSIONS[item.href])
-              )
+                );
+              })
               .map((item) => {
                 const isActive =
                   pathname === item.href ||
