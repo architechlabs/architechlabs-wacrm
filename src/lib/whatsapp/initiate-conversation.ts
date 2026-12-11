@@ -40,6 +40,7 @@ export interface InitiateConversationParams {
    *  re-derive it on the account's default line, which breaks threads
    *  living on any other line. */
   conversationId?: string | null;
+  whatsappConfigId?: string | null;
   templateId: string;
   clientRequestId: string;
   templateMessageParams?: unknown;
@@ -337,7 +338,8 @@ export async function initiateConversationWithTemplate(
         targetPhone!,
         contactId ? null : name,
         input.userId,
-        contactId
+        contactId,
+        input.whatsappConfigId
       );
 
   // A fresh request id must not bypass a recorded recipient restriction
@@ -461,6 +463,7 @@ export interface InitiateDirectSendParams {
   phone?: string | null;
   name?: string | null;
   conversationId?: string | null;
+  whatsappConfigId?: string | null;
   contentText: string;
   directSendCategory: string;
   directSendTemplateName?: string | null;
@@ -524,7 +527,8 @@ export async function initiateConversationWithDirectSend(
         targetPhone!,
         contactId ? null : name,
         input.userId,
-        contactId
+        contactId,
+        input.whatsappConfigId
       );
 
   const reservationPayload = {

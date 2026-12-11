@@ -65,17 +65,20 @@ export function ContactDetailView({
   const t = useTranslations('Contacts.detailView');
   const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
-  const { numbers: whatsappNumbers } = useWhatsAppNumber();
-  // Template initiation resolves on the account's default line — the
-  // picker may only offer templates that line's WABA can actually send.
-  const defaultLineWabaId = useMemo(
-    () => whatsappNumbers.find((n) => n.is_default)?.waba_id ?? null,
-    [whatsappNumbers],
-  );
+  const { numbers: whatsappNumbers, selectedId: selectedWhatsappConfigId } = useWhatsAppNumber();
   const canEditContacts = usePermission('contacts.edit');
   const canSendMessages = usePermission('inbox.send');
 
   const [contact, setContact] = useState<Contact | null>(null);
+  const targetWhatsappConfigId =
+    contact?.whatsapp_config_id ?? selectedWhatsappConfigId ?? null;
+  const activeLineWabaId = useMemo(
+    () =>
+      whatsappNumbers.find((n) => n.id === targetWhatsappConfigId)?.waba_id ??
+      whatsappNumbers.find((n) => n.is_default)?.waba_id ??
+      null,
+    [whatsappNumbers, targetWhatsappConfigId],
+  );
   const [loading, setLoading] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
 
@@ -357,6 +360,7 @@ export function ContactDetailView({
           // No conversation_id: the idempotent initiation route resolves the
           // contact's conversation before reserving this logical request.
           contact_id: contactId,
+          whatsapp_config_id: targetWhatsappConfigId ?? undefined,
           template_id: template.id,
           client_request_id: templateRequestIdRef.current,
           acknowledge_recipient_restriction:
@@ -788,7 +792,7 @@ export function ContactDetailView({
     </Sheet>
     <TemplatePicker
       open={templatePickerOpen}
-      wabaId={defaultLineWabaId}
+      wabaId={activeLineWabaId}
       onOpenChange={(next) => {
         setTemplatePickerOpen(next);
         if (!next) templateRequestIdRef.current = null;

@@ -152,4 +152,63 @@ describe('POST /api/whatsapp/conversations/initiate', () => {
     });
     expect(h.initiate).toHaveBeenCalledTimes(1);
   });
+
+  it('forwards a validated whatsapp_config_id and checks line grant against it', async () => {
+    const requestedLineId = '11111111-1111-4111-8111-111111111111';
+    h.requireRole.mockResolvedValueOnce({
+      supabase: {
+        from: vi.fn(() => ({
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn(async () => ({
+            data: { id: requestedLineId },
+            error: null,
+          })),
+        })),
+      },
+      accountId: 'account-1',
+      userId: 'user-1',
+      role: 'agent',
+      minimum: 'inbox.send',
+    });
+
+    const response = await POST(
+      request({ whatsapp_config_id: requestedLineId })
+    );
+    expect(response.status).toBe(200);
+    expect(h.requireLine).toHaveBeenCalledWith(
+      expect.anything(),
+      requestedLineId
+    );
+    expect(h.initiate).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ whatsappConfigId: requestedLineId })
+    );
+  });
+
+  it('rejects an unknown whatsapp_config_id with 400 before sending', async () => {
+    h.requireRole.mockResolvedValueOnce({
+      supabase: {
+        from: vi.fn(() => ({
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn(async () => ({ data: null, error: null })),
+        })),
+      },
+      accountId: 'account-1',
+      userId: 'user-1',
+      role: 'agent',
+      minimum: 'inbox.send',
+    });
+
+    const response = await POST(
+      request({ whatsapp_config_id: '22222222-2222-4222-8222-222222222222' })
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: 'Unknown whatsapp_config_id',
+    });
+    expect(h.requireLine).not.toHaveBeenCalled();
+    expect(h.initiate).not.toHaveBeenCalled();
+  });
 });

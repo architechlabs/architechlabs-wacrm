@@ -198,7 +198,8 @@ describe('initiateConversationWithTemplate', () => {
       '+15551234567',
       null,
       USER_ID,
-      CONTACT_ID
+      CONTACT_ID,
+      undefined
     );
     expect(mocks.send).toHaveBeenCalledWith(
       db,
@@ -242,12 +243,33 @@ describe('initiateConversationWithTemplate', () => {
       '+1 (555) 123-4567',
       'New Customer',
       USER_ID,
-      null
+      null,
+      undefined
     );
     expect(result).toMatchObject({
       contactCreated: true,
       conversationCreated: true,
     });
+  });
+
+  it('forwards whatsappConfigId into resolveConversationByPhone', async () => {
+    const { db } = makeDb();
+    const lineId = '11111111-1111-4111-8111-111111111111';
+
+    await initiateConversationWithTemplate(
+      db,
+      baseInput({ whatsappConfigId: lineId })
+    );
+
+    expect(mocks.resolve).toHaveBeenCalledWith(
+      db,
+      ACCOUNT_ID,
+      '+15551234567',
+      null,
+      USER_ID,
+      CONTACT_ID,
+      lineId
+    );
   });
 
   it('rejects an invalid new phone before a Meta send', async () => {

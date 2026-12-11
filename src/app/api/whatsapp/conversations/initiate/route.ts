@@ -46,13 +46,36 @@ export async function POST(request: Request) {
 
     // Line-grant check BEFORE anything reaches Meta. The caller must hold
     // a grant for the line the send will use: the conversation's own line
-    // when a conversation id is passed, otherwise the account's default
-    // line (where resolution would create a new conversation). Admins pass
-    // unconditionally; members without the grant 403 before a
-    // contact/conversation is created or a message is sent.
+    // when a conversation id is passed, otherwise the explicitly selected
+    // whatsapp_config_id (validated against this account), otherwise the
+    // account's default line. Admins pass unconditionally; members without
+    // the grant 403 before a contact/conversation is created or a message
+    // is sent.
     let lineIdToCheck: string | null = null;
     const conversationIdInput =
       typeof body.conversation_id === 'string' ? body.conversation_id : '';
+    const whatsappConfigIdInput =
+      typeof body.whatsapp_config_id === 'string'
+        ? body.whatsapp_config_id.trim()
+        : '';
+
+    let validatedWhatsappConfigId: string | undefined;
+    if (whatsappConfigIdInput) {
+      const { data: requestedLine } = await supabase
+        .from('whatsapp_config')
+        .select('id')
+        .eq('id', whatsappConfigIdInput)
+        .eq('account_id', accountId)
+        .maybeSingle();
+      if (!requestedLine) {
+        return NextResponse.json(
+          { error: 'Unknown whatsapp_config_id' },
+          { status: 400 }
+        );
+      }
+      validatedWhatsappConfigId = requestedLine.id;
+    }
+
     if (conversationIdInput) {
       const { data: targetConversation } = await supabase
         .from('conversations')
@@ -61,6 +84,9 @@ export async function POST(request: Request) {
         .eq('account_id', accountId)
         .maybeSingle();
       lineIdToCheck = targetConversation?.whatsapp_config_id ?? null;
+    }
+    if (!lineIdToCheck && validatedWhatsappConfigId) {
+      lineIdToCheck = validatedWhatsappConfigId;
     }
     if (!lineIdToCheck) {
       const { data: defaultLine } = await supabase
@@ -85,6 +111,7 @@ export async function POST(request: Request) {
             phone: typeof body.phone === 'string' ? body.phone : undefined,
             name: typeof body.name === 'string' ? body.name : undefined,
             conversationId: conversationIdInput || undefined,
+            whatsappConfigId: validatedWhatsappConfigId,
             contentText:
               typeof body.content_text === 'string' ? body.content_text : '',
             directSendCategory:
@@ -108,6 +135,7 @@ export async function POST(request: Request) {
             phone: typeof body.phone === 'string' ? body.phone : undefined,
             name: typeof body.name === 'string' ? body.name : undefined,
             conversationId: conversationIdInput || undefined,
+            whatsappConfigId: validatedWhatsappConfigId,
             templateId:
               typeof body.template_id === 'string' ? body.template_id : '',
             clientRequestId:

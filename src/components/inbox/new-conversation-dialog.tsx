@@ -51,11 +51,15 @@ export function NewConversationDialog({
 }: NewConversationDialogProps) {
   const t = useTranslations('Inbox.newConversation');
   const { selectedId: whatsappConfigId, numbers } = useWhatsAppNumber();
-  // Initiation resolves and sends on the account's default line — the
-  // picker may only offer templates that line's WABA can actually send.
-  const defaultLineWabaId = useMemo(
-    () => numbers.find((n) => n.is_default)?.waba_id ?? null,
-    [numbers],
+  // Initiation sends on the currently selected line (falling back to the
+  // account's default line if none is selected) — filter templates to that
+  // line's WABA so the picker only offers templates it can actually send.
+  const activeLineWabaId = useMemo(
+    () =>
+      numbers.find((n) => n.id === whatsappConfigId)?.waba_id ??
+      numbers.find((n) => n.is_default)?.waba_id ??
+      null,
+    [numbers, whatsappConfigId],
   );
   const [mode, setMode] = useState<TargetMode>('existing');
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -207,6 +211,7 @@ export function NewConversationDialog({
             contact_id: target.contactId,
             name: target.name,
             phone: target.phone,
+            whatsapp_config_id: whatsappConfigId ?? undefined,
             content_text: trimmedText,
             direct_send_category: 'utility',
             direct_send_template_name: trimmedTemplateName || undefined,
@@ -253,6 +258,7 @@ export function NewConversationDialog({
           contact_id: target.contactId,
           name: target.name,
           phone: target.phone,
+          whatsapp_config_id: whatsappConfigId ?? undefined,
           template_id: template.id,
           client_request_id: clientRequestIdRef.current,
           acknowledge_recipient_restriction:
@@ -520,7 +526,7 @@ export function NewConversationDialog({
 
       <TemplatePicker
         open={templateOpen}
-        wabaId={defaultLineWabaId}
+        wabaId={activeLineWabaId}
         showMarketingDeliveryNotice
         onOpenChange={(next) => {
           setTemplateOpen(next);
