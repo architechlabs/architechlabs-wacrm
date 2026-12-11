@@ -6,6 +6,8 @@ const h = vi.hoisted(() => ({
   dispatchInboundToFlows: vi.fn(),
   dispatchInboundToAiReply: vi.fn(),
   dispatchWebhookEvent: vi.fn(),
+  handleAccountUpdateChange: vi.fn(),
+  trySyncWabaNumbers: vi.fn(),
   state: {
     // Result the message upsert's .select() resolves to. A genuine insert
     // returns the row; a replayed delivery conflicts and returns [].
@@ -22,6 +24,8 @@ const h = vi.hoisted(() => ({
     /** whatsapp_config.mirror_inbound_media for the matched row (#466). */
     mirrorInboundMedia: true as boolean | undefined,
     configId: undefined as string | undefined,
+    /** Rows loadConfigByPhoneNumberId resolves; null → default single row. */
+    configRows: null as Record<string, unknown>[] | null,
     /** Objects the inbound-media mirror pushed into chat-media. */
     storageUploads: [] as {
       bucket: string
@@ -62,15 +66,17 @@ vi.mock('@supabase/supabase-js', () => ({
             select: () => ({
               eq: () =>
                 Promise.resolve({
-                  data: [
-                    {
-                      id: h.state.configId,
-                      account_id: 'acc-1',
-                      user_id: 'user-1',
-                      access_token: 'enc',
-                      mirror_inbound_media: h.state.mirrorInboundMedia,
-                    },
-                  ],
+                  data:
+                    h.state.configRows ??
+                    [
+                      {
+                        id: h.state.configId,
+                        account_id: 'acc-1',
+                        user_id: 'user-1',
+                        access_token: 'enc',
+                        mirror_inbound_media: h.state.mirrorInboundMedia,
+                      },
+                    ],
                   error: null,
                 }),
             }),
@@ -256,6 +262,12 @@ vi.mock('@/lib/ai/auto-reply', () => ({
 vi.mock('@/lib/webhooks/deliver', () => ({
   dispatchWebhookEvent: h.dispatchWebhookEvent,
 }))
+vi.mock('@/lib/whatsapp/account-update-webhook', () => ({
+  handleAccountUpdateChange: h.handleAccountUpdateChange,
+}))
+vi.mock('@/lib/whatsapp/waba-number-sync', () => ({
+  trySyncWabaNumbers: h.trySyncWabaNumbers,
+}))
 
 import { POST } from './route'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
@@ -370,6 +382,7 @@ beforeEach(() => {
   h.state.automationCompleted = 0
   h.state.mirrorInboundMedia = true
   h.state.configId = undefined
+  h.state.configRows = null
   h.state.storageUploads = []
   h.state.storageUploadError = null
   h.state.messageStatusUpdates = []
@@ -392,6 +405,12 @@ beforeEach(() => {
   h.dispatchInboundToFlows.mockResolvedValue({ consumed: false })
   h.dispatchInboundToAiReply.mockResolvedValue(undefined)
   h.dispatchWebhookEvent.mockResolvedValue(undefined)
+  h.handleAccountUpdateChange.mockResolvedValue(undefined)
+  h.trySyncWabaNumbers.mockResolvedValue({
+    status: 'unknown_waba',
+    provisioned: [],
+    refreshed: 0,
+  })
   h.runAutomationsForTrigger.mockImplementation(() => {
     h.state.automationStarted++
     return new Promise<void>((resolve) => {
@@ -737,5 +756,92 @@ describe('inbound webhook: after() awaits automations (#368)', () => {
     // If the dispatches were fire-and-forget, completed would still be 0
     // here — the callback would have resolved before the timers fired.
     expect(h.state.automationCompleted).toBe(3)
+  })
+})
+
+describe('inbound webhook: account_update lifecycle field', () => {
+  function accountUpdateRequest(value: Record<string, unknown>) {
+    const body = {
+      entry: [
+        {
+          id: 'partner-portfolio-1',
+          changes: [{ field: 'account_update', value }],
+        },
+      ],
+    }
+    return {
+      text: async () => JSON.stringify(body),
+      headers: { get: () => 'sha256=stub' },
+    } as unknown as Request
+  }
+
+  it('routes account_update changes to the lifecycle handler', async () => {
+    const value = {
+      event: 'PARTNER_ADDED',
+      waba_info: { waba_id: 'waba-42', owner_business_id: 'biz-1' },
+    }
+    await POST(accountUpdateRequest(value))
+    for (const cb of h.state.afterCallbacks) await cb()
+
+    expect(h.handleAccountUpdateChange).toHaveBeenCalledWith(
+      'partner-portfolio-1',
+      value,
+      expect.anything(),
+    )
+    // Lifecycle events never touch the messaging pipeline.
+    expect(h.state.upsertCalls).toHaveLength(0)
+    expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
+  })
+})
+
+describe('inbound webhook: unknown-number auto-provisioning', () => {
+  function unknownNumberRequest(entryId: string) {
+    const body = {
+      entry: [
+        {
+          id: entryId,
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: 'pn-brand-new' },
+                contacts: [{ wa_id: '15551230000', profile: { name: 'Ada' } }],
+                messages: [TEXT_MESSAGE],
+              },
+            },
+          ],
+        },
+      ],
+    }
+    return {
+      text: async () => JSON.stringify(body),
+      headers: { get: () => 'sha256=stub' },
+    } as unknown as Request
+  }
+
+  it('syncs the WABA once when the first event arrives for an unknown number', async () => {
+    h.state.configRows = [] // no config row for pn-brand-new
+    h.trySyncWabaNumbers.mockResolvedValue({
+      status: 'synced',
+      provisioned: [{ phone_number_id: 'pn-brand-new' }],
+      refreshed: 0,
+    })
+
+    await POST(unknownNumberRequest('waba-9'))
+    for (const cb of h.state.afterCallbacks) await cb()
+
+    expect(h.trySyncWabaNumbers).toHaveBeenCalledTimes(1)
+    expect(h.trySyncWabaNumbers).toHaveBeenCalledWith(
+      expect.anything(),
+      'waba-9',
+    )
+    // The retry still finds no config (mock is static) → event dropped,
+    // but the sync already ran — that's the provisioning side effect.
+    expect(h.state.upsertCalls).toHaveLength(0)
+  })
+
+  it('does not sync when the number is already known', async () => {
+    await runWebhook()
+    expect(h.trySyncWabaNumbers).not.toHaveBeenCalled()
   })
 })

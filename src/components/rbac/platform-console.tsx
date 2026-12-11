@@ -18,6 +18,7 @@ import {
   Settings2,
   Shield,
   ShieldCheck,
+  Handshake,
   Unplug,
   UserPlus,
   Users,
@@ -61,6 +62,7 @@ type Resource =
   | 'pending'
   | 'roles'
   | 'lines'
+  | 'waba_onboarding'
   | 'invitations'
   | 'registry'
   | 'settings'
@@ -96,6 +98,11 @@ const RESOURCE_META: Record<
     title: 'WhatsApp lines',
     blurb: 'Line inventory and connection health across organizations',
   },
+  waba_onboarding: {
+    icon: Handshake,
+    title: 'WABA onboarding',
+    blurb: 'Partner-initiated client WABA requests and provisioning',
+  },
   invitations: {
     icon: Mail,
     title: 'Invitations',
@@ -123,7 +130,10 @@ const RESOURCE_GROUPS: { label: string; items: Resource[] }[] = [
     label: 'Tenancy',
     items: ['organizations', 'members', 'pending', 'invitations', 'roles'],
   },
-  { label: 'Infrastructure', items: ['lines'] },
+  {
+    label: 'Infrastructure',
+    items: ['lines', 'waba_onboarding'],
+  },
   { label: 'Governance', items: ['registry', 'settings', 'audit'] },
 ];
 
@@ -552,6 +562,10 @@ export function PlatformConsole() {
   const [description, setDescription] = useState('');
   const [delegable, setDelegable] = useState(true);
   const [platformOnly, setPlatformOnly] = useState(false);
+  const [wabaOrg, setWabaOrg] = useState('');
+  const [wabaBusinessId, setWabaBusinessId] = useState('');
+  const [wabaName, setWabaName] = useState('');
+  const [wabaEmail, setWabaEmail] = useState('');
 
   const supportsAccountFilter = !GLOBAL_RESOURCES.includes(resource);
   const effectiveAccount = supportsAccountFilter ? account : '';
@@ -672,6 +686,7 @@ export function PlatformConsole() {
     'organizations',
     'members',
     'lines',
+    'waba_onboarding',
     'invitations',
   ].includes(resource);
   const meta = RESOURCE_META[resource];
@@ -811,6 +826,61 @@ export function PlatformConsole() {
     });
     if (!result) return;
     setSuccess('Global setting saved.');
+  }
+
+  async function submitWabaOnboarding(e: React.FormEvent) {
+    e.preventDefault();
+    const result = await mutate('request_waba_onboarding', wabaOrg, null, {
+      client_business_id: wabaBusinessId.trim(),
+      waba_name: wabaName.trim(),
+      contact_email: wabaEmail.trim(),
+    });
+    if (!result) return;
+    setSuccess(
+      'WABA onboarding request recorded. Next, request the WABA in Meta Business Suite — once the client accepts, numbers provision automatically.'
+    );
+    setWabaOrg('');
+    setWabaBusinessId('');
+    setWabaName('');
+    setWabaEmail('');
+  }
+
+  async function provisionWaba(requestId: string) {
+    setActionBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await fetch('/api/platform/waba-onboarding/provision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: requestId }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(body.error || 'Provisioning failed');
+      }
+      const provisioned = Array.isArray(body?.result?.provisioned)
+        ? body.result.provisioned.length
+        : 0;
+      setSuccess(
+        provisioned > 0
+          ? `Provisioned ${provisioned} WhatsApp number${provisioned === 1 ? '' : 's'}.`
+          : 'Sync completed — Meta reported no new numbers yet.'
+      );
+      setRevision((value) => value + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Provisioning failed');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function assignWaba(requestId: string, accountId: string) {
+    const result = await mutate('assign_waba_onboarding', null, requestId, {
+      account_id: accountId,
+    });
+    if (!result) return;
+    await provisionWaba(requestId);
   }
 
   async function signOut() {
@@ -1189,6 +1259,95 @@ export function PlatformConsole() {
               </Card>
             ) : null}
 
+            {resource === 'waba_onboarding' ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Request client WABA onboarding</CardTitle>
+                  <CardDescription>
+                    Partner-initiated flow for a brand-new client WABA. Record
+                    the intent here, then in Meta Business Suite go to Settings
+                    → Accounts → WhatsApp accounts → Add → Request a new
+                    WhatsApp Business account for a client. When the client
+                    accepts, the webhook provisions every number on the WABA
+                    into the selected organization automatically — no IDs to
+                    copy.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form
+                    className="grid gap-3 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]"
+                    onSubmit={(e) => void submitWabaOnboarding(e)}
+                  >
+                    <div className="space-y-1.5">
+                      <Label>Organization</Label>
+                      <Select
+                        value={wabaOrg}
+                        onValueChange={(value) =>
+                          setWabaOrg(value ? String(value) : '')
+                        }
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select the client org…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {orgOptions.map((org) => (
+                            <SelectItem key={org.id} value={org.id}>
+                              {org.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="waba-business-id">
+                        Client Business Portfolio ID
+                      </Label>
+                      <Input
+                        id="waba-business-id"
+                        required
+                        inputMode="numeric"
+                        pattern="[0-9]+"
+                        value={wabaBusinessId}
+                        onChange={(e) => setWabaBusinessId(e.target.value)}
+                        placeholder="123456789012345"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="waba-name">WABA name (optional)</Label>
+                      <Input
+                        id="waba-name"
+                        maxLength={120}
+                        value={wabaName}
+                        onChange={(e) => setWabaName(e.target.value)}
+                        placeholder="Acme support line"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="waba-email">
+                        Client contact email (optional)
+                      </Label>
+                      <Input
+                        id="waba-email"
+                        type="email"
+                        maxLength={200}
+                        value={wabaEmail}
+                        onChange={(e) => setWabaEmail(e.target.value)}
+                        placeholder="ops@client.com"
+                      />
+                    </div>
+                    <Button
+                      type="submit"
+                      className="self-end"
+                      disabled={actionBusy || !wabaOrg || !wabaBusinessId.trim()}
+                    >
+                      {actionBusy ? <Loader2 className="animate-spin" /> : null}
+                      Record request
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+            ) : null}
+
             <Card className="gap-0 overflow-hidden py-0">
               <div className="border-border flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
                 <div>
@@ -1438,6 +1597,34 @@ export function PlatformConsole() {
                             )}
                           </TableCell>
                         ) : null}
+                        {resource === 'waba_onboarding' ? (
+                          <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
+                            <WabaOnboardingActions
+                              row={row}
+                              orgOptions={orgOptions}
+                              busy={actionBusy}
+                              onAssign={(requestId, accountId) =>
+                                void assignWaba(requestId, accountId)
+                              }
+                              onProvision={(requestId) =>
+                                void provisionWaba(requestId)
+                              }
+                              onCancel={(requestId) =>
+                                void mutate(
+                                  'cancel_waba_onboarding',
+                                  null,
+                                  requestId
+                                ).then((result) => {
+                                  if (result) {
+                                    setSuccess(
+                                      'WABA onboarding request cancelled.'
+                                    );
+                                  }
+                                })
+                              }
+                            />
+                          </TableCell>
+                        ) : null}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -1468,5 +1655,121 @@ export function PlatformConsole() {
         </div>
       </div>
     </main>
+  );
+}
+
+const WABA_PENDING_STATUSES = new Set([
+  'awaiting_meta_acceptance',
+  'awaiting_number',
+  'unassigned',
+]);
+
+function WabaOnboardingActions({
+  row,
+  orgOptions,
+  busy,
+  onAssign,
+  onProvision,
+  onCancel,
+}: {
+  row: Row;
+  orgOptions: { id: string; name: string }[];
+  busy: boolean;
+  onAssign: (requestId: string, accountId: string) => void;
+  onProvision: (requestId: string) => void;
+  onCancel: (requestId: string) => void;
+}) {
+  const [targetOrg, setTargetOrg] = useState('');
+  const requestId = text(row.id);
+  const status = text(row.status);
+  const wabaId = text(row.waba_id);
+
+  if (status === 'unassigned') {
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <Select
+          value={targetOrg}
+          onValueChange={(value) => setTargetOrg(value ? String(value) : '')}
+        >
+          <SelectTrigger className="h-8 w-44 text-xs">
+            <SelectValue placeholder="Assign to org…" />
+          </SelectTrigger>
+          <SelectContent>
+            {orgOptions.map((org) => (
+              <SelectItem key={org.id} value={org.id}>
+                {org.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || !targetOrg}
+          onClick={() => {
+            if (window.confirm('Assign this WABA to the selected organization and provision its numbers now?')) {
+              onAssign(requestId, targetOrg);
+            }
+          }}
+        >
+          Assign &amp; provision
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm('Cancel this WABA onboarding request?')) {
+              onCancel(requestId);
+            }
+          }}
+        >
+          Cancel
+        </Button>
+      </div>
+    );
+  }
+
+  const canProvision = Boolean(wabaId) && status !== 'cancelled' && status !== 'failed';
+  const provisionLabel =
+    status === 'provisioned' ? 'Re-sync numbers' : 'Provision now';
+
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      {status === 'awaiting_meta_acceptance' && !wabaId ? (
+        <span className="text-muted-foreground text-xs">
+          Waiting for client acceptance in Meta Business Suite
+        </span>
+      ) : canProvision ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => onProvision(requestId)}
+        >
+          <RefreshCw />
+          {provisionLabel}
+        </Button>
+      ) : null}
+      {WABA_PENDING_STATUSES.has(status) ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm('Cancel this WABA onboarding request?')) {
+              onCancel(requestId);
+            }
+          }}
+        >
+          Cancel
+        </Button>
+      ) : null}
+      {!WABA_PENDING_STATUSES.has(status) && !canProvision ? (
+        <span className="text-muted-foreground text-xs capitalize">
+          {status || '—'}
+        </span>
+      ) : null}
+    </div>
   );
 }

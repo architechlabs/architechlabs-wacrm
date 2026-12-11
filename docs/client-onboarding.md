@@ -14,6 +14,14 @@ How a new client organization goes from signup to live on WhatsApp — who does 
 
 Steps 3–5 need **zero involvement from Architech**. That is by design.
 
+**Additional numbers are automatic.** Once a WABA is connected, any further
+number the client adds in WhatsApp Manager / Meta Business Suite appears in
+the CRM on its own — the app's webhook detects it and provisions the line.
+No IDs to copy, no Architech involvement. The client (or an org admin) can
+also click **Sync numbers from Meta** in Settings → WhatsApp as a manual
+backstop. Numbers removed on Meta's side are marked disconnected, never
+deleted.
+
 ## Step 1 — Client signs up
 
 The client creates an account at the app URL. They land on a waiting page — they have no organization yet. This is correct.
@@ -32,6 +40,13 @@ The client signs in → Settings → WhatsApp → **Connect WhatsApp** → Meta'
 4. Add their phone number — verify with the OTP sent to that phone (SMS or voice)
 
 Done. The line appears in their organization automatically — correctly scoped, encrypted, subscribed. Architech never sees or touches their credentials.
+
+**Alternative — partner onboarding.** If the client can't or won't run
+Embedded Signup, the platform owner can instead record a WABA onboarding
+request in `/platform` → WABA onboarding (target org + the client's Business
+Portfolio ID), request the WABA in Meta Business Suite, and the webhook
+provisions the numbers automatically once the client accepts. See
+`docs/platform-operations.md` for the full flow.
 
 **Requirements:** HTTPS is mandatory (automatic in production; locally use `npm run dev:https`). The business portfolio that owns the Architech app can never be selected in this flow — that's normal, clients use their own businesses.
 
@@ -64,7 +79,11 @@ Settings → Team members → Invite User → copy the one-time link and send it
 
 ## Rules to remember
 
-1. Never onboard a client number manually — Embedded Signup is the only path. Manual token paste is what caused the dead-line incident.
+1. Never onboard a client number by pasting IDs manually — Embedded Signup
+   (or the platform console's partner WABA flow) is the only path. Manual
+   token paste is what caused the dead-line incident. Numbers added later to
+   an already-connected WABA provision themselves via webhook; the Settings
+   sync button is only a backstop.
 2. One phone number can only ever belong to one organization.
 3. Architech's own numbers are the exception: they are managed directly in Meta Business Suite and connected with the system-user token.
 4. Test with clearly-named throwaway orgs (e.g. `Test Client Co`) — they stay in the platform console forever.

@@ -119,6 +119,7 @@ export function WhatsAppConfig() {
   const [numbers, setNumbers] = useState<SavedWhatsAppConfig[]>([]);
   const [onBizApp, setOnBizApp] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [syncingNumbers, setSyncingNumbers] = useState(false);
   const sessionInfoRef = useRef<{ waba_id?: string; phone_number_id?: string } | null>(null);
   const [phoneNumberId, setPhoneNumberId] = useState('');
   const [wabaId, setWabaId] = useState('');
@@ -556,9 +557,57 @@ export function WhatsAppConfig() {
     }
   }
 
+  async function handleSyncNumbers() {
+    if (!accountId || syncingNumbers) return;
+    setSyncingNumbers(true);
+    try {
+      const res = await fetch('/api/whatsapp/numbers/sync', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || 'Sync failed');
+        return;
+      }
+      const provisioned = (data.results ?? []).reduce(
+        (sum: number, r: { provisioned?: unknown[] }) =>
+          sum + (r.provisioned?.length ?? 0),
+        0,
+      );
+      const failed = (data.results ?? []).filter(
+        (r: { status?: string }) => r.status === 'error',
+      ).length;
+      if (provisioned > 0) {
+        toast.success(
+          `${provisioned} new number${provisioned === 1 ? '' : 's'} detected and connected`,
+        );
+      } else if (failed > 0) {
+        toast.error('Sync finished but Meta could not be reached for some accounts');
+      } else {
+        toast.success('All numbers are already up to date');
+      }
+      await fetchConfig(accountId);
+    } catch {
+      toast.error('Sync failed. Check your connection and try again.');
+    } finally {
+      setSyncingNumbers(false);
+    }
+  }
+
   function handleCopyWebhookUrl() {
     navigator.clipboard.writeText(webhookUrl);
     toast.success('Webhook URL copied to clipboard');
+  }
+
+  function sourceLabel(source: string | null | undefined): string {
+    switch (source) {
+      case 'embedded_signup':
+        return t('sourceEmbedded');
+      case 'auto':
+        return t('sourceAuto');
+      case 'partner_onboarding':
+        return t('sourcePartner');
+      default:
+        return t('sourceManual');
+    }
   }
 
   if (loading) {
@@ -611,7 +660,7 @@ export function WhatsAppConfig() {
               <button type="button" className="min-w-0 text-left" onClick={() => applyNumber(row)}>
                 <p className="font-medium text-foreground">{row.display_phone_number || row.phone_number_id}</p>
                 <p className="text-xs text-muted-foreground">
-                  {row.verified_name || row.waba_id} · {row.source === 'embedded_signup' ? t('sourceEmbedded') : t('sourceManual')}
+                  {row.verified_name || row.waba_id} · {sourceLabel(row.source)}
                   {row.is_on_biz_app ? ` · ${t('coexistence')}` : ''}
                   {row.is_default ? ` · ${t('defaultBadge')}` : ''}
                 </p>
@@ -627,6 +676,21 @@ export function WhatsAppConfig() {
           ))}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => applyNumber(null)}>{t('addNumber')}</Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleSyncNumbers()}
+              disabled={syncingNumbers || !canManageWhatsapp}
+            >
+              {syncingNumbers ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  {t('syncingNumbers')}
+                </>
+              ) : (
+                t('syncNumbers')
+              )}
+            </Button>
             <Button type="button" onClick={() => void handleConnectWhatsapp()} disabled={connecting || !canManageWhatsapp}>
               {connecting ? t('connecting') : t('connectWhatsapp')}
             </Button>

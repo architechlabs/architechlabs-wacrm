@@ -1,7 +1,8 @@
 # Platform Operations Runbook
 
 Operational guide for the multi-tenant organization management system added by
-migrations `075_platform_workspace.sql` and `076_org_bootstrap_invites.sql`.
+migrations `075_platform_workspace.sql` and `076_org_bootstrap_invites.sql`,
+plus the partner WABA onboarding flow from `087_partner_waba_onboarding.sql`.
 Read `docs/multi-tenant-organization-plan.md` for the full design rationale.
 
 ## Concepts
@@ -103,6 +104,75 @@ Operational notes:
 - Encrypted access tokens are never exposed to the platform console — line
   listings show metadata only.
 
+## WABA onboarding and number auto-provisioning
+
+Two mechanisms keep `whatsapp_config` in sync with what Meta actually has,
+so operators never copy `phone_number_id` / WABA IDs by hand:
+
+### Webhook-driven sync (all connected WABAs)
+
+Once a WABA is subscribed to the app, Meta delivers events for **every**
+number on it. `src/lib/whatsapp/waba-number-sync.ts` reconciles the WABA's
+number list (`GET /{waba}/phone_numbers`) against `whatsapp_config`:
+
+- **Triggers**: `account_update` webhook events (`PHONE_NUMBER_ADDED`,
+  defensive parsing), the first messaging/coexistence event for an
+  unrecognized `phone_number_id` on a known WABA (`entry.id`), and the
+  manual **Sync numbers from Meta** button in Settings → WhatsApp
+  (`POST /api/whatsapp/numbers/sync`).
+- **Token model**: one WABA-scoped token covers all its numbers — the new
+  row copies the sibling row's encrypted token ciphertext verbatim.
+- **New rows** get `source = 'auto'`, the account/user of the donor row,
+  and go through the same `/register` + SMB-sync path as Embedded Signup
+  (PIN optional — 2FA-protected numbers land `disconnected` with
+  `last_registration_error` for the existing PIN UI to finish).
+- **Idempotent**: per-WABA 5-minute cooldown on webhook-driven attempts;
+  unique constraints make concurrent syncs safe.
+- **Removals**: `PHONE_NUMBER_REMOVED` / `PARTNER_REMOVED` mark rows
+  `disconnected` (never delete — conversations hold FK references).
+
+One-time Meta-side step: subscribe the **`account_update`** webhook field
+in the App Dashboard (same place as the message/template fields). Until
+then, provisioning still works via the messaging-path rescue — the field
+only makes it immediate and adds removal events.
+
+### Partner-initiated WABA onboarding (brand-new client WABAs)
+
+For a client WABA that doesn't exist in the CRM yet, webhooks alone can't
+bootstrap it (no token or account to map to). The partner flow:
+
+1. **Platform console → WABA onboarding → Record request**: target org,
+   the client's Business Portfolio ID, optional WABA name/contact email.
+   Row lands as `awaiting_meta_acceptance`.
+2. **Manual Meta step** (no API exists): in Meta Business Suite, request
+   the WABA for the client's business portfolio.
+3. Client accepts → Meta fires `account_update` `PARTNER_ADDED` /
+   `PARTNER_APP_INSTALLED` with `waba_info.{waba_id, owner_business_id}`.
+   The webhook stamps the request, subscribes the WABA to the app, and
+   provisions every number into the target org using
+   **`META_SYSTEM_USER_TOKEN`** — a system-user token on the partner
+   business portfolio with `whatsapp_business_management` +
+   `whatsapp_business_messaging`. Rows get `source = 'partner_onboarding'`.
+4. If the client adds numbers later, the same auto-sync picks them up.
+
+Console actions on each request row:
+
+- **Assign & provision** — for `unassigned` WABAs Meta reported that no
+  console request claimed (matched later by Business Portfolio ID).
+- **Provision now / Re-sync numbers** — runs the sync immediately instead
+  of waiting for the next Meta event (`POST
+  /api/platform/waba-onboarding/provision`).
+- **Cancel** — pending requests only.
+
+If `META_SYSTEM_USER_TOKEN` is unset, partner requests still record and
+track, but provisioning returns a clear error until the secret is deployed
+(`npm run setup:production` — worker deploys use `--keep-vars`, so secrets
+never auto-update). Embedded Signup onboarding is unaffected.
+
+`waba_onboarding_requests` is platform-console state only: RLS enabled with
+no member policies; all access via the `platform_manage` / `platform_read`
+RPCs or the service role.
+
 ## Suspension lifecycle
 
 - Suspend/reactivate from the console's Organizations tab, audited through
@@ -116,10 +186,12 @@ Operational notes:
 ## Deployment and rollout ordering
 
 1. These migrations are additive. Apply `075` then `076` after the `060–074`
-   chain, in order, with the rest of the migration chain. Nothing in 075/076
+   chain, in order, with the rest of the migration chain. `086` (WABA source
+   values) and `087` (partner onboarding table + RPC extensions) are equally
+   additive and safe to apply in chain order. Nothing in 075/076/086/087
    touches legacy paths — pre-existing behavior is unchanged until the owner
-   enters a workspace.
-2. `scripts/apply-rbac-staging.mjs` now expects 75 migrations ending at `076`.
+   enters a workspace or a WABA event arrives.
+2. `scripts/apply-rbac-staging.mjs` now expects 86 migrations ending at `087`.
    Update the guard again when migrations are added.
 3. After applying to the hosted database, regenerate Drizzle schema:
    `npm run db:pull` (see `docs/drizzle.md`). Never `drizzle-kit push`.

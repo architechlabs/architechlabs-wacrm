@@ -46,8 +46,8 @@ const files = fs
 // Operator-maintained chain guard: update both values whenever migrations are
 // added. The hard expectation protects against applying a partial checkout —
 // a missing migration file mid-chain would silently corrupt the rehearsal.
-if (files.length !== 75 || !files[files.length - 1].startsWith('076_')) {
-  console.error(`Expected 75 migrations ending at 076, found ${files.length}.`);
+if (files.length !== 86 || !files[files.length - 1].startsWith('087_')) {
+  console.error(`Expected 86 migrations ending at 087, found ${files.length}.`);
   process.exit(1);
 }
 

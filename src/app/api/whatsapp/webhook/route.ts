@@ -17,6 +17,8 @@ import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
+import { handleAccountUpdateChange } from '@/lib/whatsapp/account-update-webhook'
+import { trySyncWabaNumbers } from '@/lib/whatsapp/waba-number-sync'
 import {
   extractFailureDetails,
   type MetaStatusError,
@@ -452,11 +454,54 @@ async function storeLineMessage(args: {
     .or(`last_message_at.is.null,last_message_at.lte.${createdAt}`)
 }
 
+/**
+ * Resolve the config for a webhook change's phone_number_id. When Meta
+ * delivers events for a number we don't know yet — e.g. a line added to
+ * a subscribed WABA straight in WhatsApp Manager — the first event
+ * triggers `syncWabaNumbers` against the WABA (`entry.id` for per-WABA
+ * fields) and retries the lookup once. `syncedWabas` dedupes attempts
+ * within one webhook payload.
+ */
+async function resolveConfigForPhone(
+  entryId: string,
+  phoneNumberId: string | undefined,
+  syncedWabas: Set<string>,
+) {
+  if (!phoneNumberId) return null
+  const config = await loadConfigByPhoneNumberId(phoneNumberId)
+  if (config || !entryId || syncedWabas.has(entryId)) return config
+
+  syncedWabas.add(entryId)
+  const result = await trySyncWabaNumbers(supabaseAdmin(), entryId)
+  if (result.status !== 'synced' || result.provisioned.length === 0) {
+    return null
+  }
+  console.info(
+    `[webhook] auto-provisioned ${result.provisioned.length} number(s) on WABA ${entryId}`,
+  )
+  return loadConfigByPhoneNumberId(phoneNumberId)
+}
+
 async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
   if (!body.entry) return
 
+  // WABAs already synced during this payload — prevents N changes on
+  // the same unknown WABA from firing N Graph API list calls.
+  const syncedWabas = new Set<string>()
+
   for (const entry of body.entry) {
     for (const change of entry.changes) {
+      // WABA lifecycle events (partner added/removed, phone number
+      // added/removed) — different value shape, dedicated handler.
+      if (change.field === 'account_update') {
+        await handleAccountUpdateChange(
+          entry.id,
+          change.value,
+          supabaseAdmin(),
+        )
+        continue
+      }
+
       // Template-lifecycle events (status / quality / components
       // updates from Meta) come in on a different change.field and
       // have a different value shape — route them through the
@@ -477,12 +522,26 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
         change.field === 'history'
       if (coexistenceField) {
         const phoneNumberId = value?.metadata?.phone_number_id
-        if (!phoneNumberId) continue
-        const config = await loadConfigByPhoneNumberId(phoneNumberId)
+        const config = await resolveConfigForPhone(
+          entry.id,
+          phoneNumberId,
+          syncedWabas,
+        )
         if (!config) continue
         await handleCoexistenceChange(change.field, value as unknown as Record<string, unknown>, config)
         continue
       }
+
+      // Resolve the owning config once — statuses and messages share
+      // `metadata.phone_number_id`. A miss here also gives a brand-new
+      // number its first chance to auto-provision before we drop the
+      // event (covers deployments where account_update isn't subscribed).
+      const phoneNumberId = value?.metadata?.phone_number_id
+      const config = await resolveConfigForPhone(
+        entry.id,
+        phoneNumberId,
+        syncedWabas,
+      )
 
       // Handle status updates
       if (value.statuses) {
@@ -492,11 +551,7 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       }
 
       // Handle incoming messages
-      if (!value.messages || !value.contacts) continue
-
-      const phoneNumberId = value.metadata.phone_number_id
-      const config = await loadConfigByPhoneNumberId(phoneNumberId)
-      if (!config) continue
+      if (!value.messages || !value.contacts || !config) continue
 
       const decryptedAccessToken = decrypt(config.access_token)
 

@@ -108,11 +108,11 @@ export interface RegisterPhoneNumberArgs {
   accessToken: string
   /**
    * 6-digit PIN the user set in Meta WhatsApp Manager →
-   * Two-step verification. If 2FA is not enabled on the number,
-   * Meta rejects /register with a clear error and the user is
-   * pointed at the right setting in the UI.
+   * Two-step verification. Optional: Meta only requires it when
+   * 2FA is enabled on the number — auto-provisioned numbers are
+   * registered without one and surface the PIN prompt on failure.
    */
-  pin: string
+  pin?: string
 }
 
 export interface RegisterPhoneNumberResult {
@@ -144,7 +144,10 @@ export async function registerPhoneNumber(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${accessToken}`,
     },
-    body: JSON.stringify({ messaging_product: 'whatsapp', pin }),
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      ...(pin ? { pin } : {}),
+    }),
   })
 
   if (response.ok) {

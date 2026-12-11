@@ -295,7 +295,7 @@ export interface WhatsAppConfig {
   verified_name?: string | null;
   is_on_biz_app?: boolean;
   is_default?: boolean;
-  source?: 'manual' | 'embedded_signup';
+  source?: 'manual' | 'embedded_signup' | 'auto' | 'partner_onboarding';
   access_token: string;
   verify_token?: string;
   status: 'connected' | 'disconnected';
