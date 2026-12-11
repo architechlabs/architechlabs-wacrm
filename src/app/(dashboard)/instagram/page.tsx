@@ -11,11 +11,17 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { InstagramConversationList } from '@/components/instagram/instagram-conversation-list';
 import { InstagramMessageThread } from '@/components/instagram/instagram-message-thread';
+import { InstagramPostList } from '@/components/instagram/instagram-post-list';
+import { InstagramCommentThread } from '@/components/instagram/instagram-comment-thread';
 import type {
+  InstagramComment,
   InstagramConfigPublic,
   InstagramConversation,
+  InstagramMediaThread,
   InstagramMessage,
 } from '@/types/instagram';
+
+type InboxTab = 'messages' | 'comments';
 
 export default function InstagramInboxPage() {
   const { accountId, profileLoading } = useAuth();
@@ -24,6 +30,9 @@ export default function InstagramInboxPage() {
 
   const [config, setConfig] = useState<InstagramConfigPublic | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
+  const [tab, setTab] = useState<InboxTab>('messages');
+
+  // DM state
   const [conversations, setConversations] = useState<InstagramConversation[]>(
     []
   );
@@ -33,6 +42,15 @@ export default function InstagramInboxPage() {
   const [messages, setMessages] = useState<InstagramMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
+
+  // Comments state
+  const [posts, setPosts] = useState<InstagramMediaThread[]>([]);
+  const [postsLoading, setPostsLoading] = useState(true);
+  const [activePost, setActivePost] = useState<InstagramMediaThread | null>(
+    null
+  );
+  const [comments, setComments] = useState<InstagramComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
 
   const loadConfig = useCallback(async () => {
     setConfigLoading(true);
@@ -99,6 +117,57 @@ export default function InstagramInboxPage() {
     [accountId]
   );
 
+  const loadPosts = useCallback(async () => {
+    if (!accountId) return;
+    setPostsLoading(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from('instagram_media')
+        .select('*')
+        .eq('account_id', accountId)
+        .order('last_comment_at', { ascending: false, nullsFirst: false })
+        .limit(100);
+
+      if (error) throw error;
+      setPosts((data ?? []) as InstagramMediaThread[]);
+    } catch (err) {
+      // Table may not exist yet if migration 085 hasn't been applied —
+      // degrade gracefully to an empty comments tab instead of erroring.
+      console.warn('[instagram] failed to load media threads:', err);
+      setPosts([]);
+    } finally {
+      setPostsLoading(false);
+    }
+  }, [accountId]);
+
+  const loadComments = useCallback(
+    async (mediaRowId: string) => {
+      if (!accountId) return;
+      setCommentsLoading(true);
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from('instagram_comments')
+          .select('*')
+          .eq('account_id', accountId)
+          .eq('media_id', mediaRowId)
+          .order('commented_at', { ascending: true })
+          .limit(500);
+
+        if (error) throw error;
+        setComments((data ?? []) as InstagramComment[]);
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : 'Failed to load comments'
+        );
+      } finally {
+        setCommentsLoading(false);
+      }
+    },
+    [accountId]
+  );
+
   useEffect(() => {
     if (!profileLoading && canViewInstagram) {
       void loadConfig();
@@ -110,10 +179,11 @@ export default function InstagramInboxPage() {
   useEffect(() => {
     if (!profileLoading && accountId && canViewInstagram) {
       void loadConversations();
+      void loadPosts();
     }
-  }, [profileLoading, accountId, canViewInstagram, loadConversations]);
+  }, [profileLoading, accountId, canViewInstagram, loadConversations, loadPosts]);
 
-  // Realtime updates for conversations and messages
+  // Realtime updates for conversations, messages, and comments
   useEffect(() => {
     if (!accountId) return;
     const supabase = createClient();
@@ -148,12 +218,41 @@ export default function InstagramInboxPage() {
           }
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'instagram_media',
+          filter: `account_id=eq.${accountId}`,
+        },
+        () => {
+          void loadPosts();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'instagram_comments',
+          filter: `account_id=eq.${accountId}`,
+        },
+        (payload) => {
+          const incoming = payload.new as InstagramComment;
+          if (activePost && incoming.media_id === activePost.id) {
+            setComments((prev) =>
+              prev.some((c) => c.id === incoming.id) ? prev : [...prev, incoming]
+            );
+          }
+        }
+      )
       .subscribe();
 
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [accountId, activeConversation, loadConversations]);
+  }, [accountId, activeConversation, activePost, loadConversations, loadPosts]);
 
   const handleSelectConversation = async (conv: InstagramConversation) => {
     setActiveConversation(conv);
@@ -167,6 +266,22 @@ export default function InstagramInboxPage() {
         .eq('id', conv.id);
       setConversations((prev) =>
         prev.map((c) => (c.id === conv.id ? { ...c, unread_count: 0 } : c))
+      );
+    }
+  };
+
+  const handleSelectPost = async (post: InstagramMediaThread) => {
+    setActivePost(post);
+    void loadComments(post.id);
+
+    if (post.unread_count > 0) {
+      const supabase = createClient();
+      await supabase
+        .from('instagram_media')
+        .update({ unread_count: 0 })
+        .eq('id', post.id);
+      setPosts((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, unread_count: 0 } : p))
       );
     }
   };
@@ -200,12 +315,20 @@ export default function InstagramInboxPage() {
       if (!res.ok) {
         throw new Error(data?.error || 'Failed to sync Instagram chats');
       }
+      const commentBits =
+        typeof data.syncedMedia === 'number'
+          ? `, ${data.syncedMedia} posts (${data.syncedComments ?? 0} comments)`
+          : '';
       toast.success(
-        `Synced ${data.syncedConversations ?? 0} conversations (${data.syncedMessages ?? 0} new messages)`
+        `Synced ${data.syncedConversations ?? 0} conversations (${data.syncedMessages ?? 0} new messages${commentBits})`
       );
       await loadConversations();
+      await loadPosts();
       if (activeConversation) {
         await loadMessages(activeConversation.id);
+      }
+      if (activePost) {
+        await loadComments(activePost.id);
       }
     } catch (err) {
       toast.error(
@@ -219,6 +342,13 @@ export default function InstagramInboxPage() {
   const handleMessageSent = (msg: InstagramMessage) => {
     setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
     void loadConversations();
+  };
+
+  const handleReplySent = (comment: InstagramComment) => {
+    setComments((prev) =>
+      prev.some((c) => c.id === comment.id) ? prev : [...prev, comment]
+    );
+    void loadPosts();
   };
 
   if (profileLoading || configLoading) {
@@ -269,46 +399,98 @@ export default function InstagramInboxPage() {
     );
   }
 
+  const hasActiveSelection =
+    tab === 'messages' ? activeConversation != null : activePost != null;
+
   return (
     <div className="flex h-[calc(100vh-4rem)] overflow-hidden">
       <div
         className={cn(
-          'h-full w-full md:w-auto',
-          activeConversation ? 'hidden md:block' : 'block'
+          'border-border bg-card flex h-full w-full flex-col border-r md:w-80 lg:w-96',
+          hasActiveSelection ? 'hidden md:flex' : 'flex'
         )}
       >
-        <InstagramConversationList
-          conversations={conversations}
-          activeId={activeConversation?.id ?? null}
-          onSelect={handleSelectConversation}
-          onSync={isConnected ? handleSync : undefined}
-          syncing={syncing}
-          loading={conversationsLoading}
-        />
+        {/* Messages / Comments tab switcher */}
+        <div className="border-border border-b p-2">
+          <div className="bg-muted flex rounded-md p-0.5 text-xs">
+            {(['messages', 'comments'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                className={cn(
+                  'flex-1 rounded px-2 py-1.5 capitalize transition-colors',
+                  tab === t
+                    ? 'bg-background text-foreground font-medium shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1">
+          {tab === 'messages' ? (
+            <InstagramConversationList
+              conversations={conversations}
+              activeId={activeConversation?.id ?? null}
+              onSelect={handleSelectConversation}
+              onSync={isConnected ? handleSync : undefined}
+              syncing={syncing}
+              loading={conversationsLoading}
+            />
+          ) : (
+            <InstagramPostList
+              posts={posts}
+              activeId={activePost?.id ?? null}
+              onSelect={handleSelectPost}
+              loading={postsLoading}
+            />
+          )}
+        </div>
       </div>
 
       <div
         className={cn(
           'h-full flex-1',
-          activeConversation ? 'flex' : 'hidden md:flex'
+          hasActiveSelection ? 'flex' : 'hidden md:flex'
         )}
       >
-        {activeConversation && accountId ? (
-          <InstagramMessageThread
-            conversation={activeConversation}
-            messages={messages}
-            accountId={accountId}
+        {tab === 'messages' ? (
+          activeConversation && accountId ? (
+            <InstagramMessageThread
+              conversation={activeConversation}
+              messages={messages}
+              accountId={accountId}
+              canSend={canSend}
+              isConnected={isConnected}
+              loading={messagesLoading}
+              onBack={() => setActiveConversation(null)}
+              onToggleStatus={handleToggleStatus}
+              onMessageSent={handleMessageSent}
+            />
+          ) : (
+            <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 text-sm">
+              <MessageSquare className="h-8 w-8 opacity-40" />
+              <p>Select an Instagram conversation to view messages</p>
+            </div>
+          )
+        ) : activePost && accountId ? (
+          <InstagramCommentThread
+            post={activePost}
+            comments={comments}
             canSend={canSend}
             isConnected={isConnected}
-            loading={messagesLoading}
-            onBack={() => setActiveConversation(null)}
-            onToggleStatus={handleToggleStatus}
-            onMessageSent={handleMessageSent}
+            loading={commentsLoading}
+            onBack={() => setActivePost(null)}
+            onReplySent={handleReplySent}
           />
         ) : (
           <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 text-sm">
             <MessageSquare className="h-8 w-8 opacity-40" />
-            <p>Select an Instagram conversation to view messages</p>
+            <p>Select a post to view its comments</p>
           </div>
         )}
       </div>

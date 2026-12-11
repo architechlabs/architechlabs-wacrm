@@ -2,7 +2,16 @@ import { NextResponse, after } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { verifyInstagramWebhookSignature } from '@/lib/instagram/webhook-signature';
-import { getInstagramUserProfile } from '@/lib/instagram/api';
+import {
+  getInstagramMediaContext,
+  getInstagramUserProfile,
+} from '@/lib/instagram/api';
+import {
+  extractCommentEvents,
+  isOwnComment,
+  type ExtractedCommentEvent,
+  type InstagramCommentValue,
+} from '@/lib/instagram/comments-webhook';
 import { mirrorInstagramInboundMedia } from '@/lib/instagram/media';
 import type { InstagramMessageContentType } from '@/types/instagram';
 
@@ -37,10 +46,19 @@ interface InstagramMessagingEvent {
   };
 }
 
+interface InstagramWebhookChange {
+  field?: string;
+  value?: InstagramCommentValue;
+}
+
 interface InstagramWebhookEntry {
   id: string;
   time?: number;
   messaging?: InstagramMessagingEvent[];
+  changes?: InstagramWebhookChange[];
+  // Flat shape: some deliveries put field/value directly on the entry
+  field?: string;
+  value?: InstagramCommentValue;
 }
 
 interface InstagramWebhookPayload {
@@ -127,6 +145,16 @@ export async function POST(request: Request) {
 
 async function processInstagramEntries(entries: InstagramWebhookEntry[]) {
   const admin = supabaseAdmin();
+
+  // Comment events (both shapes normalized by extractCommentEvents)
+  const commentEvents = extractCommentEvents(entries);
+  if (commentEvents.length > 0) {
+    try {
+      await processCommentEvents(commentEvents);
+    } catch (err) {
+      console.error('[instagram-webhook] comment processing error:', err);
+    }
+  }
 
   for (const entry of entries) {
     const igUserId = entry.id;
@@ -301,6 +329,127 @@ async function processInstagramEntries(entries: InstagramWebhookEntry[]) {
         .from('instagram_conversations')
         .update(convUpdate)
         .eq('id', conversation.id);
+    }
+  }
+}
+
+async function processCommentEvents(events: ExtractedCommentEvent[]) {
+  const admin = supabaseAdmin();
+
+  // Group by IG professional account — almost always a single one
+  const byIgUser = new Map<string, ExtractedCommentEvent[]>();
+  for (const event of events) {
+    const list = byIgUser.get(event.igUserId) ?? [];
+    list.push(event);
+    byIgUser.set(event.igUserId, list);
+  }
+
+  for (const [igUserId, userEvents] of byIgUser) {
+    const { data: config } = await admin
+      .from('instagram_config')
+      .select('id, account_id, ig_user_id, username, access_token, status')
+      .eq('ig_user_id', igUserId)
+      .eq('status', 'connected')
+      .maybeSingle();
+
+    if (!config) continue;
+
+    let accessToken: string | null = null;
+    try {
+      accessToken = decrypt(config.access_token);
+    } catch {
+      console.error('[instagram-webhook] failed to decrypt access token');
+    }
+
+    for (const event of userEvents) {
+      if (!event.mediaId) continue;
+
+      const commentedAt = event.notifiedAtMs
+        ? new Date(event.notifiedAtMs).toISOString()
+        : new Date().toISOString();
+
+      // Own comments also arrive via webhook — detect via self flag or
+      // matching username as a fallback (from.id is sometimes omitted).
+      const isOwn = isOwnComment(event, config.username ?? null);
+
+      // 1. Upsert the media cache row, fetching context once on first sight
+      let { data: media } = await admin
+        .from('instagram_media')
+        .select('id, unread_count')
+        .eq('instagram_config_id', config.id)
+        .eq('ig_media_id', event.mediaId)
+        .maybeSingle();
+
+      if (!media) {
+        const context = accessToken
+          ? await getInstagramMediaContext(event.mediaId, accessToken)
+          : null;
+
+        const { data: upserted, error: mediaErr } = await admin
+          .from('instagram_media')
+          .upsert(
+            {
+              account_id: config.account_id,
+              instagram_config_id: config.id,
+              ig_media_id: event.mediaId,
+              media_product_type: event.mediaProductType,
+              caption: context?.caption ?? null,
+              media_url: context?.mediaUrl ?? null,
+              thumbnail_url: context?.thumbnailUrl ?? null,
+              permalink: context?.permalink ?? null,
+              media_timestamp: context?.timestamp ?? null,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'instagram_config_id,ig_media_id' }
+          )
+          .select('id, unread_count')
+          .single();
+
+        if (mediaErr || !upserted) {
+          console.error('[instagram-webhook] media upsert error:', mediaErr);
+          continue;
+        }
+        media = upserted;
+      }
+
+      // 2. Insert the comment (deduped by ig_comment_id per config)
+      const { error: commentErr } = await admin
+        .from('instagram_comments')
+        .insert({
+          account_id: config.account_id,
+          instagram_config_id: config.id,
+          media_id: media.id,
+          ig_comment_id: event.commentId,
+          parent_ig_comment_id: event.parentCommentId,
+          from_igsid: event.fromIgsid,
+          from_username: event.fromUsername,
+          text: event.text,
+          commented_at: commentedAt,
+          is_own: isOwn,
+        });
+
+      if (commentErr) {
+        // 23505 = unique_violation (duplicate webhook delivery) — skip
+        if (commentErr.code === '23505') continue;
+        console.error('[instagram-webhook] comment insert error:', commentErr);
+        continue;
+      }
+
+      // 3. Update media activity metadata
+      const preview = (event.text ?? '').trim().slice(0, 140) || 'Comment';
+      const mediaUpdate: Record<string, unknown> = {
+        last_comment_at: commentedAt,
+        last_comment_preview: preview,
+        updated_at: new Date().toISOString(),
+      };
+      if (!isOwn) {
+        mediaUpdate.unread_count = (media.unread_count ?? 0) + 1;
+      }
+
+      await admin
+        .from('instagram_media')
+        .update(mediaUpdate)
+        .eq('id', media.id);
     }
   }
 }
