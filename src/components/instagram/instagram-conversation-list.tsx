@@ -58,7 +58,7 @@ export function InstagramConversationList({
   }, [conversations, search, statusFilter]);
 
   return (
-    <div className="border-border bg-card flex h-full w-full flex-col border-r md:w-80 lg:w-96">
+    <div className="flex h-full w-full flex-col">
       <div className="border-border space-y-3 border-b p-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

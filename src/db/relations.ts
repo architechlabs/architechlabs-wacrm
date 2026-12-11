@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { accounts, conversation_sticky_routes, contacts, conversations, broadcasts, messages, usersInAuth, whatsapp_config, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, profiles, instagram_config, instagram_contacts, instagram_conversations, instagram_messages, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides } from "./schema";
+import { accounts, conversation_sticky_routes, contacts, conversations, broadcasts, messages, usersInAuth, whatsapp_config, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, profiles, instagram_contacts, instagram_conversations, instagram_messages, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides } from "./schema";
 
 export const conversation_sticky_routesRelations = relations(conversation_sticky_routes, ({one}) => ({
 	account: one(accounts, {
@@ -36,6 +36,8 @@ export const accountsRelations = relations(accounts, ({one, many}) => ({
 	conversation_sticky_routes: many(conversation_sticky_routes),
 	conversations: many(conversations),
 	messages: many(messages),
+	instagram_medias: many(instagram_media),
+	instagram_comments: many(instagram_comments),
 	message_templates: many(message_templates),
 	ai_configs: many(ai_configs),
 	automation_pending_executions: many(automation_pending_executions),
@@ -250,6 +252,47 @@ export const whatsapp_configRelations = relations(whatsapp_config, ({one, many})
 	invitation_line_grants: many(invitation_line_grants),
 }));
 
+export const instagram_mediaRelations = relations(instagram_media, ({one, many}) => ({
+	account: one(accounts, {
+		fields: [instagram_media.account_id],
+		references: [accounts.id]
+	}),
+	instagram_config: one(instagram_config, {
+		fields: [instagram_media.instagram_config_id],
+		references: [instagram_config.id]
+	}),
+	instagram_comments: many(instagram_comments),
+}));
+
+export const instagram_configRelations = relations(instagram_config, ({one, many}) => ({
+	instagram_medias: many(instagram_media),
+	instagram_comments: many(instagram_comments),
+	account: one(accounts, {
+		fields: [instagram_config.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [instagram_config.user_id],
+		references: [usersInAuth.id]
+	}),
+	instagram_conversations: many(instagram_conversations),
+}));
+
+export const instagram_commentsRelations = relations(instagram_comments, ({one}) => ({
+	account: one(accounts, {
+		fields: [instagram_comments.account_id],
+		references: [accounts.id]
+	}),
+	instagram_config: one(instagram_config, {
+		fields: [instagram_comments.instagram_config_id],
+		references: [instagram_config.id]
+	}),
+	instagram_media: one(instagram_media, {
+		fields: [instagram_comments.media_id],
+		references: [instagram_media.id]
+	}),
+}));
+
 export const message_templatesRelations = relations(message_templates, ({one}) => ({
 	account: one(accounts, {
 		fields: [message_templates.account_id],
@@ -417,18 +460,6 @@ export const profilesRelations = relations(profiles, ({one, many}) => ({
 		references: [usersInAuth.id]
 	}),
 	deals: many(deals),
-}));
-
-export const instagram_configRelations = relations(instagram_config, ({one, many}) => ({
-	account: one(accounts, {
-		fields: [instagram_config.account_id],
-		references: [accounts.id]
-	}),
-	usersInAuth: one(usersInAuth, {
-		fields: [instagram_config.user_id],
-		references: [usersInAuth.id]
-	}),
-	instagram_conversations: many(instagram_conversations),
 }));
 
 export const instagram_contactsRelations = relations(instagram_contacts, ({one, many}) => ({

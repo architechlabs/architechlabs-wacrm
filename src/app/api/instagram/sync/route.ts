@@ -6,6 +6,8 @@ import {
   getInstagramUserProfile,
   InstagramApiError,
   listInstagramConversations,
+  listInstagramMedia,
+  listMediaComments,
 } from '@/lib/instagram/api';
 import type { InstagramMessageContentType } from '@/types/instagram';
 
@@ -25,7 +27,7 @@ export async function POST() {
 
     const { data: config } = await admin
       .from('instagram_config')
-      .select('id, account_id, ig_user_id, access_token, status')
+      .select('id, account_id, ig_user_id, username, access_token, status')
       .eq('account_id', accountId)
       .eq('status', 'connected')
       .maybeSingle();
@@ -179,10 +181,109 @@ export async function POST() {
       }
     }
 
+    let syncedMedia = 0;
+    let syncedComments = 0;
+
+    // Best-effort comments backfill — failures never fail the DM sync.
+    // Note: only top-level comments are backfilled; replies made before
+    // the integration was set up are not expanded (covered by webhooks
+    // going forward).
+    try {
+      const ownUsername = config.username?.toLowerCase() ?? null;
+
+      const mediaList = await listInstagramMedia({ accessToken, limit: 20 });
+
+      for (const media of mediaList) {
+        const { data: mediaRow, error: mediaErr } = await admin
+          .from('instagram_media')
+          .upsert(
+            {
+              account_id: accountId,
+              instagram_config_id: config.id,
+              ig_media_id: media.id,
+              media_product_type: media.mediaProductType,
+              caption: media.caption,
+              media_url: media.mediaUrl,
+              thumbnail_url: media.thumbnailUrl,
+              permalink: media.permalink,
+              media_timestamp: media.timestamp,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'instagram_config_id,ig_media_id' }
+          )
+          .select('id')
+          .single();
+
+        if (mediaErr || !mediaRow) continue;
+        syncedMedia += 1;
+
+        let mediaComments;
+        try {
+          mediaComments = await listMediaComments({
+            igMediaId: media.id,
+            accessToken,
+            limit: 50,
+          });
+        } catch {
+          continue;
+        }
+
+        let latestCommentAt: string | null = null;
+        let latestCommentPreview: string | null = null;
+
+        for (const comment of mediaComments) {
+          const commentedAt = comment.timestamp
+            ? new Date(comment.timestamp).toISOString()
+            : new Date().toISOString();
+          const isOwn =
+            ownUsername != null &&
+            comment.username != null &&
+            comment.username.toLowerCase() === ownUsername;
+
+          const { error: commentErr } = await admin
+            .from('instagram_comments')
+            .insert({
+              account_id: accountId,
+              instagram_config_id: config.id,
+              media_id: mediaRow.id,
+              ig_comment_id: comment.id,
+              parent_ig_comment_id: null,
+              from_username: comment.username,
+              text: comment.text,
+              commented_at: commentedAt,
+              is_own: isOwn,
+            });
+
+          if (!commentErr) {
+            syncedComments += 1;
+            latestCommentAt = commentedAt;
+            latestCommentPreview = (comment.text ?? '').trim().slice(0, 140) || 'Comment';
+          }
+        }
+
+        // Historical comments don't count as unread — only live webhook
+        // deliveries increment unread_count.
+        if (latestCommentAt) {
+          await admin
+            .from('instagram_media')
+            .update({
+              last_comment_at: latestCommentAt,
+              last_comment_preview: latestCommentPreview,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', mediaRow.id);
+        }
+      }
+    } catch (backfillErr) {
+      console.warn('[instagram-sync] comments backfill failed:', backfillErr);
+    }
+
     return NextResponse.json({
       success: true,
       syncedConversations,
       syncedMessages,
+      syncedMedia,
+      syncedComments,
     });
   } catch (err) {
     if (err instanceof InstagramApiError) {

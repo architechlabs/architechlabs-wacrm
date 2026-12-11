@@ -194,6 +194,82 @@ export const messages = pgTable("messages", {
 	check("messages_status_check", sql`status = ANY (ARRAY['sending'::text, 'sent'::text, 'delivered'::text, 'read'::text, 'failed'::text])`),
 ]);
 
+export const instagram_media = pgTable("instagram_media", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	instagram_config_id: uuid().notNull(),
+	ig_media_id: text().notNull(),
+	media_product_type: text(),
+	caption: text(),
+	media_url: text(),
+	thumbnail_url: text(),
+	permalink: text(),
+	media_timestamp: timestamp({ withTimezone: true, mode: 'string' }),
+	last_comment_at: timestamp({ withTimezone: true, mode: 'string' }),
+	last_comment_preview: text(),
+	unread_count: integer().default(0).notNull(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_instagram_media_account_activity").using("btree", table.account_id.asc().nullsLast().op("timestamptz_ops"), table.last_comment_at.desc().nullsLast().op("uuid_ops")),
+	index("idx_instagram_media_config_id").using("btree", table.instagram_config_id.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "instagram_media_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.instagram_config_id],
+			foreignColumns: [instagram_config.id],
+			name: "instagram_media_instagram_config_id_fkey"
+		}).onDelete("cascade"),
+	unique("instagram_media_unique_per_config").on(table.instagram_config_id, table.ig_media_id),
+	pgPolicy("instagram_media_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'instagram.manage'::text)` }),
+	pgPolicy("instagram_media_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("instagram_media_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("instagram_media_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+]);
+
+export const instagram_comments = pgTable("instagram_comments", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	instagram_config_id: uuid().notNull(),
+	media_id: uuid().notNull(),
+	ig_comment_id: text().notNull(),
+	parent_ig_comment_id: text(),
+	from_igsid: text(),
+	from_username: text(),
+	text: text(),
+	commented_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	is_own: boolean().default(false).notNull(),
+	read_at: timestamp({ withTimezone: true, mode: 'string' }),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_instagram_comments_account_id").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_instagram_comments_media_time").using("btree", table.media_id.asc().nullsLast().op("timestamptz_ops"), table.commented_at.asc().nullsLast().op("uuid_ops")),
+	index("idx_instagram_comments_parent").using("btree", table.parent_ig_comment_id.asc().nullsLast().op("text_ops")).where(sql`(parent_ig_comment_id IS NOT NULL)`),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "instagram_comments_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.instagram_config_id],
+			foreignColumns: [instagram_config.id],
+			name: "instagram_comments_instagram_config_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.media_id],
+			foreignColumns: [instagram_media.id],
+			name: "instagram_comments_media_id_fkey"
+		}).onDelete("cascade"),
+	unique("instagram_comments_unique_per_config").on(table.instagram_config_id, table.ig_comment_id),
+	pgPolicy("instagram_comments_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'instagram.manage'::text)` }),
+	pgPolicy("instagram_comments_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("instagram_comments_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("instagram_comments_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+]);
+
 export const message_templates = pgTable("message_templates", {
 	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
 	user_id: uuid().notNull(),
@@ -501,7 +577,7 @@ export const instagram_config = pgTable("instagram_config", {
 		}).onDelete("cascade"),
 	unique("instagram_config_account_id_key").on(table.account_id),
 	unique("instagram_config_ig_user_id_key").on(table.ig_user_id),
-	pgPolicy("instagram_config_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	pgPolicy("instagram_config_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'instagram.manage'::text)` }),
 	pgPolicy("instagram_config_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
 	pgPolicy("instagram_config_select", { as: "permissive", for: "select", to: ["authenticated"] }),
 	pgPolicy("instagram_config_update", { as: "permissive", for: "update", to: ["authenticated"] }),
@@ -525,7 +601,7 @@ export const instagram_contacts = pgTable("instagram_contacts", {
 			name: "instagram_contacts_account_id_fkey"
 		}).onDelete("cascade"),
 	unique("instagram_contacts_account_igsid_key").on(table.account_id, table.igsid),
-	pgPolicy("instagram_contacts_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	pgPolicy("instagram_contacts_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'instagram.manage'::text)` }),
 	pgPolicy("instagram_contacts_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
 	pgPolicy("instagram_contacts_select", { as: "permissive", for: "select", to: ["authenticated"] }),
 	pgPolicy("instagram_contacts_update", { as: "permissive", for: "update", to: ["authenticated"] }),
@@ -568,7 +644,7 @@ export const instagram_conversations = pgTable("instagram_conversations", {
 			name: "instagram_conversations_instagram_config_id_fkey"
 		}).onDelete("cascade"),
 	unique("instagram_conversations_unique_thread").on(table.account_id, table.instagram_config_id, table.contact_id),
-	pgPolicy("instagram_conversations_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	pgPolicy("instagram_conversations_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'instagram.manage'::text)` }),
 	pgPolicy("instagram_conversations_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
 	pgPolicy("instagram_conversations_select", { as: "permissive", for: "select", to: ["authenticated"] }),
 	pgPolicy("instagram_conversations_update", { as: "permissive", for: "update", to: ["authenticated"] }),
@@ -608,7 +684,7 @@ export const instagram_messages = pgTable("instagram_messages", {
 			foreignColumns: [users.id],
 			name: "instagram_messages_sent_by_user_id_fkey"
 		}).onDelete("set null"),
-	pgPolicy("instagram_messages_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	pgPolicy("instagram_messages_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'instagram.manage'::text)` }),
 	pgPolicy("instagram_messages_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
 	pgPolicy("instagram_messages_select", { as: "permissive", for: "select", to: ["authenticated"] }),
 	pgPolicy("instagram_messages_update", { as: "permissive", for: "update", to: ["authenticated"] }),

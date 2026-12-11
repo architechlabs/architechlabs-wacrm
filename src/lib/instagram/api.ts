@@ -8,6 +8,7 @@ const IG_REFRESH_TOKEN_URL = 'https://graph.instagram.com/refresh_access_token';
 export const INSTAGRAM_OAUTH_SCOPES = [
   'instagram_business_basic',
   'instagram_business_manage_messages',
+  'instagram_business_manage_comments',
 ] as const;
 
 export const INSTAGRAM_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -222,7 +223,7 @@ export async function subscribeInstagramWebhooks(params: {
   const url = new URL(
     `${IG_GRAPH_BASE}/${encodeURIComponent(params.igUserId)}/subscribed_apps`
   );
-  url.searchParams.set('subscribed_fields', 'messages');
+  url.searchParams.set('subscribed_fields', 'messages,comments');
   url.searchParams.set('access_token', params.accessToken);
 
   const res = await fetch(url.toString(), { method: 'POST' });
@@ -351,4 +352,211 @@ export function isWithin24HourWindow(
   const parsed = Date.parse(lastInboundAt);
   if (Number.isNaN(parsed)) return false;
   return nowMs - parsed <= INSTAGRAM_WINDOW_MS;
+}
+
+// ------------------------------------------------------------
+// Comments & media context
+// ------------------------------------------------------------
+
+export interface InstagramMediaContext {
+  id: string;
+  caption: string | null;
+  mediaType: string | null;
+  mediaUrl: string | null;
+  thumbnailUrl: string | null;
+  permalink: string | null;
+  timestamp: string | null;
+}
+
+export async function getInstagramMediaContext(
+  mediaId: string,
+  accessToken: string
+): Promise<InstagramMediaContext | null> {
+  try {
+    const url = new URL(
+      `${IG_GRAPH_BASE}/${encodeURIComponent(mediaId)}`
+    );
+    url.searchParams.set(
+      'fields',
+      'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp'
+    );
+    url.searchParams.set('access_token', accessToken);
+
+    const res = await fetch(url.toString());
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      id?: string;
+      caption?: string;
+      media_type?: string;
+      media_url?: string;
+      thumbnail_url?: string;
+      permalink?: string;
+      timestamp?: string;
+    };
+    if (!data.id) return null;
+    return {
+      id: data.id,
+      caption: data.caption ?? null,
+      mediaType: data.media_type ?? null,
+      mediaUrl: data.media_url ?? null,
+      thumbnailUrl: data.thumbnail_url ?? null,
+      permalink: data.permalink ?? null,
+      timestamp: data.timestamp ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function replyToInstagramComment(params: {
+  igCommentId: string;
+  message: string;
+  accessToken: string;
+}): Promise<{ commentId: string }> {
+  const res = await fetch(
+    `${IG_GRAPH_BASE}/${encodeURIComponent(params.igCommentId)}/replies`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: params.message,
+        access_token: params.accessToken,
+      }),
+    }
+  );
+
+  const data = await parseGraphResponse<{ id?: string }>(res);
+  if (!data.id) {
+    throw new InstagramApiError(
+      'Instagram did not return a comment reply id',
+      502
+    );
+  }
+  return { commentId: data.id };
+}
+
+export interface InstagramMediaSummary {
+  id: string;
+  caption: string | null;
+  mediaType: string | null;
+  mediaProductType: string | null;
+  mediaUrl: string | null;
+  thumbnailUrl: string | null;
+  permalink: string | null;
+  timestamp: string | null;
+}
+
+export async function listInstagramMedia(params: {
+  accessToken: string;
+  limit?: number;
+}): Promise<InstagramMediaSummary[]> {
+  const limit = params.limit ?? 20;
+  const url = new URL(`${IG_GRAPH_BASE}/me/media`);
+  url.searchParams.set(
+    'fields',
+    'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp'
+  );
+  url.searchParams.set('limit', String(limit));
+  url.searchParams.set('access_token', params.accessToken);
+
+  const res = await fetch(url.toString());
+  const data = await parseGraphResponse<{
+    data?: Array<{
+      id?: string;
+      caption?: string;
+      media_type?: string;
+      media_product_type?: string;
+      media_url?: string;
+      thumbnail_url?: string;
+      permalink?: string;
+      timestamp?: string;
+    }>;
+  }>(res);
+
+  return (data.data ?? [])
+    .filter((m): m is typeof m & { id: string } => Boolean(m.id))
+    .map((m) => ({
+      id: m.id,
+      caption: m.caption ?? null,
+      mediaType: m.media_type ?? null,
+      mediaProductType: m.media_product_type ?? null,
+      mediaUrl: m.media_url ?? null,
+      thumbnailUrl: m.thumbnail_url ?? null,
+      permalink: m.permalink ?? null,
+      timestamp: m.timestamp ?? null,
+    }));
+}
+
+export interface InstagramApiComment {
+  id: string;
+  text: string | null;
+  username: string | null;
+  timestamp: string | null;
+  likeCount?: number;
+}
+
+export async function listMediaComments(params: {
+  igMediaId: string;
+  accessToken: string;
+  limit?: number;
+}): Promise<InstagramApiComment[]> {
+  const limit = params.limit ?? 50;
+  const url = new URL(
+    `${IG_GRAPH_BASE}/${encodeURIComponent(params.igMediaId)}/comments`
+  );
+  url.searchParams.set('fields', 'id,text,username,timestamp');
+  url.searchParams.set('limit', String(limit));
+  url.searchParams.set('access_token', params.accessToken);
+
+  const res = await fetch(url.toString());
+  const data = await parseGraphResponse<{
+    data?: Array<{
+      id?: string;
+      text?: string;
+      username?: string;
+      timestamp?: string;
+    }>;
+  }>(res);
+
+  return (data.data ?? [])
+    .filter((c): c is typeof c & { id: string } => Boolean(c.id))
+    .map((c) => ({
+      id: c.id,
+      text: c.text ?? null,
+      username: c.username ?? null,
+      timestamp: c.timestamp ?? null,
+    }));
+}
+
+export async function listCommentReplies(params: {
+  igCommentId: string;
+  accessToken: string;
+  limit?: number;
+}): Promise<InstagramApiComment[]> {
+  const limit = params.limit ?? 50;
+  const url = new URL(
+    `${IG_GRAPH_BASE}/${encodeURIComponent(params.igCommentId)}/replies`
+  );
+  url.searchParams.set('fields', 'id,text,username,timestamp');
+  url.searchParams.set('limit', String(limit));
+  url.searchParams.set('access_token', params.accessToken);
+
+  const res = await fetch(url.toString());
+  const data = await parseGraphResponse<{
+    data?: Array<{
+      id?: string;
+      text?: string;
+      username?: string;
+      timestamp?: string;
+    }>;
+  }>(res);
+
+  return (data.data ?? [])
+    .filter((c): c is typeof c & { id: string } => Boolean(c.id))
+    .map((c) => ({
+      id: c.id,
+      text: c.text ?? null,
+      username: c.username ?? null,
+      timestamp: c.timestamp ?? null,
+    }));
 }

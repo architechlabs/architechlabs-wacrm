@@ -69,3 +69,37 @@ export interface InstagramMessage {
   sent_by_user_id: string | null;
   created_at: string;
 }
+
+export interface InstagramMediaThread {
+  id: string;
+  account_id: string;
+  instagram_config_id: string;
+  ig_media_id: string;
+  media_product_type: string | null;
+  caption: string | null;
+  media_url: string | null;
+  thumbnail_url: string | null;
+  permalink: string | null;
+  media_timestamp: string | null;
+  last_comment_at: string | null;
+  last_comment_preview: string | null;
+  unread_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InstagramComment {
+  id: string;
+  account_id: string;
+  instagram_config_id: string;
+  media_id: string;
+  ig_comment_id: string;
+  parent_ig_comment_id: string | null;
+  from_igsid: string | null;
+  from_username: string | null;
+  text: string | null;
+  commented_at: string;
+  is_own: boolean;
+  read_at: string | null;
+  created_at: string;
+}
