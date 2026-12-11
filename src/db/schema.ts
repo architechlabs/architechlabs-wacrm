@@ -501,6 +501,36 @@ export const flow_run_events = pgTable("flow_run_events", {
 	check("flow_run_events_event_type_check", sql`event_type = ANY (ARRAY['started'::text, 'node_entered'::text, 'message_sent'::text, 'reply_received'::text, 'fallback_fired'::text, 'handoff'::text, 'timeout'::text, 'error'::text, 'completed'::text])`),
 ]);
 
+export const waba_onboarding_requests = pgTable("waba_onboarding_requests", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid(),
+	client_business_id: text(),
+	waba_name: text(),
+	contact_email: text(),
+	status: text().default('awaiting_meta_acceptance').notNull(),
+	waba_id: text(),
+	owner_business_id: text(),
+	created_by: uuid(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	resolved_at: timestamp({ withTimezone: true, mode: 'string' }),
+}, (table) => [
+	index("waba_onboarding_requests_business").using("btree", table.client_business_id.asc().nullsLast().op("text_ops")).where(sql`(client_business_id IS NOT NULL)`),
+	index("waba_onboarding_requests_status").using("btree", table.status.asc().nullsLast().op("text_ops")),
+	uniqueIndex("waba_onboarding_requests_waba_id_key").using("btree", table.waba_id.asc().nullsLast().op("text_ops")).where(sql`(waba_id IS NOT NULL)`),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "waba_onboarding_requests_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.created_by],
+			foreignColumns: [users.id],
+			name: "waba_onboarding_requests_created_by_fkey"
+		}).onDelete("set null"),
+	check("waba_onboarding_requests_status_check", sql`status = ANY (ARRAY['awaiting_meta_acceptance'::text, 'awaiting_number'::text, 'unassigned'::text, 'provisioned'::text, 'failed'::text, 'cancelled'::text])`),
+]);
+
 export const profiles = pgTable("profiles", {
 	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
 	user_id: uuid().notNull(),
@@ -1546,51 +1576,6 @@ export const accounts = pgTable("accounts", {
 	check("accounts_rbac_status_check", sql`status = ANY (ARRAY['active'::text, 'suspended'::text])`),
 ]);
 
-export const whatsapp_config = pgTable("whatsapp_config", {
-	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
-	user_id: uuid().notNull(),
-	phone_number_id: text().notNull(),
-	waba_id: text(),
-	access_token: text().notNull(),
-	verify_token: text(),
-	status: text().default('disconnected').notNull(),
-	connected_at: timestamp({ withTimezone: true, mode: 'string' }),
-	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
-	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
-	registered_at: timestamp({ withTimezone: true, mode: 'string' }),
-	subscribed_apps_at: timestamp({ withTimezone: true, mode: 'string' }),
-	last_registration_error: text(),
-	account_id: uuid().notNull(),
-	mirror_inbound_media: boolean().default(true).notNull(),
-	display_phone_number: text(),
-	verified_name: text(),
-	is_on_biz_app: boolean().default(false).notNull(),
-	is_default: boolean().default(false).notNull(),
-	source: text().default('manual').notNull(),
-}, (table) => [
-	index("idx_whatsapp_config_account").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
-	index("idx_whatsapp_config_registered_at").using("btree", table.registered_at.asc().nullsLast().op("timestamptz_ops")).where(sql`(registered_at IS NULL)`),
-	uniqueIndex("whatsapp_config_one_default").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")).where(sql`is_default`),
-	foreignKey({
-			columns: [table.account_id],
-			foreignColumns: [accounts.id],
-			name: "whatsapp_config_account_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.user_id],
-			foreignColumns: [users.id],
-			name: "whatsapp_config_user_id_fkey"
-		}).onDelete("cascade"),
-	unique("whatsapp_config_account_id_id_key").on(table.id, table.account_id),
-	unique("whatsapp_config_phone_number_id_key").on(table.phone_number_id),
-	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'whatsapp.manage'::text)` }),
-	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
-	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
-	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
-	check("whatsapp_config_source_check", sql`source = ANY (ARRAY['manual'::text, 'embedded_signup'::text])`),
-	check("whatsapp_config_status_check", sql`status = ANY (ARRAY['connected'::text, 'disconnected'::text])`),
-]);
-
 export const quick_replies = pgTable("quick_replies", {
 	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
 	account_id: uuid().notNull(),
@@ -1691,6 +1676,51 @@ export const platform_org_session = pgTable("platform_org_session", {
 			foreignColumns: [users.id],
 			name: "platform_org_session_user_id_fkey"
 		}).onDelete("cascade"),
+]);
+
+export const whatsapp_config = pgTable("whatsapp_config", {
+	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
+	user_id: uuid().notNull(),
+	phone_number_id: text().notNull(),
+	waba_id: text(),
+	access_token: text().notNull(),
+	verify_token: text(),
+	status: text().default('disconnected').notNull(),
+	connected_at: timestamp({ withTimezone: true, mode: 'string' }),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
+	registered_at: timestamp({ withTimezone: true, mode: 'string' }),
+	subscribed_apps_at: timestamp({ withTimezone: true, mode: 'string' }),
+	last_registration_error: text(),
+	account_id: uuid().notNull(),
+	mirror_inbound_media: boolean().default(true).notNull(),
+	display_phone_number: text(),
+	verified_name: text(),
+	is_on_biz_app: boolean().default(false).notNull(),
+	is_default: boolean().default(false).notNull(),
+	source: text().default('manual').notNull(),
+}, (table) => [
+	index("idx_whatsapp_config_account").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_whatsapp_config_registered_at").using("btree", table.registered_at.asc().nullsLast().op("timestamptz_ops")).where(sql`(registered_at IS NULL)`),
+	uniqueIndex("whatsapp_config_one_default").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")).where(sql`is_default`),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "whatsapp_config_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.user_id],
+			foreignColumns: [users.id],
+			name: "whatsapp_config_user_id_fkey"
+		}).onDelete("cascade"),
+	unique("whatsapp_config_account_id_id_key").on(table.id, table.account_id),
+	unique("whatsapp_config_phone_number_id_key").on(table.phone_number_id),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'whatsapp.manage'::text)` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("whatsapp_config_source_check", sql`source = ANY (ARRAY['manual'::text, 'embedded_signup'::text, 'auto'::text, 'partner_onboarding'::text])`),
+	check("whatsapp_config_status_check", sql`status = ANY (ARRAY['connected'::text, 'disconnected'::text])`),
 ]);
 
 export const account_invitations = pgTable("account_invitations", {

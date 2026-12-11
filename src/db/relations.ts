@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { accounts, conversation_sticky_routes, contacts, conversations, broadcasts, messages, usersInAuth, whatsapp_config, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, profiles, instagram_contacts, instagram_conversations, instagram_messages, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides } from "./schema";
+import { accounts, conversation_sticky_routes, contacts, conversations, broadcasts, messages, usersInAuth, whatsapp_config, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, waba_onboarding_requests, profiles, instagram_contacts, instagram_conversations, instagram_messages, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides } from "./schema";
 
 export const conversation_sticky_routesRelations = relations(conversation_sticky_routes, ({one}) => ({
 	account: one(accounts, {
@@ -42,6 +42,7 @@ export const accountsRelations = relations(accounts, ({one, many}) => ({
 	ai_configs: many(ai_configs),
 	automation_pending_executions: many(automation_pending_executions),
 	flow_runs: many(flow_runs),
+	waba_onboarding_requests: many(waba_onboarding_requests),
 	profiles: many(profiles),
 	instagram_configs: many(instagram_config),
 	instagram_contacts: many(instagram_contacts),
@@ -68,11 +69,11 @@ export const accountsRelations = relations(accounts, ({one, many}) => ({
 		fields: [accounts.owner_user_id],
 		references: [usersInAuth.id]
 	}),
-	whatsapp_configs: many(whatsapp_config),
 	quick_replies: many(quick_replies),
 	organization_roles: many(organization_roles),
 	audit_logs: many(audit_log),
 	platform_org_sessions: many(platform_org_session),
+	whatsapp_configs: many(whatsapp_config),
 	account_invitations: many(account_invitations),
 	account_members: many(account_members),
 }));
@@ -190,6 +191,7 @@ export const usersInAuthRelations = relations(usersInAuth, ({many}) => ({
 	}),
 	automation_pending_executions: many(automation_pending_executions),
 	flow_runs: many(flow_runs),
+	waba_onboarding_requests: many(waba_onboarding_requests),
 	profiles: many(profiles),
 	instagram_configs: many(instagram_config),
 	instagram_conversations: many(instagram_conversations),
@@ -216,10 +218,10 @@ export const usersInAuthRelations = relations(usersInAuth, ({many}) => ({
 	broadcasts: many(broadcasts),
 	automations: many(automations),
 	accounts: many(accounts),
-	whatsapp_configs: many(whatsapp_config),
 	quick_replies: many(quick_replies),
 	organization_roles: many(organization_roles),
 	platform_org_sessions: many(platform_org_session),
+	whatsapp_configs: many(whatsapp_config),
 	account_invitations_accepted_by_user_id: many(account_invitations, {
 		relationName: "account_invitations_accepted_by_user_id_usersInAuth_id"
 	}),
@@ -447,6 +449,17 @@ export const flow_run_eventsRelations = relations(flow_run_events, ({one}) => ({
 	flow_run: one(flow_runs, {
 		fields: [flow_run_events.flow_run_id],
 		references: [flow_runs.id]
+	}),
+}));
+
+export const waba_onboarding_requestsRelations = relations(waba_onboarding_requests, ({one}) => ({
+	account: one(accounts, {
+		fields: [waba_onboarding_requests.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [waba_onboarding_requests.created_by],
+		references: [usersInAuth.id]
 	}),
 }));
 
