@@ -13,8 +13,10 @@ import type { Conversation, Message, Contact, ConversationStatus } from "@/types
 import { useRealtime } from "@/hooks/use-realtime";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { NewConversationDialog } from "@/components/inbox/new-conversation-dialog";
+import { CreateGroupDialog } from "@/components/inbox/create-group-dialog";
 import { MessageThread } from "@/components/inbox/message-thread";
 import { ContactSidebar } from "@/components/inbox/contact-sidebar";
+import { GroupSidebar } from "@/components/inbox/group-sidebar";
 import { toast } from "sonner";
 import { WifiOff } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -80,6 +82,7 @@ function InboxPageInner() {
    */
   const [resyncToken, setResyncToken] = useState(0);
   const [newConversationOpen, setNewConversationOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
 
   /**
    * Whether the desktop contact sidebar (tags / deals / notes) is shown.
@@ -699,6 +702,9 @@ function InboxPageInner() {
             onNewMessage={
               canSendMessages ? () => setNewConversationOpen(true) : undefined
             }
+            onNewGroup={
+              canSendMessages ? () => setCreateGroupOpen(true) : undefined
+            }
           />
         </div>
 
@@ -741,7 +747,41 @@ function InboxPageInner() {
             toggle — which is itself desktop-only — never affects it. */}
         {contactPanelOpen && (
           <div className="hidden lg:block">
-            <ContactSidebar contact={activeContact} />
+            {activeConversation?.group ? (
+              <GroupSidebar
+                group={activeConversation.group}
+                onGroupUpdated={(updatedGroup) => {
+                  setActiveConversation((prev) =>
+                    prev && prev.group_id === updatedGroup.id
+                      ? { ...prev, group: updatedGroup }
+                      : prev
+                  );
+                  setConversations((prev) =>
+                    prev.map((c) =>
+                      c.group_id === updatedGroup.id
+                        ? { ...c, group: updatedGroup }
+                        : c
+                    )
+                  );
+                }}
+                onGroupDeleted={(deletedGroupId) => {
+                  setConversations((prev) =>
+                    prev.map((c) =>
+                      c.group_id === deletedGroupId && c.group
+                        ? { ...c, group: { ...c.group, status: "deleted" } }
+                        : c
+                    )
+                  );
+                  setActiveConversation((prev) =>
+                    prev && prev.group_id === deletedGroupId && prev.group
+                      ? { ...prev, group: { ...prev.group, status: "deleted" } }
+                      : prev
+                  );
+                }}
+              />
+            ) : (
+              <ContactSidebar contact={activeContact} />
+            )}
           </div>
         )}
       </div>
@@ -749,6 +789,14 @@ function InboxPageInner() {
         open={newConversationOpen}
         onOpenChange={setNewConversationOpen}
         onConversationReady={handleConversationReady}
+      />
+      <CreateGroupDialog
+        open={createGroupOpen}
+        onOpenChange={setCreateGroupOpen}
+        whatsappConfigId={whatsappConfigId}
+        onCreated={() => {
+          setResyncToken((n) => n + 1);
+        }}
       />
     </div>
   );

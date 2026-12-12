@@ -16,7 +16,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, Plus, Download, Loader2, Check } from "lucide-react";
+import { Search, ChevronDown, X, Plus, Download, Loader2, Check, Users, RefreshCw } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -52,6 +52,7 @@ interface ConversationListProps {
    */
   resyncToken?: number;
   onNewMessage?: () => void;
+  onNewGroup?: () => void;
   /** Selected WhatsApp line. Undefined while the line list is loading. */
   whatsappConfigId?: string | null;
   lineReady?: boolean;
@@ -84,11 +85,38 @@ export function ConversationList({
   onConversationsMerge,
   resyncToken = 0,
   onNewMessage,
+  onNewGroup,
   whatsappConfigId = null,
   lineReady = true,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
   
+  const [chatKindFilter, setChatKindFilter] = useState<"all" | "direct" | "groups">("all");
+  const [syncingGroups, setSyncingGroups] = useState(false);
+
+  const handleSyncGroups = useCallback(async () => {
+    setSyncingGroups(true);
+    try {
+      const res = await fetch("/api/whatsapp/groups/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          whatsapp_config_id: whatsappConfigId || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Failed to sync WhatsApp groups");
+        return;
+      }
+      toast.success(`Synced ${data.synced ?? 0} WhatsApp group(s)`);
+    } catch {
+      toast.error("Failed to sync WhatsApp groups");
+    } finally {
+      setSyncingGroups(false);
+    }
+  }, [whatsappConfigId]);
+
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterAll"), value: "all" },
     { label: t("filterUnread"), value: "unread" },
@@ -417,18 +445,30 @@ export function ConversationList({
       );
     }
 
+    if (chatKindFilter === "direct") {
+      result = result.filter((c) => !c.group_id);
+    } else if (chatKindFilter === "groups") {
+      result = result.filter((c) => Boolean(c.group_id));
+    }
+
     if (search.trim()) {
       const q = search.toLowerCase();
       result = result.filter((c) => {
         const name = c.contact?.name?.toLowerCase() ?? "";
         const phone = c.contact?.phone?.toLowerCase() ?? "";
+        const groupSubject = c.group?.subject?.toLowerCase() ?? "";
         const lastMsg = c.last_message_text?.toLowerCase() ?? "";
-        return name.includes(q) || phone.includes(q) || lastMsg.includes(q);
+        return (
+          name.includes(q) ||
+          phone.includes(q) ||
+          groupSubject.includes(q) ||
+          lastMsg.includes(q)
+        );
       });
     }
 
     return result;
-  }, [conversations, filter, search, selectedTagIds, selectedCompany, awaitingReply]);
+  }, [conversations, filter, chatKindFilter, search, selectedTagIds, selectedCompany, awaitingReply]);
 
   // Render cap: with thousands of conversations the full DOM is the
   // render-cost bottleneck, so only the first chunk mounts; a "show
@@ -476,18 +516,62 @@ export function ConversationList({
     <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-80">
       {/* Search + Filter */}
       <div className="space-y-2 border-b border-border p-3">
-        {onNewMessage && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onNewMessage}
-            className="w-full justify-start border-primary/25 text-primary"
-          >
-            <Plus className="h-4 w-4" />
-            {t("newMessage")}
-          </Button>
+        {(onNewMessage || onNewGroup) && (
+          <div className="flex items-center gap-1.5">
+            {onNewMessage && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onNewMessage}
+                className="flex-1 justify-start border-primary/25 text-primary"
+              >
+                <Plus className="h-4 w-4" />
+                {t("newMessage")}
+              </Button>
+            )}
+            {onNewGroup && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onNewGroup}
+                title="New WhatsApp Group"
+                className="shrink-0 px-2.5"
+              >
+                <Users className="h-4 w-4" />
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleSyncGroups}
+              disabled={syncingGroups}
+              title="Sync WhatsApp Groups from Meta"
+              className="shrink-0 px-2"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", syncingGroups && "animate-spin")} />
+            </Button>
+          </div>
         )}
+        <div className="grid grid-cols-3 gap-1 rounded-md bg-muted/60 p-0.5 text-xs">
+          {(["all", "direct", "groups"] as const).map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => setChatKindFilter(kind)}
+              className={cn(
+                "rounded px-2 py-1 font-medium capitalize transition-colors",
+                chatKindFilter === kind
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {kind}
+            </button>
+          ))}
+        </div>
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -831,7 +915,11 @@ function ConversationItem({
   onEnterSelection,
 }: ConversationItemProps) {
   const contact = conversation.contact;
-  const displayName = contact?.name || contact?.phone || t("unknown");
+  const group = conversation.group;
+  const isGroup = Boolean(conversation.group_id || group);
+  const displayName = isGroup
+    ? group?.subject || "WhatsApp Group"
+    : contact?.name || contact?.phone || t("unknown");
   const initials = displayName.charAt(0).toUpperCase();
 
   const handleClick = useCallback(() => {

@@ -159,10 +159,55 @@ export interface ContactNote {
 
 export type ConversationStatus = 'open' | 'pending' | 'closed';
 
+export type WhatsAppGroupJoinApprovalMode = 'approval_required' | 'auto_approve';
+export type WhatsAppGroupStatus = 'active' | 'suspended' | 'deleted';
+
+export interface WhatsAppGroup {
+  id: string;
+  account_id: string;
+  whatsapp_config_id: string;
+  meta_group_id: string;
+  subject: string;
+  description?: string | null;
+  invite_link?: string | null;
+  join_approval_mode: WhatsAppGroupJoinApprovalMode;
+  status: WhatsAppGroupStatus;
+  profile_picture_url?: string | null;
+  total_participant_count: number;
+  created_by_user_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WhatsAppGroupParticipant {
+  id: string;
+  group_id: string;
+  account_id: string;
+  wa_id: string;
+  contact_id?: string | null;
+  display_name?: string | null;
+  role: 'admin' | 'member';
+  joined_at: string;
+}
+
+export interface WhatsAppGroupJoinRequest {
+  id: string;
+  group_id: string;
+  account_id: string;
+  request_id: string;
+  wa_id: string;
+  display_name?: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'canceled';
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Conversation {
   id: string;
   user_id: string;
-  contact_id: string;
+  contact_id: string | null;
+  /** WhatsApp Group this thread belongs to (null for 1:1 chats). Migration 088. */
+  group_id?: string | null;
   /** Line this thread belongs to. Migration 047. */
   whatsapp_config_id?: string | null;
   status: ConversationStatus;
@@ -172,7 +217,8 @@ export interface Conversation {
   unread_count: number;
   created_at: string;
   updated_at: string;
-  contact?: Contact;
+  contact?: Contact | null;
+  group?: WhatsAppGroup | null;
   /**
    * AI auto-reply state for this thread (migration 029 + 033):
    *  - `ai_autoreply_disabled` — the bot is paused here (a human took
@@ -229,6 +275,10 @@ export interface Message {
   conversation_id: string;
   sender_type: SenderType;
   sender_id?: string;
+  /** WhatsApp ID of the participant who sent an inbound group message. Migration 088. */
+  sender_wa_id?: string | null;
+  /** Display name of the participant who sent an inbound group message. Migration 088. */
+  sender_name?: string | null;
   content_type: ContentType;
   content_text?: string;
   media_url?: string;

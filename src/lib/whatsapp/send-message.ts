@@ -332,10 +332,10 @@ export async function sendMessageToConversation(
 
   const isMediaKind = (MEDIA_KINDS as readonly string[]).includes(messageType);
 
-  // Conversation + contact, account-scoped.
+  // Conversation + contact or group, account-scoped.
   const { data: conversation, error: convError } = await db
     .from('conversations')
-    .select('*, contact:contacts(*)')
+    .select('*, contact:contacts(*), group:whatsapp_groups(*)')
     .eq('id', conversationId)
     .eq('account_id', accountId)
     .single();
@@ -344,28 +344,63 @@ export async function sendMessageToConversation(
     throw new SendMessageError('not_found', 'Conversation not found', 404);
   }
 
+  const isGroup = Boolean(conversation.group_id);
+  const group = conversation.group as {
+    id: string;
+    meta_group_id: string;
+    status: string;
+    whatsapp_config_id: string;
+  } | null;
+
+  if (isGroup) {
+    if (!group?.meta_group_id) {
+      throw new SendMessageError(
+        'not_found',
+        'WhatsApp group not found for this conversation',
+        404
+      );
+    }
+    if (group.status !== 'active') {
+      throw new SendMessageError(
+        'group_inactive',
+        `Cannot send messages to a ${group.status} group`,
+        409
+      );
+    }
+    if (messageType === 'interactive') {
+      throw new SendMessageError(
+        'unsupported_group_message_type',
+        'Interactive messages are not supported in WhatsApp groups',
+        400
+      );
+    }
+  }
+
   // Initiation owns the same check before it creates its reservation row.
   // All other server-side template paths are enforced here before Meta.
-  if (messageType === 'template' && templateName && !reservedMessageId) {
+  if (!isGroup && messageType === 'template' && templateName && !reservedMessageId) {
     await enforceTemplateDeliveryRestriction(db, conversationId, templateName);
   }
 
   const contact = conversation.contact;
-  if (!contact?.phone) {
-    throw new SendMessageError(
-      'bad_request',
-      'Contact phone number not found',
-      400
-    );
-  }
+  let sanitizedPhone = '';
+  if (!isGroup) {
+    if (!contact?.phone) {
+      throw new SendMessageError(
+        'bad_request',
+        'Contact phone number not found',
+        400
+      );
+    }
 
-  const sanitizedPhone = sanitizePhoneForMeta(contact.phone);
-  if (!isValidE164(sanitizedPhone)) {
-    throw new SendMessageError(
-      'bad_request',
-      'Invalid phone number format',
-      400
-    );
+    sanitizedPhone = sanitizePhoneForMeta(contact.phone);
+    if (!isValidE164(sanitizedPhone)) {
+      throw new SendMessageError(
+        'bad_request',
+        'Invalid phone number format',
+        400
+      );
+    }
   }
 
   // The conversation's line, then the contact's line, then the default.
@@ -374,7 +409,7 @@ export async function sendMessageToConversation(
     config = await resolveWhatsAppConfig(db, {
       accountId,
       conversationId,
-      contactId: contact.id,
+      contactId: contact?.id,
     })
   } catch (err) {
     if (err instanceof WhatsAppConfigLookupError) {
@@ -465,12 +500,15 @@ export async function sendMessageToConversation(
     sendLanguage = resolved.language;
   }
 
-  const attempt = async (phone: string): Promise<string> => {
+  const recipientType = isGroup ? ('group' as const) : ('individual' as const);
+
+  const attempt = async (target: string): Promise<string> => {
     if (messageType === 'template') {
       const result = await sendTemplateMessage({
         phoneNumberId: config.phone_number_id,
         accessToken,
-        to: phone,
+        to: target,
+        recipientType,
         templateName: templateName!,
         language: sendLanguage,
         template: templateRow ?? undefined,
@@ -484,7 +522,8 @@ export async function sendMessageToConversation(
       const result = await sendMediaMessage({
         phoneNumberId: config.phone_number_id,
         accessToken,
-        to: phone,
+        to: target,
+        recipientType,
         kind: messageType as MediaKind,
         link: mediaUrl!,
         caption: contentText || undefined,
@@ -499,7 +538,7 @@ export async function sendMessageToConversation(
         const result = await sendInteractiveButtons({
           phoneNumberId: config.phone_number_id,
           accessToken,
-          to: phone,
+          to: target,
           bodyText: p.body,
           headerText: p.header || undefined,
           footerText: p.footer || undefined,
@@ -511,7 +550,7 @@ export async function sendMessageToConversation(
       const result = await sendInteractiveList({
         phoneNumberId: config.phone_number_id,
         accessToken,
-        to: phone,
+        to: target,
         bodyText: p.body,
         buttonLabel: p.button_label,
         headerText: p.header || undefined,
@@ -524,7 +563,8 @@ export async function sendMessageToConversation(
     const result = await sendTextMessage({
       phoneNumberId: config.phone_number_id,
       accessToken,
-      to: phone,
+      to: target,
+      recipientType,
       text: contentText!,
       contextMessageId,
       category: normalizedDirectSendCategory,
@@ -535,34 +575,38 @@ export async function sendMessageToConversation(
     return result.messageId;
   };
 
-  // Send via Meta — retry across phone-number variants if Meta rejects
-  // with "recipient not in allowed list"; persist a working variant
-  // back to the contact so the next send goes straight through.
+  // Send via Meta — for groups, send directly to meta_group_id; for 1:1
+  // contacts, retry across phone-number variants if Meta rejects with
+  // "recipient not in allowed list" and persist a working variant back.
   let waMessageId = '';
   let workingPhone = sanitizedPhone;
   try {
-    const variants = phoneVariants(sanitizedPhone);
-    let lastError: unknown = null;
+    if (isGroup && group) {
+      waMessageId = await attempt(group.meta_group_id);
+    } else {
+      const variants = phoneVariants(sanitizedPhone);
+      let lastError: unknown = null;
 
-    for (const variant of variants) {
-      try {
-        waMessageId = await attempt(variant);
-        workingPhone = variant;
-        lastError = null;
-        break;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (!isRecipientNotAllowedError(message)) {
-          throw err;
+      for (const variant of variants) {
+        try {
+          waMessageId = await attempt(variant);
+          workingPhone = variant;
+          lastError = null;
+          break;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (!isRecipientNotAllowedError(message)) {
+            throw err;
+          }
+          lastError = err;
+          console.warn(
+            `[send-message] variant "${variant}" rejected by Meta, trying next…`
+          );
         }
-        lastError = err;
-        console.warn(
-          `[send-message] variant "${variant}" rejected by Meta, trying next…`
-        );
       }
-    }
 
-    if (lastError) throw lastError;
+      if (lastError) throw lastError;
+    }
   } catch (err) {
     if (reservedMessageId) {
       // Mark the reservation failed so it can't ghost as 'sending'
@@ -602,7 +646,7 @@ export async function sendMessageToConversation(
     throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
   }
 
-  if (workingPhone !== sanitizedPhone) {
+  if (!isGroup && contact && workingPhone !== sanitizedPhone) {
     console.log(
       `[send-message] Auto-corrected contact phone: ${sanitizedPhone} → ${workingPhone}`
     );
@@ -702,7 +746,7 @@ export async function sendMessageToConversation(
     })
     .eq('id', conversationId);
 
-  if (params.sentByUserId && conversation.whatsapp_config_id) {
+  if (!isGroup && contact && params.sentByUserId && conversation.whatsapp_config_id) {
     await bindStickyRoute(supabaseAdmin(), {
       accountId,
       whatsappConfigId: conversation.whatsapp_config_id,
@@ -716,25 +760,27 @@ export async function sendMessageToConversation(
 
   // Pause any active Flow run for this contact — the agent stepping in
   // is the strongest "yield, human is here" signal. Best-effort.
-  try {
-    const { error: pauseErr } = await supabaseAdmin()
-      .from('flow_runs')
-      .update({
-        status: 'paused_by_agent',
-        ended_at: new Date().toISOString(),
-        end_reason: 'agent_replied',
-      })
-      .eq('account_id', accountId)
-      .eq('contact_id', contact.id)
-      .eq('status', 'active');
-    if (pauseErr) {
-      console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
+  if (!isGroup && contact) {
+    try {
+      const { error: pauseErr } = await supabaseAdmin()
+        .from('flow_runs')
+        .update({
+          status: 'paused_by_agent',
+          ended_at: new Date().toISOString(),
+          end_reason: 'agent_replied',
+        })
+        .eq('account_id', accountId)
+        .eq('contact_id', contact.id)
+        .eq('status', 'active');
+      if (pauseErr) {
+        console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
+      }
+    } catch (err) {
+      console.error(
+        '[flows] pause-on-agent-send threw:',
+        err instanceof Error ? err.message : err
+      );
     }
-  } catch (err) {
-    console.error(
-      '[flows] pause-on-agent-send threw:',
-      err instanceof Error ? err.message : err
-    );
   }
 
   return { messageId: messageRecord.id, whatsappMessageId: waMessageId };

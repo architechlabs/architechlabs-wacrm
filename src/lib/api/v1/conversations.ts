@@ -54,7 +54,7 @@ export function serializeConversation(conv: Conversation): ApiConversation {
   const c = conv.contact;
   return {
     id: conv.id,
-    contact_id: conv.contact_id,
+    contact_id: conv.contact_id ?? '',
     status: conv.status,
     assigned_agent_id: conv.assigned_agent_id ?? null,
     last_message_text: conv.last_message_text ?? null,

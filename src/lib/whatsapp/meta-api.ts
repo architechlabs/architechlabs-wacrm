@@ -242,6 +242,7 @@ export interface SendTextMessageArgs {
   phoneNumberId: string
   accessToken: string
   to: string
+  recipientType?: 'individual' | 'group'
   text: string
   /** Meta's message_id of the message being replied to. Adds a `context` field
    *  so WhatsApp renders the new message as a reply with a quote preview. */
@@ -264,6 +265,7 @@ export async function sendTextMessage(
     phoneNumberId,
     accessToken,
     to,
+    recipientType = 'individual',
     text,
     contextMessageId,
     category,
@@ -272,7 +274,7 @@ export async function sendTextMessage(
   const url = `${graphApiBase()}/${phoneNumberId}/messages`
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
-    recipient_type: 'individual',
+    recipient_type: recipientType,
     to,
     type: 'text',
     text: { body: text },
@@ -307,6 +309,7 @@ export interface SendMediaMessageArgs {
   phoneNumberId: string
   accessToken: string
   to: string
+  recipientType?: 'individual' | 'group'
   kind: MediaKind
   /** Public URL Meta fetches at send time. */
   link: string
@@ -332,7 +335,17 @@ export interface SendMediaMessageArgs {
 export async function sendMediaMessage(
   args: SendMediaMessageArgs,
 ): Promise<MetaSendResult> {
-  const { phoneNumberId, accessToken, to, kind, link, caption, filename, contextMessageId } = args
+  const {
+    phoneNumberId,
+    accessToken,
+    to,
+    recipientType = 'individual',
+    kind,
+    link,
+    caption,
+    filename,
+    contextMessageId,
+  } = args
   if (!link) throw new Error('sendMediaMessage requires a link.')
   const url = `${graphApiBase()}/${phoneNumberId}/messages`
 
@@ -345,7 +358,7 @@ export async function sendMediaMessage(
 
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
-    recipient_type: 'individual',
+    recipient_type: recipientType,
     to,
     type: kind,
     [kind]: media,
@@ -404,6 +417,7 @@ export interface SendTemplateMessageArgs {
   messageParams?: SendTimeParams
   /** Meta's message_id of the message being replied to. */
   contextMessageId?: string
+  recipientType?: 'individual' | 'group'
 }
 
 /**
@@ -424,6 +438,7 @@ export async function sendTemplateMessage(
     phoneNumberId,
     accessToken,
     to,
+    recipientType = 'individual',
     templateName,
     language = 'en_US',
     params,
@@ -464,7 +479,7 @@ export async function sendTemplateMessage(
 
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
-    recipient_type: 'individual',
+    recipient_type: recipientType,
     to,
     type: 'template',
     template: templatePayload,
@@ -714,6 +729,7 @@ export interface SendReactionMessageArgs {
   phoneNumberId: string
   accessToken: string
   to: string
+  recipientType?: 'individual' | 'group'
   /** Meta's message_id of the message being reacted to. */
   targetMessageId: string
   /** Single emoji, or empty string to remove an existing reaction. */
@@ -727,7 +743,14 @@ export interface SendReactionMessageArgs {
 export async function sendReactionMessage(
   args: SendReactionMessageArgs
 ): Promise<MetaSendResult> {
-  const { phoneNumberId, accessToken, to, targetMessageId, emoji } = args
+  const {
+    phoneNumberId,
+    accessToken,
+    to,
+    recipientType = 'individual',
+    targetMessageId,
+    emoji,
+  } = args
   const url = `${graphApiBase()}/${phoneNumberId}/messages`
   const response = await fetch(url, {
     method: 'POST',
@@ -737,7 +760,7 @@ export async function sendReactionMessage(
     },
     body: JSON.stringify({
       messaging_product: 'whatsapp',
-      recipient_type: 'individual',
+      recipient_type: recipientType,
       to,
       type: 'reaction',
       reaction: { message_id: targetMessageId, emoji },

@@ -17,6 +17,11 @@ import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
+import {
+  ensureGroupAndConversation,
+  handleGroupWebhookChange,
+  isGroupWebhookField,
+} from '@/lib/whatsapp/group-webhook'
 import { handleAccountUpdateChange } from '@/lib/whatsapp/account-update-webhook'
 import { trySyncWabaNumbers } from '@/lib/whatsapp/waba-number-sync'
 import {
@@ -54,6 +59,8 @@ function supabaseAdmin() {
 interface WhatsAppMessage {
   id: string
   from: string
+  /** Present on inbound WhatsApp Group messages (Meta Groups API). */
+  group_id?: string
   timestamp: string
   type: string
   text?: { body: string }
@@ -515,6 +522,23 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
         continue
       }
 
+      if (isGroupWebhookField(change.field)) {
+        const phoneNumberId = change.value?.metadata?.phone_number_id
+        const config = await resolveConfigForPhone(
+          entry.id,
+          phoneNumberId,
+          syncedWabas,
+        )
+        if (!config) continue
+        await handleGroupWebhookChange(
+          supabaseAdmin(),
+          change.field,
+          change.value as unknown as Record<string, unknown>,
+          config,
+        )
+        continue
+      }
+
       const value = change.value
       const coexistenceField =
         change.field === 'smb_message_echoes' ||
@@ -551,13 +575,30 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       }
 
       // Handle incoming messages
-      if (!value.messages || !value.contacts || !config) continue
+      if (!value.messages || !config) continue
 
       const decryptedAccessToken = decrypt(config.access_token)
 
       for (let i = 0; i < value.messages.length; i++) {
         const message = value.messages[i]
-        const contact = value.contacts[i] || value.contacts[0]
+        const contact =
+          value.contacts?.[i] ||
+          value.contacts?.[0] || {
+            profile: { name: message.from },
+            wa_id: message.from,
+          }
+
+        if (message.group_id) {
+          await processGroupMessage(
+            message,
+            contact,
+            config,
+            decryptedAccessToken,
+          )
+          continue
+        }
+
+        if (!value.contacts) continue
 
         await processMessage(
           message,
@@ -579,6 +620,150 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       }
     }
   }
+}
+
+async function processGroupMessage(
+  message: WhatsAppMessage,
+  contact: { profile?: { name?: string }; wa_id?: string },
+  config: {
+    id: string
+    account_id: string
+    user_id: string
+    mirror_inbound_media?: boolean
+  },
+  accessToken: string,
+) {
+  if (!message.group_id) return
+
+  const admin = supabaseAdmin()
+  const ensured = await ensureGroupAndConversation(
+    admin,
+    { id: config.id, account_id: config.account_id, user_id: config.user_id },
+    message.group_id,
+  )
+  if (!ensured) return
+
+  const { conversationId, groupId } = ensured
+
+  // Dedupe by Meta message_id
+  if (message.id) {
+    const known = await existingMessageIds(conversationId, [message.id])
+    if (known.has(message.id)) return
+  }
+
+  const senderWaId = message.from
+  const senderName = contact?.profile?.name || senderWaId
+
+  // Keep participant record up to date with sender display name
+  if (senderWaId) {
+    void admin.from('whatsapp_group_participants').upsert(
+      {
+        group_id: groupId,
+        account_id: config.account_id,
+        wa_id: senderWaId,
+        display_name: senderName,
+        role: 'member',
+      },
+      { onConflict: 'group_id,wa_id' },
+    )
+  }
+
+  let contentType = message.type || 'text'
+  let contentText: string | null = null
+  let mediaUrl: string | null = null
+  let mediaType: string | null = null
+
+  if (message.type === 'text') {
+    contentText = message.text?.body ?? null
+  } else if (message.type === 'image' && message.image) {
+    contentText = message.image.caption ?? null
+    mediaUrl = message.image.id
+    mediaType = message.image.mime_type
+  } else if (message.type === 'video' && message.video) {
+    contentText = message.video.caption ?? null
+    mediaUrl = message.video.id
+    mediaType = message.video.mime_type
+  } else if (message.type === 'document' && message.document) {
+    contentText = message.document.caption ?? message.document.filename ?? null
+    mediaUrl = message.document.id
+    mediaType = message.document.mime_type
+  } else if (message.type === 'audio' && message.audio) {
+    mediaUrl = message.audio.id
+    mediaType = message.audio.mime_type
+  } else if (message.type === 'sticker' && message.sticker) {
+    mediaUrl = message.sticker.id
+    mediaType = message.sticker.mime_type
+  } else if (message.type === 'location' && message.location) {
+    contentText =
+      message.location.name ||
+      message.location.address ||
+      `${message.location.latitude}, ${message.location.longitude}`
+  } else {
+    contentType = 'unsupported'
+    contentText = UNSUPPORTED_MESSAGE_LABEL
+  }
+
+  if (mediaUrl && config.mirror_inbound_media !== false) {
+    try {
+      const mediaInfo = await getMediaUrl({ mediaId: mediaUrl, accessToken })
+      if (mediaInfo?.url) {
+        const mirroredUrl = await mirrorInboundMedia({
+          storage: admin.storage,
+          accountId: config.account_id,
+          mediaId: mediaUrl,
+          downloadUrl: mediaInfo.url,
+          accessToken,
+          mimeType: mediaType ?? undefined,
+        })
+        if (mirroredUrl) {
+          mediaUrl = mirroredUrl
+        }
+      }
+    } catch (err) {
+      console.warn('[webhook] group inbound media mirror failed:', err)
+    }
+  }
+
+  const createdAt = message.timestamp
+    ? new Date(Number(message.timestamp) * 1000).toISOString()
+    : new Date().toISOString()
+
+  const { error: insertErr } = await admin.from('messages').insert({
+    conversation_id: conversationId,
+    sender_type: 'customer',
+    sender_wa_id: senderWaId,
+    sender_name: senderName,
+    content_type: contentType,
+    content_text: contentText,
+    media_url: mediaUrl,
+    media_type: mediaType,
+    message_id: message.id,
+    status: 'delivered',
+    created_at: createdAt,
+  })
+
+  if (insertErr) {
+    console.error('[webhook] failed to insert group message:', insertErr)
+    return
+  }
+
+  const preview = `${senderName}: ${contentText || `[${contentType}]`}`
+  const { data: convRow } = await admin
+    .from('conversations')
+    .select('unread_count, status')
+    .eq('id', conversationId)
+    .maybeSingle()
+
+  await admin
+    .from('conversations')
+    .update({
+      last_message_text: preview.slice(0, 200),
+      last_message_at: createdAt,
+      unread_count: ((convRow?.unread_count as number | undefined) ?? 0) + 1,
+      status: convRow?.status === 'closed' ? 'open' : (convRow?.status ?? 'open'),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', conversationId)
 }
 
 // The happy-path status ladder — pending → sent → delivered → read →
