@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import {
+  Check,
+  Copy,
   CreditCard,
   ExternalLink,
   PauseCircle,
@@ -48,6 +50,7 @@ export function ManagePaymentsSheet({
   const [paused, setPaused] = useState(billingPaused)
   const [pauseReason, setPauseReason] = useState(billingPauseReason ?? '')
   const [toggling, setToggling] = useState(false)
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     setPaused(billingPaused)
@@ -90,6 +93,17 @@ export function ManagePaymentsSheet({
     ? `https://business.facebook.com/billing_hub/accounts?business_id=${encodeURIComponent(waba.ownerBusinessId)}`
     : 'https://business.facebook.com/billing_hub/accounts'
 
+  const handleCopyBillingLink = async () => {
+    try {
+      await navigator.clipboard.writeText(metaBillingUrl)
+      setCopied(true)
+      toast.success('Billing link copied — send it to the portfolio owner')
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      toast.error('Failed to copy link')
+    }
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
@@ -114,15 +128,32 @@ export function ManagePaymentsSheet({
                 Add or update credit cards, view Meta invoices, and manage WABA billing directly in Meta Business Suite.
               </p>
             </div>
-            <a
-              href={metaBillingUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-9 w-full items-center justify-between rounded-lg border border-input bg-background px-3.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent hover:text-accent-foreground"
-            >
-              <span>Open Meta Billing &amp; Payments</span>
-              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
-            </a>
+            <div className="flex flex-col gap-2">
+              <a
+                href={metaBillingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9 w-full items-center justify-between rounded-lg border border-input bg-background px-3.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent hover:text-accent-foreground"
+              >
+                <span>Open Meta Billing &amp; Payments</span>
+                <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyBillingLink}
+                className="inline-flex h-9 w-full items-center justify-between rounded-lg border border-input bg-background px-3.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent hover:text-accent-foreground"
+              >
+                <span>{copied ? 'Copied!' : 'Copy Client Billing Link'}</span>
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-green-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                )}
+              </button>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                If the link shows &quot;content isn&apos;t available&quot;, this line&apos;s WABA belongs to a different Meta Business Portfolio — copy the link and send it to that portfolio&apos;s admin so they can update the payment method.
+              </p>
+            </div>
           </div>
 
           {/* 2. Per-line Outbound Messaging Toggle */}
