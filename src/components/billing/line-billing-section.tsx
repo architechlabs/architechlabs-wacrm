@@ -11,11 +11,13 @@ import {
 } from 'lucide-react'
 import type { BillingViewerRole, LineBillingResult } from '@/lib/billing/types'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { formatDisplayPhone } from '@/lib/whatsapp/phone-utils'
 import { UsageChart } from './usage-chart'
 import { CategoryBreakdown } from './category-breakdown'
 import { TierProgress } from './tier-progress'
+import { ManagePaymentsSheet } from './manage-payments-sheet'
 
 function lineTitle(result: LineBillingResult): string {
   const { line } = result
@@ -48,26 +50,65 @@ export function LineBillingSection({
   )
 
   const { line, waba, analytics, tiers, error } = result
+  const [manageOpen, setManageOpen] = useState(false)
+  const [billingPaused, setBillingPaused] = useState(Boolean(line.billingPaused))
+  const [billingPauseReason, setBillingPauseReason] = useState<string | null>(
+    line.billingPauseReason ?? null,
+  )
 
   return (
     <section className="flex flex-col gap-4">
       {/* Line header */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <Phone className="h-4 w-4" aria-hidden />
-        </span>
-        <div className="min-w-0">
-          <h2 className="truncate text-base font-semibold text-foreground">
-            {lineTitle(result)}
-          </h2>
-          {line.verifiedName && line.displayPhoneNumber ? (
-            <p className="truncate text-xs text-muted-foreground">{line.verifiedName}</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Phone className="h-4 w-4" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold text-foreground">
+              {lineTitle(result)}
+            </h2>
+            {line.verifiedName && line.displayPhoneNumber ? (
+              <p className="truncate text-xs text-muted-foreground">{line.verifiedName}</p>
+            ) : null}
+          </div>
+          {line.isDefault ? (
+            <Badge variant="secondary">{t('defaultBadge')}</Badge>
+          ) : null}
+          {billingPaused ? (
+            <Badge variant="destructive">Sending Paused</Badge>
           ) : null}
         </div>
-        {line.isDefault ? (
-          <Badge variant="secondary">{t('defaultBadge')}</Badge>
+
+        {isAdmin ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setManageOpen(true)}
+            className="gap-1.5"
+          >
+            <CreditCard className="h-3.5 w-3.5" aria-hidden />
+            Manage Payments
+          </Button>
         ) : null}
       </div>
+
+      {isAdmin ? (
+        <ManagePaymentsSheet
+          open={manageOpen}
+          onOpenChange={setManageOpen}
+          line={line}
+          waba={waba}
+          lineDisplayTitle={lineTitle(result)}
+          billingPaused={billingPaused}
+          billingPauseReason={billingPauseReason}
+          onBillingStatusChanged={(nextPaused, nextReason) => {
+            setBillingPaused(nextPaused)
+            setBillingPauseReason(nextReason)
+          }}
+        />
+      ) : null}
 
       {error ? (
         <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 px-5 py-4">

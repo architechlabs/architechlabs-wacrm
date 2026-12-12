@@ -429,6 +429,16 @@ export async function sendMessageToConversation(
     );
   }
 
+  if (config.billing_paused) {
+    throw new SendMessageError(
+      'billing_paused',
+      config.billing_pause_reason
+        ? `Outbound messaging is paused for this line: ${config.billing_pause_reason}`
+        : 'Outbound messaging is paused for this line due to billing. Contact your administrator.',
+      402
+    );
+  }
+
   const accessToken = decrypt(config.access_token);
 
   // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent.

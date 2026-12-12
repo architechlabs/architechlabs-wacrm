@@ -19,6 +19,8 @@ export interface WhatsAppConfigRow {
   subscribed_apps_at?: string | null
   last_registration_error?: string | null
   mirror_inbound_media?: boolean
+  billing_paused?: boolean
+  billing_pause_reason?: string | null
 }
 
 export class WhatsAppConfigLookupError extends Error {

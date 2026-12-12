@@ -15,6 +15,15 @@ type RazorpayWebhook = {
     settlement?: {
       entity?: RazorpaySettlement;
     };
+    payment_link?: {
+      entity?: {
+        id?: string;
+        status?: string;
+        notes?: {
+          whatsapp_config_id?: string;
+        };
+      };
+    };
   };
 };
 
@@ -134,6 +143,49 @@ export async function POST(request: Request) {
       throw new Error('Invalid body');
   } catch {
     return Response.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
+
+  if (
+    body.event === 'payment_link.paid' ||
+    body.event === 'payment_link.expired' ||
+    body.event === 'payment_link.cancelled' ||
+    body.event === 'payment_link.partially_paid'
+  ) {
+    const pl = body.payload?.payment_link?.entity;
+    if (typeof pl?.id === 'string' && pl.id.trim()) {
+      const nextStatus =
+        body.event === 'payment_link.paid'
+          ? 'paid'
+          : body.event === 'payment_link.partially_paid'
+            ? 'partially_paid'
+            : body.event === 'payment_link.expired'
+              ? 'expired'
+              : 'cancelled';
+
+      const admin = supabaseAdmin();
+      const { data: updatedLink } = await admin
+        .from('line_payment_links')
+        .update({
+          status: nextStatus,
+          ...(nextStatus === 'paid' ? { paid_at: new Date().toISOString() } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('razorpay_link_id', pl.id)
+        .select('whatsapp_config_id')
+        .maybeSingle();
+
+      if (nextStatus === 'paid' && updatedLink?.whatsapp_config_id) {
+        await admin
+          .from('whatsapp_config')
+          .update({
+            billing_paused: false,
+            billing_paused_at: null,
+            billing_pause_reason: null,
+          })
+          .eq('id', updatedLink.whatsapp_config_id);
+      }
+    }
+    return Response.json({ status: 'ok' }, { status: 200 });
   }
 
   if (body.event !== 'settlement.processed') {

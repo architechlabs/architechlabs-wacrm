@@ -18,6 +18,25 @@ export interface BillingLineInfo {
   verifiedName: string | null
   isDefault: boolean
   status: string
+  billingPaused?: boolean
+  billingPauseReason?: string | null
+}
+
+export interface LinePaymentLink {
+  id: string
+  account_id: string
+  whatsapp_config_id: string
+  razorpay_link_id: string
+  short_url: string
+  amount_paise: number
+  currency: string
+  description: string | null
+  customer_name: string | null
+  customer_phone: string | null
+  customer_email: string | null
+  status: 'created' | 'paid' | 'partially_paid' | 'expired' | 'cancelled'
+  paid_at: string | null
+  created_at: string
 }
 
 /**

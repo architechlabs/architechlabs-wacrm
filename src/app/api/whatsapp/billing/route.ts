@@ -40,6 +40,8 @@ interface ConfigRow {
   verified_name: string | null;
   is_default: boolean;
   status: string;
+  billing_paused?: boolean;
+  billing_pause_reason?: string | null;
 }
 
 /** Promise wrapper whose rejection is always handled, so a promise can
@@ -83,6 +85,8 @@ async function loadLineBilling(
     verifiedName: row.verified_name,
     isDefault: row.is_default,
     status: row.status,
+    billingPaused: Boolean(row.billing_paused),
+    billingPauseReason: row.billing_pause_reason ?? null,
   };
 
   if (!row.waba_id) {
@@ -313,7 +317,7 @@ export async function GET(request: Request) {
     const { data: rows, error: configError } = await supabase
       .from('whatsapp_config')
       .select(
-        'id, phone_number_id, waba_id, access_token, display_phone_number, verified_name, is_default, status',
+        'id, phone_number_id, waba_id, access_token, display_phone_number, verified_name, is_default, status, billing_paused, billing_pause_reason',
       )
       .eq('account_id', access.account!.id)
       .order('is_default', { ascending: false });
