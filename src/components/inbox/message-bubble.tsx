@@ -311,6 +311,11 @@ export function MessageBubble({
             : "rounded-bl-md bg-muted text-foreground",
         )}
       >
+        {!isAgent && (message.sender_name || message.sender_wa_id) && (
+          <div className="mb-0.5 text-[11px] font-semibold text-primary">
+            {message.sender_name || message.sender_wa_id}
+          </div>
+        )}
         {reply && (
           <ReplyQuote
             authorLabel={reply.authorLabel}
