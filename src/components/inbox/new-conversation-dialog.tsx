@@ -90,7 +90,6 @@ export function NewConversationDialog({
       const { data, error } = await supabase
         .from('contacts')
         .select('id, user_id, account_id, phone, name, created_at, updated_at')
-        .eq('whatsapp_config_id', whatsappConfigId ?? '')
         .order('name', { ascending: true });
       if (cancelled) return;
       if (error) {

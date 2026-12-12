@@ -181,7 +181,7 @@ export default function ContactsPage() {
         p_search: term || null,
         p_limit: PAGE_SIZE,
         p_offset: from,
-        p_whatsapp_config_id: whatsappConfigId,
+        p_whatsapp_config_id: null,
       });
       if (seq !== fetchSeq.current) return; // superseded by a newer fetch
       if (error) {
@@ -196,7 +196,6 @@ export default function ContactsPage() {
       let query = supabase
         .from('contacts')
         .select('*', { count: 'exact' })
-        .eq('whatsapp_config_id', whatsappConfigId)
         .order('created_at', { ascending: false })
         .range(from, to);
 

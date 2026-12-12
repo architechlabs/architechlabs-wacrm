@@ -71,7 +71,7 @@ export function ContactDetailView({
 
   const [contact, setContact] = useState<Contact | null>(null);
   const targetWhatsappConfigId =
-    contact?.whatsapp_config_id ?? selectedWhatsappConfigId ?? null;
+    selectedWhatsappConfigId ?? contact?.whatsapp_config_id ?? null;
   const activeLineWabaId = useMemo(
     () =>
       whatsappNumbers.find((n) => n.id === targetWhatsappConfigId)?.waba_id ??
