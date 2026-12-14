@@ -32,6 +32,7 @@ import {
   PanelRightClose,
   FileDown,
   Loader2,
+  Phone,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useTranslations } from "next-intl";
@@ -59,6 +60,8 @@ import {
   type TemplateSendOptions,
 } from "./template-picker";
 import { AiThreadBanner } from "./ai-thread-banner";
+import { ActiveCallBar } from "./active-call-bar";
+import { useVoiceCall } from "@/hooks/use-voice-call";
 import { buildReplyPreview } from "./reply-quote";
 import { renderTemplateBody } from "@/lib/whatsapp/template-body";
 import { downloadChatExport } from "@/lib/inbox/download-export";
@@ -187,8 +190,9 @@ export function MessageThread({
   const { user } = useAuth();
   const canManageInbox = usePermission("inbox.manage");
   const canAssignInbox = usePermission("inbox.assign");
+  const canSendMessages = usePermission("inbox.send");
   const { getPresence, getRow, now } = usePresence();
-  const { numbers: whatsappNumbers } = useWhatsAppNumber();
+  const { numbers: whatsappNumbers, selectedId: whatsappConfigId } = useWhatsAppNumber();
   // Templates are per-WABA on Meta's side: the picker may only offer what
   // the thread's own line can actually send.
   const threadWabaId = useMemo(() => {
@@ -230,6 +234,15 @@ export function MessageThread({
   // Per-conversation chat export — downloads this thread's full message
   // history as a .zip through the same endpoint as the line-wide export.
   const [exportingChat, setExportingChat] = useState(false);
+  const {
+    activeCall,
+    muted: callMuted,
+    elapsedSeconds: callElapsedSeconds,
+    startCall,
+    endCall,
+    toggleMute,
+    dismissCall,
+  } = useVoiceCall();
   const handleExportChat = useCallback(async () => {
     if (!conversation || exportingChat) return;
     setExportingChat(true);
@@ -1013,6 +1026,32 @@ export function MessageThread({
         </div>
 
         <div className="flex items-center gap-2">
+          {canSendMessages && !conversation.group_id && contact.phone && (
+            <button
+              type="button"
+              onClick={() =>
+                startCall({
+                  conversationId: conversation.id,
+                  whatsappConfigId: whatsappConfigId ?? conversation.whatsapp_config_id,
+                  contactName: displayName,
+                  toNumber: contact.phone,
+                })
+              }
+              disabled={
+                Boolean(
+                  activeCall &&
+                    activeCall.state !== "ended" &&
+                    activeCall.state !== "rejected" &&
+                    activeCall.state !== "cancelled"
+                )
+              }
+              aria-label="Start WhatsApp voice call"
+              title="Start WhatsApp voice call"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <Phone className="h-3.5 w-3.5" />
+            </button>
+          )}
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
               smaller laptops; this lets agents reclaim it when they just
@@ -1265,6 +1304,17 @@ export function MessageThread({
           </div>
         )}
       </div>
+
+      {activeCall && (
+        <ActiveCallBar
+          call={activeCall}
+          muted={callMuted}
+          elapsedSeconds={callElapsedSeconds}
+          onToggleMute={toggleMute}
+          onEndCall={endCall}
+          onDismiss={dismissCall}
+        />
+      )}
 
       {/* AI auto-reply banner — take over an active bot, or resume it
           after a handoff. Renders nothing unless the account has

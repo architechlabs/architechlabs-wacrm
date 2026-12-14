@@ -26,6 +26,14 @@
     ],
     "consumers": [{ "queue": "architech-broadcasts", "max_batch_size": 1, "max_batch_timeout": 1 }]
   },
+  "durable_objects": {
+    "bindings": [
+      { "name": "CALL_AUDIO_ROOM", "class_name": "CallAudioRoom" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1_call_audio_room", "new_sqlite_classes": ["CallAudioRoom"] }
+  ],
   "triggers": { "crons": ["*/2 * * * *"] },
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],

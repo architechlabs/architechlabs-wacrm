@@ -1,0 +1,122 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  resolveMediaSourceForNumber,
+  startWhatsAppCall,
+  toE164,
+  SimsonApiError,
+} from './client';
+
+describe('simson client', () => {
+  const origEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env.SIMSON_API_TOKEN = 'sdv1_test_token';
+    process.env.SIMSON_API_BASE_URL = 'https://api-simson.example.test';
+  });
+
+  afterEach(() => {
+    process.env = { ...origEnv };
+    vi.restoreAllMocks();
+  });
+
+  it('normalizes phone numbers to E.164', () => {
+    expect(toE164('+91 99710-44710')).toBe('+919971044710');
+    expect(toE164('917428996006')).toBe('+917428996006');
+    expect(() => toE164('0123')).toThrow(SimsonApiError);
+  });
+
+  it('resolves media_source for an approved WhatsApp sender', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              from: '+917428996006',
+              route_ids: ['r-1'],
+              requires_route: false,
+              sources: [
+                {
+                  route_id: 'r-1',
+                  extension: '1002',
+                  phone_source: '11111111-1111-4111-8111-111111111111',
+                  media_source: 'media:22222222-2222-4222-8222-222222222222',
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const res = await resolveMediaSourceForNumber('917428996006');
+    expect(res).toEqual({
+      from: '+917428996006',
+      mediaSource: 'media:22222222-2222-4222-8222-222222222222',
+      routeId: 'r-1',
+    });
+  });
+
+  it('throws media_source_unavailable when sender lacks outbound audio route', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              from: '+917428996006',
+              route_ids: ['r-1'],
+              requires_route: false,
+              sources: [
+                {
+                  route_id: 'r-1',
+                  extension: '1002',
+                  phone_source: '11111111-1111-4111-8111-111111111111',
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    await expect(resolveMediaSourceForNumber('+917428996006')).rejects.toMatchObject({
+      code: 'media_source_unavailable',
+      status: 403,
+    });
+  });
+
+  it('sends Idempotency-Key and media source on startWhatsAppCall', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: 'run-uuid',
+          route_id: 'r-1',
+          call_id: 'c-1',
+          state: 'queued',
+          created_at: '2026-12-14T00:00:00Z',
+        }),
+        { status: 202 },
+      ),
+    );
+
+    const run = await startWhatsAppCall({
+      runId: 'run-uuid',
+      from: '+917428996006',
+      to: '+919971044710',
+      mediaSource: 'media:22222222-2222-4222-8222-222222222222',
+    });
+
+    expect(run.state).toBe('queued');
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe('https://api-simson.example.test/v1/developer/whatsapp/calls');
+    const headers = init?.headers as Headers;
+    expect(headers.get('Idempotency-Key')).toBe('run-uuid');
+    expect(headers.get('Authorization')).toBe('Bearer sdv1_test_token');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      from: '+917428996006',
+      to: '+919971044710',
+      source: 'media:22222222-2222-4222-8222-222222222222',
+    });
+  });
+});

@@ -1,5 +1,263 @@
 import { relations } from "drizzle-orm/relations";
-import { accounts, conversation_sticky_routes, contacts, conversations, broadcasts, messages, usersInAuth, whatsapp_config, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, waba_onboarding_requests, profiles, instagram_contacts, instagram_conversations, instagram_messages, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides } from "./schema";
+import { accounts, conversations, contacts, whatsapp_groups, usersInAuth, whatsapp_config, messages, broadcasts, conversation_sticky_routes, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, waba_onboarding_requests, profiles, instagram_contacts, instagram_conversations, instagram_messages, whatsapp_group_participants, whatsapp_group_join_requests, line_payment_links, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, voice_calls, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides } from "./schema";
+
+export const conversationsRelations = relations(conversations, ({one, many}) => ({
+	account: one(accounts, {
+		fields: [conversations.account_id],
+		references: [accounts.id]
+	}),
+	contact: one(contacts, {
+		fields: [conversations.contact_id],
+		references: [contacts.id]
+	}),
+	whatsapp_group: one(whatsapp_groups, {
+		fields: [conversations.group_id],
+		references: [whatsapp_groups.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [conversations.user_id],
+		references: [usersInAuth.id]
+	}),
+	whatsapp_config: one(whatsapp_config, {
+		fields: [conversations.whatsapp_config_id],
+		references: [whatsapp_config.id]
+	}),
+	messages: many(messages),
+	conversation_sticky_routes: many(conversation_sticky_routes),
+	flow_runs: many(flow_runs),
+	notifications: many(notifications),
+	message_reactions: many(message_reactions),
+	voice_calls: many(voice_calls),
+	ai_usage_logs: many(ai_usage_log),
+	deals: many(deals),
+}));
+
+export const accountsRelations = relations(accounts, ({one, many}) => ({
+	conversations: many(conversations),
+	messages: many(messages),
+	conversation_sticky_routes: many(conversation_sticky_routes),
+	instagram_medias: many(instagram_media),
+	instagram_comments: many(instagram_comments),
+	message_templates: many(message_templates),
+	ai_configs: many(ai_configs),
+	automation_pending_executions: many(automation_pending_executions),
+	flow_runs: many(flow_runs),
+	waba_onboarding_requests: many(waba_onboarding_requests),
+	profiles: many(profiles),
+	instagram_configs: many(instagram_config),
+	instagram_contacts: many(instagram_contacts),
+	instagram_conversations: many(instagram_conversations),
+	instagram_messages: many(instagram_messages),
+	whatsapp_groups: many(whatsapp_groups),
+	whatsapp_group_participants: many(whatsapp_group_participants),
+	whatsapp_group_join_requests: many(whatsapp_group_join_requests),
+	line_payment_links: many(line_payment_links),
+	flows: many(flows),
+	automation_logs: many(automation_logs),
+	api_keys: many(api_keys),
+	member_presences: many(member_presence),
+	notifications: many(notifications),
+	webhook_endpoints: many(webhook_endpoints),
+	voice_calls: many(voice_calls),
+	tags: many(tags),
+	custom_fields: many(custom_fields),
+	pipelines: many(pipelines),
+	ai_knowledge_documents: many(ai_knowledge_documents),
+	ai_knowledge_chunks: many(ai_knowledge_chunks),
+	ai_usage_logs: many(ai_usage_log),
+	contacts: many(contacts),
+	contact_notes: many(contact_notes),
+	deals: many(deals),
+	broadcasts: many(broadcasts),
+	automations: many(automations),
+	usersInAuth: one(usersInAuth, {
+		fields: [accounts.owner_user_id],
+		references: [usersInAuth.id]
+	}),
+	quick_replies: many(quick_replies),
+	organization_roles: many(organization_roles),
+	audit_logs: many(audit_log),
+	whatsapp_configs: many(whatsapp_config),
+	platform_org_sessions: many(platform_org_session),
+	account_invitations: many(account_invitations),
+	account_members: many(account_members),
+}));
+
+export const contactsRelations = relations(contacts, ({one, many}) => ({
+	conversations: many(conversations),
+	conversation_sticky_routes: many(conversation_sticky_routes),
+	automation_pending_executions: many(automation_pending_executions),
+	flow_runs: many(flow_runs),
+	whatsapp_group_participants: many(whatsapp_group_participants),
+	automation_logs: many(automation_logs),
+	notifications: many(notifications),
+	voice_calls: many(voice_calls),
+	account: one(accounts, {
+		fields: [contacts.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [contacts.user_id],
+		references: [usersInAuth.id]
+	}),
+	whatsapp_config: one(whatsapp_config, {
+		fields: [contacts.whatsapp_config_id],
+		references: [whatsapp_config.id]
+	}),
+	contact_notes: many(contact_notes),
+	contact_tags: many(contact_tags),
+	contact_custom_values: many(contact_custom_values),
+	deals: many(deals),
+	broadcast_recipients: many(broadcast_recipients),
+}));
+
+export const whatsapp_groupsRelations = relations(whatsapp_groups, ({one, many}) => ({
+	conversations: many(conversations),
+	account: one(accounts, {
+		fields: [whatsapp_groups.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [whatsapp_groups.created_by_user_id],
+		references: [usersInAuth.id]
+	}),
+	whatsapp_config: one(whatsapp_config, {
+		fields: [whatsapp_groups.whatsapp_config_id],
+		references: [whatsapp_config.id]
+	}),
+	whatsapp_group_participants: many(whatsapp_group_participants),
+	whatsapp_group_join_requests: many(whatsapp_group_join_requests),
+}));
+
+export const usersInAuthRelations = relations(usersInAuth, ({many}) => ({
+	conversations: many(conversations),
+	messages: many(messages),
+	conversation_sticky_routes: many(conversation_sticky_routes),
+	message_templates: many(message_templates),
+	ai_configs_created_by: many(ai_configs, {
+		relationName: "ai_configs_created_by_usersInAuth_id"
+	}),
+	ai_configs_handoff_agent_id: many(ai_configs, {
+		relationName: "ai_configs_handoff_agent_id_usersInAuth_id"
+	}),
+	automation_pending_executions: many(automation_pending_executions),
+	flow_runs: many(flow_runs),
+	waba_onboarding_requests: many(waba_onboarding_requests),
+	profiles: many(profiles),
+	instagram_configs: many(instagram_config),
+	instagram_conversations: many(instagram_conversations),
+	instagram_messages: many(instagram_messages),
+	whatsapp_groups: many(whatsapp_groups),
+	line_payment_links: many(line_payment_links),
+	flows: many(flows),
+	automation_logs: many(automation_logs),
+	api_keys: many(api_keys),
+	member_presences: many(member_presence),
+	notifications_actor_user_id: many(notifications, {
+		relationName: "notifications_actor_user_id_usersInAuth_id"
+	}),
+	notifications_user_id: many(notifications, {
+		relationName: "notifications_user_id_usersInAuth_id"
+	}),
+	webhook_endpoints: many(webhook_endpoints),
+	voice_calls: many(voice_calls),
+	platform_owners: many(platform_owner),
+	tags: many(tags),
+	custom_fields: many(custom_fields),
+	pipelines: many(pipelines),
+	ai_knowledge_documents: many(ai_knowledge_documents),
+	contacts: many(contacts),
+	contact_notes: many(contact_notes),
+	deals: many(deals),
+	broadcasts: many(broadcasts),
+	automations: many(automations),
+	accounts: many(accounts),
+	quick_replies: many(quick_replies),
+	organization_roles: many(organization_roles),
+	whatsapp_configs: many(whatsapp_config),
+	platform_org_sessions: many(platform_org_session),
+	account_invitations_accepted_by_user_id: many(account_invitations, {
+		relationName: "account_invitations_accepted_by_user_id_usersInAuth_id"
+	}),
+	account_invitations_created_by_user_id: many(account_invitations, {
+		relationName: "account_invitations_created_by_user_id_usersInAuth_id"
+	}),
+	account_members_invited_by: many(account_members, {
+		relationName: "account_members_invited_by_usersInAuth_id"
+	}),
+	account_members_user_id: many(account_members, {
+		relationName: "account_members_user_id_usersInAuth_id"
+	}),
+}));
+
+export const whatsapp_configRelations = relations(whatsapp_config, ({one, many}) => ({
+	conversations: many(conversations),
+	conversation_sticky_routes: many(conversation_sticky_routes),
+	message_templates: many(message_templates),
+	whatsapp_groups: many(whatsapp_groups),
+	line_payment_links: many(line_payment_links),
+	voice_calls: many(voice_calls),
+	contacts: many(contacts),
+	broadcasts: many(broadcasts),
+	account: one(accounts, {
+		fields: [whatsapp_config.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [whatsapp_config.user_id],
+		references: [usersInAuth.id]
+	}),
+	member_line_grants: many(member_line_grants),
+	invitation_line_grants: many(invitation_line_grants),
+}));
+
+export const messagesRelations = relations(messages, ({one, many}) => ({
+	account: one(accounts, {
+		fields: [messages.admin_document_account_id],
+		references: [accounts.id]
+	}),
+	broadcast: one(broadcasts, {
+		fields: [messages.broadcast_id],
+		references: [broadcasts.id]
+	}),
+	conversation: one(conversations, {
+		fields: [messages.conversation_id],
+		references: [conversations.id]
+	}),
+	message: one(messages, {
+		fields: [messages.reply_to_message_id],
+		references: [messages.id],
+		relationName: "messages_reply_to_message_id_messages_id"
+	}),
+	messages: many(messages, {
+		relationName: "messages_reply_to_message_id_messages_id"
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [messages.sent_by_user_id],
+		references: [usersInAuth.id]
+	}),
+	conversation_sticky_routes: many(conversation_sticky_routes),
+	flow_runs: many(flow_runs),
+	message_reactions: many(message_reactions),
+}));
+
+export const broadcastsRelations = relations(broadcasts, ({one, many}) => ({
+	messages: many(messages),
+	conversation_sticky_routes: many(conversation_sticky_routes),
+	account: one(accounts, {
+		fields: [broadcasts.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [broadcasts.user_id],
+		references: [usersInAuth.id]
+	}),
+	whatsapp_config: one(whatsapp_config, {
+		fields: [broadcasts.whatsapp_config_id],
+		references: [whatsapp_config.id]
+	}),
+	broadcast_recipients: many(broadcast_recipients),
+}));
 
 export const conversation_sticky_routesRelations = relations(conversation_sticky_routes, ({one}) => ({
 	account: one(accounts, {
@@ -30,228 +288,6 @@ export const conversation_sticky_routesRelations = relations(conversation_sticky
 		fields: [conversation_sticky_routes.whatsapp_config_id],
 		references: [whatsapp_config.id]
 	}),
-}));
-
-export const accountsRelations = relations(accounts, ({one, many}) => ({
-	conversation_sticky_routes: many(conversation_sticky_routes),
-	conversations: many(conversations),
-	messages: many(messages),
-	instagram_medias: many(instagram_media),
-	instagram_comments: many(instagram_comments),
-	message_templates: many(message_templates),
-	ai_configs: many(ai_configs),
-	automation_pending_executions: many(automation_pending_executions),
-	flow_runs: many(flow_runs),
-	waba_onboarding_requests: many(waba_onboarding_requests),
-	profiles: many(profiles),
-	instagram_configs: many(instagram_config),
-	instagram_contacts: many(instagram_contacts),
-	instagram_conversations: many(instagram_conversations),
-	instagram_messages: many(instagram_messages),
-	flows: many(flows),
-	automation_logs: many(automation_logs),
-	api_keys: many(api_keys),
-	member_presences: many(member_presence),
-	notifications: many(notifications),
-	webhook_endpoints: many(webhook_endpoints),
-	tags: many(tags),
-	custom_fields: many(custom_fields),
-	pipelines: many(pipelines),
-	ai_knowledge_documents: many(ai_knowledge_documents),
-	ai_knowledge_chunks: many(ai_knowledge_chunks),
-	ai_usage_logs: many(ai_usage_log),
-	contacts: many(contacts),
-	contact_notes: many(contact_notes),
-	deals: many(deals),
-	broadcasts: many(broadcasts),
-	automations: many(automations),
-	usersInAuth: one(usersInAuth, {
-		fields: [accounts.owner_user_id],
-		references: [usersInAuth.id]
-	}),
-	quick_replies: many(quick_replies),
-	organization_roles: many(organization_roles),
-	audit_logs: many(audit_log),
-	platform_org_sessions: many(platform_org_session),
-	whatsapp_configs: many(whatsapp_config),
-	account_invitations: many(account_invitations),
-	account_members: many(account_members),
-}));
-
-export const contactsRelations = relations(contacts, ({one, many}) => ({
-	conversation_sticky_routes: many(conversation_sticky_routes),
-	conversations: many(conversations),
-	automation_pending_executions: many(automation_pending_executions),
-	flow_runs: many(flow_runs),
-	automation_logs: many(automation_logs),
-	notifications: many(notifications),
-	account: one(accounts, {
-		fields: [contacts.account_id],
-		references: [accounts.id]
-	}),
-	usersInAuth: one(usersInAuth, {
-		fields: [contacts.user_id],
-		references: [usersInAuth.id]
-	}),
-	whatsapp_config: one(whatsapp_config, {
-		fields: [contacts.whatsapp_config_id],
-		references: [whatsapp_config.id]
-	}),
-	contact_notes: many(contact_notes),
-	contact_tags: many(contact_tags),
-	contact_custom_values: many(contact_custom_values),
-	deals: many(deals),
-	broadcast_recipients: many(broadcast_recipients),
-}));
-
-export const conversationsRelations = relations(conversations, ({one, many}) => ({
-	conversation_sticky_routes: many(conversation_sticky_routes),
-	account: one(accounts, {
-		fields: [conversations.account_id],
-		references: [accounts.id]
-	}),
-	contact: one(contacts, {
-		fields: [conversations.contact_id],
-		references: [contacts.id]
-	}),
-	usersInAuth: one(usersInAuth, {
-		fields: [conversations.user_id],
-		references: [usersInAuth.id]
-	}),
-	whatsapp_config: one(whatsapp_config, {
-		fields: [conversations.whatsapp_config_id],
-		references: [whatsapp_config.id]
-	}),
-	messages: many(messages),
-	flow_runs: many(flow_runs),
-	notifications: many(notifications),
-	message_reactions: many(message_reactions),
-	ai_usage_logs: many(ai_usage_log),
-	deals: many(deals),
-}));
-
-export const broadcastsRelations = relations(broadcasts, ({one, many}) => ({
-	conversation_sticky_routes: many(conversation_sticky_routes),
-	messages: many(messages),
-	account: one(accounts, {
-		fields: [broadcasts.account_id],
-		references: [accounts.id]
-	}),
-	usersInAuth: one(usersInAuth, {
-		fields: [broadcasts.user_id],
-		references: [usersInAuth.id]
-	}),
-	whatsapp_config: one(whatsapp_config, {
-		fields: [broadcasts.whatsapp_config_id],
-		references: [whatsapp_config.id]
-	}),
-	broadcast_recipients: many(broadcast_recipients),
-}));
-
-export const messagesRelations = relations(messages, ({one, many}) => ({
-	conversation_sticky_routes: many(conversation_sticky_routes),
-	account: one(accounts, {
-		fields: [messages.admin_document_account_id],
-		references: [accounts.id]
-	}),
-	broadcast: one(broadcasts, {
-		fields: [messages.broadcast_id],
-		references: [broadcasts.id]
-	}),
-	conversation: one(conversations, {
-		fields: [messages.conversation_id],
-		references: [conversations.id]
-	}),
-	message: one(messages, {
-		fields: [messages.reply_to_message_id],
-		references: [messages.id],
-		relationName: "messages_reply_to_message_id_messages_id"
-	}),
-	messages: many(messages, {
-		relationName: "messages_reply_to_message_id_messages_id"
-	}),
-	usersInAuth: one(usersInAuth, {
-		fields: [messages.sent_by_user_id],
-		references: [usersInAuth.id]
-	}),
-	flow_runs: many(flow_runs),
-	message_reactions: many(message_reactions),
-}));
-
-export const usersInAuthRelations = relations(usersInAuth, ({many}) => ({
-	conversation_sticky_routes: many(conversation_sticky_routes),
-	conversations: many(conversations),
-	messages: many(messages),
-	message_templates: many(message_templates),
-	ai_configs_created_by: many(ai_configs, {
-		relationName: "ai_configs_created_by_usersInAuth_id"
-	}),
-	ai_configs_handoff_agent_id: many(ai_configs, {
-		relationName: "ai_configs_handoff_agent_id_usersInAuth_id"
-	}),
-	automation_pending_executions: many(automation_pending_executions),
-	flow_runs: many(flow_runs),
-	waba_onboarding_requests: many(waba_onboarding_requests),
-	profiles: many(profiles),
-	instagram_configs: many(instagram_config),
-	instagram_conversations: many(instagram_conversations),
-	instagram_messages: many(instagram_messages),
-	flows: many(flows),
-	automation_logs: many(automation_logs),
-	api_keys: many(api_keys),
-	member_presences: many(member_presence),
-	notifications_actor_user_id: many(notifications, {
-		relationName: "notifications_actor_user_id_usersInAuth_id"
-	}),
-	notifications_user_id: many(notifications, {
-		relationName: "notifications_user_id_usersInAuth_id"
-	}),
-	webhook_endpoints: many(webhook_endpoints),
-	platform_owners: many(platform_owner),
-	tags: many(tags),
-	custom_fields: many(custom_fields),
-	pipelines: many(pipelines),
-	ai_knowledge_documents: many(ai_knowledge_documents),
-	contacts: many(contacts),
-	contact_notes: many(contact_notes),
-	deals: many(deals),
-	broadcasts: many(broadcasts),
-	automations: many(automations),
-	accounts: many(accounts),
-	quick_replies: many(quick_replies),
-	organization_roles: many(organization_roles),
-	platform_org_sessions: many(platform_org_session),
-	whatsapp_configs: many(whatsapp_config),
-	account_invitations_accepted_by_user_id: many(account_invitations, {
-		relationName: "account_invitations_accepted_by_user_id_usersInAuth_id"
-	}),
-	account_invitations_created_by_user_id: many(account_invitations, {
-		relationName: "account_invitations_created_by_user_id_usersInAuth_id"
-	}),
-	account_members_invited_by: many(account_members, {
-		relationName: "account_members_invited_by_usersInAuth_id"
-	}),
-	account_members_user_id: many(account_members, {
-		relationName: "account_members_user_id_usersInAuth_id"
-	}),
-}));
-
-export const whatsapp_configRelations = relations(whatsapp_config, ({one, many}) => ({
-	conversation_sticky_routes: many(conversation_sticky_routes),
-	conversations: many(conversations),
-	message_templates: many(message_templates),
-	contacts: many(contacts),
-	broadcasts: many(broadcasts),
-	account: one(accounts, {
-		fields: [whatsapp_config.account_id],
-		references: [accounts.id]
-	}),
-	usersInAuth: one(usersInAuth, {
-		fields: [whatsapp_config.user_id],
-		references: [usersInAuth.id]
-	}),
-	member_line_grants: many(member_line_grants),
-	invitation_line_grants: many(invitation_line_grants),
 }));
 
 export const instagram_mediaRelations = relations(instagram_media, ({one, many}) => ({
@@ -518,6 +554,47 @@ export const instagram_messagesRelations = relations(instagram_messages, ({one})
 	}),
 }));
 
+export const whatsapp_group_participantsRelations = relations(whatsapp_group_participants, ({one}) => ({
+	account: one(accounts, {
+		fields: [whatsapp_group_participants.account_id],
+		references: [accounts.id]
+	}),
+	contact: one(contacts, {
+		fields: [whatsapp_group_participants.contact_id],
+		references: [contacts.id]
+	}),
+	whatsapp_group: one(whatsapp_groups, {
+		fields: [whatsapp_group_participants.group_id],
+		references: [whatsapp_groups.id]
+	}),
+}));
+
+export const whatsapp_group_join_requestsRelations = relations(whatsapp_group_join_requests, ({one}) => ({
+	account: one(accounts, {
+		fields: [whatsapp_group_join_requests.account_id],
+		references: [accounts.id]
+	}),
+	whatsapp_group: one(whatsapp_groups, {
+		fields: [whatsapp_group_join_requests.group_id],
+		references: [whatsapp_groups.id]
+	}),
+}));
+
+export const line_payment_linksRelations = relations(line_payment_links, ({one}) => ({
+	account: one(accounts, {
+		fields: [line_payment_links.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [line_payment_links.created_by_user_id],
+		references: [usersInAuth.id]
+	}),
+	whatsapp_config: one(whatsapp_config, {
+		fields: [line_payment_links.whatsapp_config_id],
+		references: [whatsapp_config.id]
+	}),
+}));
+
 export const flow_nodesRelations = relations(flow_nodes, ({one}) => ({
 	flow: one(flows, {
 		fields: [flow_nodes.flow_id],
@@ -591,6 +668,29 @@ export const message_reactionsRelations = relations(message_reactions, ({one}) =
 	message: one(messages, {
 		fields: [message_reactions.message_id],
 		references: [messages.id]
+	}),
+}));
+
+export const voice_callsRelations = relations(voice_calls, ({one}) => ({
+	account: one(accounts, {
+		fields: [voice_calls.account_id],
+		references: [accounts.id]
+	}),
+	contact: one(contacts, {
+		fields: [voice_calls.contact_id],
+		references: [contacts.id]
+	}),
+	conversation: one(conversations, {
+		fields: [voice_calls.conversation_id],
+		references: [conversations.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [voice_calls.initiated_by_user_id],
+		references: [usersInAuth.id]
+	}),
+	whatsapp_config: one(whatsapp_config, {
+		fields: [voice_calls.whatsapp_config_id],
+		references: [whatsapp_config.id]
 	}),
 }));
 

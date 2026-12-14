@@ -1,4 +1,4 @@
-import { pgTable, uniqueIndex, index, foreignKey, pgPolicy, check, uuid, text, timestamp, integer, boolean, jsonb, unique, vector, numeric, date, primaryKey, pgEnum } from "drizzle-orm/pg-core"
+import { pgTable, index, uniqueIndex, foreignKey, pgPolicy, check, uuid, text, timestamp, integer, boolean, jsonb, unique, vector, numeric, date, primaryKey, pgEnum } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
 import { authUsers as users } from "drizzle-orm/supabase"
 export { users as usersInAuth }
@@ -6,6 +6,145 @@ import { tsvector } from "../lib/db/custom-types"
 
 export const account_role_enum = pgEnum("account_role_enum", ['owner', 'admin', 'agent', 'viewer'])
 
+
+export const conversations = pgTable("conversations", {
+	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
+	user_id: uuid().notNull(),
+	contact_id: uuid(),
+	status: text().default('open').notNull(),
+	assigned_agent_id: uuid(),
+	last_message_text: text(),
+	last_message_at: timestamp({ withTimezone: true, mode: 'string' }),
+	unread_count: integer().default(0),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
+	account_id: uuid().notNull(),
+	ai_autoreply_disabled: boolean().default(false).notNull(),
+	ai_reply_count: integer().default(0).notNull(),
+	ai_handoff_summary: text(),
+	whatsapp_config_id: uuid(),
+	group_id: uuid(),
+}, (table) => [
+	index("idx_conversations_account").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
+	uniqueIndex("idx_conversations_account_contact_unassigned").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.contact_id.asc().nullsLast().op("uuid_ops")).where(sql`(whatsapp_config_id IS NULL)`),
+	uniqueIndex("idx_conversations_account_line_contact").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.whatsapp_config_id.asc().nullsLast().op("uuid_ops"), table.contact_id.asc().nullsLast().op("uuid_ops")).where(sql`(whatsapp_config_id IS NOT NULL)`),
+	index("idx_conversations_account_recency").using("btree", table.account_id.asc().nullsLast().op("timestamptz_ops"), table.last_message_at.desc().nullsLast().op("timestamptz_ops"), table.id.desc().nullsFirst().op("uuid_ops")),
+	index("idx_conversations_contact_id").using("btree", table.contact_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_conversations_group_id").using("btree", table.group_id.asc().nullsLast().op("uuid_ops")).where(sql`(group_id IS NOT NULL)`),
+	uniqueIndex("idx_conversations_unique_group").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.whatsapp_config_id.asc().nullsLast().op("uuid_ops"), table.group_id.asc().nullsLast().op("uuid_ops")).where(sql`(group_id IS NOT NULL)`),
+	index("idx_conversations_user_id").using("btree", table.user_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_conversations_whatsapp_config").using("btree", table.whatsapp_config_id.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "conversations_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.contact_id],
+			foreignColumns: [contacts.id],
+			name: "conversations_contact_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.group_id],
+			foreignColumns: [whatsapp_groups.id],
+			name: "conversations_group_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.user_id],
+			foreignColumns: [users.id],
+			name: "conversations_user_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.whatsapp_config_id],
+			foreignColumns: [whatsapp_config.id],
+			name: "conversations_whatsapp_config_id_fkey"
+		}).onDelete("restrict"),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`(has_permission(account_id, 'inbox.manage'::text) AND can_access_line(account_id, whatsapp_config_id))` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("conversations_contact_or_group_xor", sql`(contact_id IS NOT NULL) <> (group_id IS NOT NULL)`),
+	check("conversations_status_check", sql`status = ANY (ARRAY['open'::text, 'pending'::text, 'closed'::text])`),
+]);
+
+export const messages = pgTable("messages", {
+	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
+	conversation_id: uuid().notNull(),
+	sender_type: text().notNull(),
+	sender_id: uuid(),
+	content_type: text().default('text').notNull(),
+	content_text: text(),
+	media_url: text(),
+	template_name: text(),
+	message_id: text(),
+	status: text().default('sent').notNull(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
+	reply_to_message_id: uuid(),
+	interactive_reply_id: text(),
+	ai_generated: boolean().default(false).notNull(),
+	interactive_payload: jsonb(),
+	media_type: text(),
+	client_request_id: uuid(),
+	failure_code: integer(),
+	failure_reason: text(),
+	admin_document_account_id: uuid(),
+	admin_document_key: text(),
+	admin_document_fingerprint: text(),
+	admin_document_metadata: jsonb(),
+	admin_document_state: text(),
+	admin_document_media_id: text(),
+	admin_document_claim_id: uuid(),
+	broadcast_id: uuid(),
+	sent_by_user_id: uuid(),
+	sender_wa_id: text(),
+	sender_name: text(),
+}, (table) => [
+	uniqueIndex("idx_messages_admin_document_key").using("btree", table.admin_document_account_id.asc().nullsLast().op("text_ops"), table.admin_document_key.asc().nullsLast().op("uuid_ops")).where(sql`(admin_document_key IS NOT NULL)`),
+	index("idx_messages_broadcast_id").using("btree", table.broadcast_id.asc().nullsLast().op("uuid_ops")).where(sql`(broadcast_id IS NOT NULL)`),
+	index("idx_messages_conversation").using("btree", table.conversation_id.asc().nullsLast().op("uuid_ops")),
+	uniqueIndex("idx_messages_conversation_client_request").using("btree", table.conversation_id.asc().nullsLast().op("uuid_ops"), table.client_request_id.asc().nullsLast().op("uuid_ops")).where(sql`(client_request_id IS NOT NULL)`),
+	index("idx_messages_conversation_created_id").using("btree", table.conversation_id.asc().nullsLast().op("timestamptz_ops"), table.created_at.desc().nullsFirst().op("timestamptz_ops"), table.id.desc().nullsFirst().op("timestamptz_ops")),
+	uniqueIndex("idx_messages_conversation_message_id").using("btree", table.conversation_id.asc().nullsLast().op("text_ops"), table.message_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_messages_conversation_recency").using("btree", table.conversation_id.asc().nullsLast().op("uuid_ops"), table.created_at.desc().nullsLast().op("uuid_ops"), table.id.desc().nullsFirst().op("timestamptz_ops")),
+	index("idx_messages_message_id").using("btree", table.message_id.asc().nullsLast().op("text_ops")),
+	index("idx_messages_reply_to").using("btree", table.reply_to_message_id.asc().nullsLast().op("uuid_ops")).where(sql`(reply_to_message_id IS NOT NULL)`),
+	index("idx_messages_sent_by_user_id").using("btree", table.sent_by_user_id.asc().nullsLast().op("uuid_ops")).where(sql`(sent_by_user_id IS NOT NULL)`),
+	foreignKey({
+			columns: [table.admin_document_account_id],
+			foreignColumns: [accounts.id],
+			name: "messages_admin_document_account_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.broadcast_id],
+			foreignColumns: [broadcasts.id],
+			name: "messages_broadcast_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.conversation_id],
+			foreignColumns: [conversations.id],
+			name: "messages_conversation_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.reply_to_message_id],
+			foreignColumns: [table.id],
+			name: "messages_reply_to_message_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.sent_by_user_id],
+			foreignColumns: [users.id],
+			name: "messages_sent_by_user_id_fkey"
+		}).onDelete("set null"),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`(EXISTS ( SELECT 1
+   FROM conversations c
+  WHERE ((c.id = messages.conversation_id) AND has_permission(c.account_id, 'inbox.manage'::text) AND can_access_line(c.account_id, c.whatsapp_config_id))))` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("messages_admin_document_shape", sql`((admin_document_key IS NULL) AND (admin_document_account_id IS NULL) AND (admin_document_fingerprint IS NULL) AND (admin_document_metadata IS NULL) AND (admin_document_state IS NULL) AND (admin_document_media_id IS NULL) AND (admin_document_claim_id IS NULL)) OR COALESCE(((admin_document_account_id IS NOT NULL) AND (admin_document_key ~ '^[0-9a-f]{64}$'::text) AND (admin_document_fingerprint ~ '^[0-9a-f]{64}$'::text) AND (admin_document_state = ANY (ARRAY['reserved'::text, 'accepted'::text, 'unknown'::text])) AND (jsonb_typeof(admin_document_metadata) = 'object'::text) AND (admin_document_metadata ?& ARRAY['kind'::text, 'documentNumber'::text, 'revision'::text, 'recipient'::text, 'pdfSha256'::text, 'filename'::text, 'apiKeyId'::text, 'consentConfirmedAt'::text, 'metaTemplateId'::text, 'language'::text]) AND ((admin_document_metadata - ARRAY['kind'::text, 'documentNumber'::text, 'revision'::text, 'recipient'::text, 'pdfSha256'::text, 'filename'::text, 'apiKeyId'::text, 'consentConfirmedAt'::text, 'metaTemplateId'::text, 'language'::text]) = '{}'::jsonb) AND ((admin_document_metadata ->> 'kind'::text) = ANY (ARRAY['quotation'::text, 'proforma'::text, 'tax'::text])) AND ((length((admin_document_metadata ->> 'documentNumber'::text)) >= 1) AND (length((admin_document_metadata ->> 'documentNumber'::text)) <= 40)) AND ((admin_document_metadata ->> 'recipient'::text) ~ '^\+[1-9][0-9]{7,14}$'::text) AND ((admin_document_metadata ->> 'pdfSha256'::text) ~ '^[0-9a-f]{64}$'::text) AND ((admin_document_metadata ->> 'filename'::text) ~ '^[A-Za-z0-9._-]+\.pdf$'::text) AND (length((admin_document_metadata ->> 'consentConfirmedAt'::text)) > 0) AND ((admin_document_metadata ->> 'metaTemplateId'::text) ~ '^[0-9]{1,40}$'::text) AND ((admin_document_metadata ->> 'language'::text) ~ '^[a-z]{2}(_[A-Z]{2})?$'::text) AND ((admin_document_media_id IS NULL) OR (admin_document_media_id ~ '^[0-9]{1,40}$'::text)) AND ((admin_document_state <> 'accepted'::text) OR ((message_id IS NOT NULL) AND (length(message_id) > 0) AND (admin_document_media_id IS NOT NULL))) AND (content_type = 'template'::text) AND (sender_type = 'agent'::text) AND (media_type = 'application/pdf'::text) AND (media_url = (('/api/document-deliveries/'::text || (id)::text) || '/pdf'::text)) AND (client_request_id IS NULL)), false)`),
+	check("messages_content_type_check", sql`content_type = ANY (ARRAY['text'::text, 'image'::text, 'document'::text, 'audio'::text, 'video'::text, 'location'::text, 'template'::text, 'interactive'::text, 'unsupported'::text, 'sticker'::text])`),
+	check("messages_sender_type_check", sql`sender_type = ANY (ARRAY['customer'::text, 'agent'::text, 'bot'::text])`),
+	check("messages_status_check", sql`status = ANY (ARRAY['sending'::text, 'sent'::text, 'delivered'::text, 'read'::text, 'failed'::text])`),
+]);
 
 export const conversation_sticky_routes = pgTable("conversation_sticky_routes", {
 	id: uuid().defaultRandom().primaryKey().notNull(),
@@ -64,134 +203,6 @@ export const conversation_sticky_routes = pgTable("conversation_sticky_routes", 
 	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
 	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
 	check("conversation_sticky_routes_source_check", sql`source = ANY (ARRAY['broadcast'::text, 'direct'::text, 'manual'::text, 'reply_context'::text])`),
-]);
-
-export const conversations = pgTable("conversations", {
-	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
-	user_id: uuid().notNull(),
-	contact_id: uuid().notNull(),
-	status: text().default('open').notNull(),
-	assigned_agent_id: uuid(),
-	last_message_text: text(),
-	last_message_at: timestamp({ withTimezone: true, mode: 'string' }),
-	unread_count: integer().default(0),
-	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
-	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
-	account_id: uuid().notNull(),
-	ai_autoreply_disabled: boolean().default(false).notNull(),
-	ai_reply_count: integer().default(0).notNull(),
-	ai_handoff_summary: text(),
-	whatsapp_config_id: uuid(),
-}, (table) => [
-	index("idx_conversations_account").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
-	uniqueIndex("idx_conversations_account_contact_unassigned").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.contact_id.asc().nullsLast().op("uuid_ops")).where(sql`(whatsapp_config_id IS NULL)`),
-	uniqueIndex("idx_conversations_account_line_contact").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.whatsapp_config_id.asc().nullsLast().op("uuid_ops"), table.contact_id.asc().nullsLast().op("uuid_ops")).where(sql`(whatsapp_config_id IS NOT NULL)`),
-	index("idx_conversations_account_recency").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.last_message_at.desc().nullsLast().op("timestamptz_ops"), table.id.desc().nullsFirst().op("timestamptz_ops")),
-	index("idx_conversations_contact_id").using("btree", table.contact_id.asc().nullsLast().op("uuid_ops")),
-	index("idx_conversations_user_id").using("btree", table.user_id.asc().nullsLast().op("uuid_ops")),
-	index("idx_conversations_whatsapp_config").using("btree", table.whatsapp_config_id.asc().nullsLast().op("uuid_ops")),
-	foreignKey({
-			columns: [table.account_id],
-			foreignColumns: [accounts.id],
-			name: "conversations_account_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.contact_id],
-			foreignColumns: [contacts.id],
-			name: "conversations_contact_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.user_id],
-			foreignColumns: [users.id],
-			name: "conversations_user_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.whatsapp_config_id],
-			foreignColumns: [whatsapp_config.id],
-			name: "conversations_whatsapp_config_id_fkey"
-		}).onDelete("restrict"),
-	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`(has_permission(account_id, 'inbox.manage'::text) AND can_access_line(account_id, whatsapp_config_id))` }),
-	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
-	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
-	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
-	check("conversations_status_check", sql`status = ANY (ARRAY['open'::text, 'pending'::text, 'closed'::text])`),
-]);
-
-export const messages = pgTable("messages", {
-	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
-	conversation_id: uuid().notNull(),
-	sender_type: text().notNull(),
-	sender_id: uuid(),
-	content_type: text().default('text').notNull(),
-	content_text: text(),
-	media_url: text(),
-	template_name: text(),
-	message_id: text(),
-	status: text().default('sent').notNull(),
-	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow(),
-	reply_to_message_id: uuid(),
-	interactive_reply_id: text(),
-	ai_generated: boolean().default(false).notNull(),
-	interactive_payload: jsonb(),
-	media_type: text(),
-	client_request_id: uuid(),
-	failure_code: integer(),
-	failure_reason: text(),
-	admin_document_account_id: uuid(),
-	admin_document_key: text(),
-	admin_document_fingerprint: text(),
-	admin_document_metadata: jsonb(),
-	admin_document_state: text(),
-	admin_document_media_id: text(),
-	admin_document_claim_id: uuid(),
-	broadcast_id: uuid(),
-	sent_by_user_id: uuid(),
-}, (table) => [
-	uniqueIndex("idx_messages_admin_document_key").using("btree", table.admin_document_account_id.asc().nullsLast().op("text_ops"), table.admin_document_key.asc().nullsLast().op("uuid_ops")).where(sql`(admin_document_key IS NOT NULL)`),
-	index("idx_messages_broadcast_id").using("btree", table.broadcast_id.asc().nullsLast().op("uuid_ops")).where(sql`(broadcast_id IS NOT NULL)`),
-	index("idx_messages_conversation").using("btree", table.conversation_id.asc().nullsLast().op("uuid_ops")),
-	uniqueIndex("idx_messages_conversation_client_request").using("btree", table.conversation_id.asc().nullsLast().op("uuid_ops"), table.client_request_id.asc().nullsLast().op("uuid_ops")).where(sql`(client_request_id IS NOT NULL)`),
-	index("idx_messages_conversation_created_id").using("btree", table.conversation_id.asc().nullsLast().op("timestamptz_ops"), table.created_at.desc().nullsFirst().op("timestamptz_ops"), table.id.desc().nullsFirst().op("timestamptz_ops")),
-	uniqueIndex("idx_messages_conversation_message_id").using("btree", table.conversation_id.asc().nullsLast().op("text_ops"), table.message_id.asc().nullsLast().op("uuid_ops")),
-	index("idx_messages_conversation_recency").using("btree", table.conversation_id.asc().nullsLast().op("uuid_ops"), table.created_at.desc().nullsLast().op("uuid_ops"), table.id.desc().nullsFirst().op("timestamptz_ops")),
-	index("idx_messages_message_id").using("btree", table.message_id.asc().nullsLast().op("text_ops")),
-	index("idx_messages_reply_to").using("btree", table.reply_to_message_id.asc().nullsLast().op("uuid_ops")).where(sql`(reply_to_message_id IS NOT NULL)`),
-	index("idx_messages_sent_by_user_id").using("btree", table.sent_by_user_id.asc().nullsLast().op("uuid_ops")).where(sql`(sent_by_user_id IS NOT NULL)`),
-	foreignKey({
-			columns: [table.admin_document_account_id],
-			foreignColumns: [accounts.id],
-			name: "messages_admin_document_account_id_fkey"
-		}),
-	foreignKey({
-			columns: [table.broadcast_id],
-			foreignColumns: [broadcasts.id],
-			name: "messages_broadcast_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.conversation_id],
-			foreignColumns: [conversations.id],
-			name: "messages_conversation_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.reply_to_message_id],
-			foreignColumns: [table.id],
-			name: "messages_reply_to_message_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.sent_by_user_id],
-			foreignColumns: [users.id],
-			name: "messages_sent_by_user_id_fkey"
-		}).onDelete("set null"),
-	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`(EXISTS ( SELECT 1
-   FROM conversations c
-  WHERE ((c.id = messages.conversation_id) AND has_permission(c.account_id, 'inbox.manage'::text) AND can_access_line(c.account_id, c.whatsapp_config_id))))` }),
-	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
-	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
-	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
-	check("messages_admin_document_shape", sql`((admin_document_key IS NULL) AND (admin_document_account_id IS NULL) AND (admin_document_fingerprint IS NULL) AND (admin_document_metadata IS NULL) AND (admin_document_state IS NULL) AND (admin_document_media_id IS NULL) AND (admin_document_claim_id IS NULL)) OR COALESCE(((admin_document_account_id IS NOT NULL) AND (admin_document_key ~ '^[0-9a-f]{64}$'::text) AND (admin_document_fingerprint ~ '^[0-9a-f]{64}$'::text) AND (admin_document_state = ANY (ARRAY['reserved'::text, 'accepted'::text, 'unknown'::text])) AND (jsonb_typeof(admin_document_metadata) = 'object'::text) AND (admin_document_metadata ?& ARRAY['kind'::text, 'documentNumber'::text, 'revision'::text, 'recipient'::text, 'pdfSha256'::text, 'filename'::text, 'apiKeyId'::text, 'consentConfirmedAt'::text, 'metaTemplateId'::text, 'language'::text]) AND ((admin_document_metadata - ARRAY['kind'::text, 'documentNumber'::text, 'revision'::text, 'recipient'::text, 'pdfSha256'::text, 'filename'::text, 'apiKeyId'::text, 'consentConfirmedAt'::text, 'metaTemplateId'::text, 'language'::text]) = '{}'::jsonb) AND ((admin_document_metadata ->> 'kind'::text) = ANY (ARRAY['quotation'::text, 'proforma'::text, 'tax'::text])) AND ((length((admin_document_metadata ->> 'documentNumber'::text)) >= 1) AND (length((admin_document_metadata ->> 'documentNumber'::text)) <= 40)) AND ((admin_document_metadata ->> 'recipient'::text) ~ '^\+[1-9][0-9]{7,14}$'::text) AND ((admin_document_metadata ->> 'pdfSha256'::text) ~ '^[0-9a-f]{64}$'::text) AND ((admin_document_metadata ->> 'filename'::text) ~ '^[A-Za-z0-9._-]+\.pdf$'::text) AND (length((admin_document_metadata ->> 'consentConfirmedAt'::text)) > 0) AND ((admin_document_metadata ->> 'metaTemplateId'::text) ~ '^[0-9]{1,40}$'::text) AND ((admin_document_metadata ->> 'language'::text) ~ '^[a-z]{2}(_[A-Z]{2})?$'::text) AND ((admin_document_media_id IS NULL) OR (admin_document_media_id ~ '^[0-9]{1,40}$'::text)) AND ((admin_document_state <> 'accepted'::text) OR ((message_id IS NOT NULL) AND (length(message_id) > 0) AND (admin_document_media_id IS NOT NULL))) AND (content_type = 'template'::text) AND (sender_type = 'agent'::text) AND (media_type = 'application/pdf'::text) AND (media_url = (('/api/document-deliveries/'::text || (id)::text) || '/pdf'::text)) AND (client_request_id IS NULL)), false)`),
-	check("messages_content_type_check", sql`content_type = ANY (ARRAY['text'::text, 'image'::text, 'document'::text, 'audio'::text, 'video'::text, 'location'::text, 'template'::text, 'interactive'::text, 'unsupported'::text, 'sticker'::text])`),
-	check("messages_sender_type_check", sql`sender_type = ANY (ARRAY['customer'::text, 'agent'::text, 'bot'::text])`),
-	check("messages_status_check", sql`status = ANY (ARRAY['sending'::text, 'sent'::text, 'delivered'::text, 'read'::text, 'failed'::text])`),
 ]);
 
 export const instagram_media = pgTable("instagram_media", {
@@ -723,6 +734,161 @@ export const instagram_messages = pgTable("instagram_messages", {
 	check("instagram_messages_status_check", sql`status = ANY (ARRAY['sent'::text, 'delivered'::text, 'read'::text, 'failed'::text])`),
 ]);
 
+export const whatsapp_groups = pgTable("whatsapp_groups", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	whatsapp_config_id: uuid().notNull(),
+	meta_group_id: text().notNull(),
+	subject: text().notNull(),
+	description: text(),
+	invite_link: text(),
+	join_approval_mode: text().default('auto_approve').notNull(),
+	status: text().default('active').notNull(),
+	profile_picture_url: text(),
+	total_participant_count: integer().default(0).notNull(),
+	created_by_user_id: uuid(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_whatsapp_groups_account_config").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.whatsapp_config_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_whatsapp_groups_meta_group_id").using("btree", table.meta_group_id.asc().nullsLast().op("text_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "whatsapp_groups_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.created_by_user_id],
+			foreignColumns: [users.id],
+			name: "whatsapp_groups_created_by_user_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.whatsapp_config_id],
+			foreignColumns: [whatsapp_config.id],
+			name: "whatsapp_groups_whatsapp_config_id_fkey"
+		}).onDelete("cascade"),
+	unique("whatsapp_groups_unique_meta_id").on(table.account_id, table.whatsapp_config_id, table.meta_group_id),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`(has_permission(account_id, 'inbox.manage'::text) AND can_access_line(account_id, whatsapp_config_id))` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("whatsapp_groups_join_approval_mode_check", sql`join_approval_mode = ANY (ARRAY['approval_required'::text, 'auto_approve'::text])`),
+	check("whatsapp_groups_status_check", sql`status = ANY (ARRAY['active'::text, 'suspended'::text, 'deleted'::text])`),
+]);
+
+export const whatsapp_group_participants = pgTable("whatsapp_group_participants", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	group_id: uuid().notNull(),
+	account_id: uuid().notNull(),
+	wa_id: text().notNull(),
+	contact_id: uuid(),
+	display_name: text(),
+	role: text().default('member').notNull(),
+	joined_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_whatsapp_group_participants_account_id").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_whatsapp_group_participants_group_id").using("btree", table.group_id.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "whatsapp_group_participants_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.contact_id],
+			foreignColumns: [contacts.id],
+			name: "whatsapp_group_participants_contact_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.group_id],
+			foreignColumns: [whatsapp_groups.id],
+			name: "whatsapp_group_participants_group_id_fkey"
+		}).onDelete("cascade"),
+	unique("whatsapp_group_participants_unique_member").on(table.group_id, table.wa_id),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`(EXISTS ( SELECT 1
+   FROM whatsapp_groups g
+  WHERE ((g.id = whatsapp_group_participants.group_id) AND has_permission(g.account_id, 'inbox.manage'::text) AND can_access_line(g.account_id, g.whatsapp_config_id))))` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("whatsapp_group_participants_role_check", sql`role = ANY (ARRAY['admin'::text, 'member'::text])`),
+]);
+
+export const whatsapp_group_join_requests = pgTable("whatsapp_group_join_requests", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	group_id: uuid().notNull(),
+	account_id: uuid().notNull(),
+	request_id: text().notNull(),
+	wa_id: text().notNull(),
+	display_name: text(),
+	status: text().default('pending').notNull(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_whatsapp_group_join_requests_group_status").using("btree", table.group_id.asc().nullsLast().op("text_ops"), table.status.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "whatsapp_group_join_requests_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.group_id],
+			foreignColumns: [whatsapp_groups.id],
+			name: "whatsapp_group_join_requests_group_id_fkey"
+		}).onDelete("cascade"),
+	unique("whatsapp_group_join_requests_unique_req").on(table.group_id, table.request_id),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`(EXISTS ( SELECT 1
+   FROM whatsapp_groups g
+  WHERE ((g.id = whatsapp_group_join_requests.group_id) AND has_permission(g.account_id, 'inbox.manage'::text) AND can_access_line(g.account_id, g.whatsapp_config_id))))` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("whatsapp_group_join_requests_status_check", sql`status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'canceled'::text])`),
+]);
+
+export const line_payment_links = pgTable("line_payment_links", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	whatsapp_config_id: uuid().notNull(),
+	razorpay_link_id: text().notNull(),
+	short_url: text().notNull(),
+	amount_paise: integer().notNull(),
+	currency: text().default('INR').notNull(),
+	description: text(),
+	customer_name: text(),
+	customer_phone: text(),
+	customer_email: text(),
+	status: text().default('created').notNull(),
+	paid_at: timestamp({ withTimezone: true, mode: 'string' }),
+	created_by_user_id: uuid(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_line_payment_links_account").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_line_payment_links_config_created").using("btree", table.whatsapp_config_id.asc().nullsLast().op("timestamptz_ops"), table.created_at.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "line_payment_links_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.created_by_user_id],
+			foreignColumns: [users.id],
+			name: "line_payment_links_created_by_user_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.whatsapp_config_id],
+			foreignColumns: [whatsapp_config.id],
+			name: "line_payment_links_whatsapp_config_id_fkey"
+		}).onDelete("cascade"),
+	unique("line_payment_links_razorpay_link_id_key").on(table.razorpay_link_id),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.edit'::text)` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("line_payment_links_amount_paise_check", sql`amount_paise > 0`),
+	check("line_payment_links_status_check", sql`status = ANY (ARRAY['created'::text, 'paid'::text, 'partially_paid'::text, 'expired'::text, 'cancelled'::text])`),
+]);
+
 export const flows = pgTable("flows", {
 	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
 	user_id: uuid().notNull(),
@@ -990,6 +1156,67 @@ export const message_reactions = pgTable("message_reactions", {
 	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
 	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
 	check("message_reactions_actor_type_check", sql`actor_type = ANY (ARRAY['customer'::text, 'agent'::text])`),
+]);
+
+export const simson_webhook_events = pgTable("simson_webhook_events", {
+	event_id: uuid().primaryKey().notNull(),
+	event_type: text().notNull(),
+	run_id: uuid(),
+	received_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+});
+
+export const voice_calls = pgTable("voice_calls", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	whatsapp_config_id: uuid().notNull(),
+	conversation_id: uuid().notNull(),
+	contact_id: uuid().notNull(),
+	initiated_by_user_id: uuid(),
+	from_number: text().notNull(),
+	to_number: text().notNull(),
+	media_source: text().notNull(),
+	simson_call_id: text(),
+	state: text().default('queued').notNull(),
+	failure_code: text(),
+	started_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	answered_at: timestamp({ withTimezone: true, mode: 'string' }),
+	ended_at: timestamp({ withTimezone: true, mode: 'string' }),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_voice_calls_account_state").using("btree", table.account_id.asc().nullsLast().op("text_ops"), table.state.asc().nullsLast().op("uuid_ops")),
+	index("idx_voice_calls_conversation_created").using("btree", table.conversation_id.asc().nullsLast().op("uuid_ops"), table.created_at.desc().nullsFirst().op("uuid_ops")),
+	index("idx_voice_calls_simson_call_id").using("btree", table.simson_call_id.asc().nullsLast().op("text_ops")).where(sql`(simson_call_id IS NOT NULL)`),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "voice_calls_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.contact_id],
+			foreignColumns: [contacts.id],
+			name: "voice_calls_contact_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.conversation_id],
+			foreignColumns: [conversations.id],
+			name: "voice_calls_conversation_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.initiated_by_user_id],
+			foreignColumns: [users.id],
+			name: "voice_calls_initiated_by_user_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.whatsapp_config_id],
+			foreignColumns: [whatsapp_config.id],
+			name: "voice_calls_whatsapp_config_id_fkey"
+		}).onDelete("cascade"),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'inbox.send'::text)` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("voice_calls_state_check", sql`state = ANY (ARRAY['queued'::text, 'requesting'::text, 'ringing'::text, 'active'::text, 'ended'::text, 'rejected'::text, 'cancelled'::text, 'uncertain'::text])`),
 ]);
 
 export const permissions = pgTable("permissions", {
@@ -1661,23 +1888,6 @@ export const audit_log = pgTable("audit_log", {
 	check("audit_log_row_count_check", sql`row_count >= 0`),
 ]);
 
-export const platform_org_session = pgTable("platform_org_session", {
-	user_id: uuid().primaryKey().notNull(),
-	account_id: uuid().notNull(),
-	entered_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	foreignKey({
-			columns: [table.account_id],
-			foreignColumns: [accounts.id],
-			name: "platform_org_session_account_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.user_id],
-			foreignColumns: [users.id],
-			name: "platform_org_session_user_id_fkey"
-		}).onDelete("cascade"),
-]);
-
 export const whatsapp_config = pgTable("whatsapp_config", {
 	id: uuid().default(sql`uuid_generate_v4()`).primaryKey().notNull(),
 	user_id: uuid().notNull(),
@@ -1699,6 +1909,9 @@ export const whatsapp_config = pgTable("whatsapp_config", {
 	is_on_biz_app: boolean().default(false).notNull(),
 	is_default: boolean().default(false).notNull(),
 	source: text().default('manual').notNull(),
+	billing_paused: boolean().default(false).notNull(),
+	billing_paused_at: timestamp({ withTimezone: true, mode: 'string' }),
+	billing_pause_reason: text(),
 }, (table) => [
 	index("idx_whatsapp_config_account").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
 	index("idx_whatsapp_config_registered_at").using("btree", table.registered_at.asc().nullsLast().op("timestamptz_ops")).where(sql`(registered_at IS NULL)`),
@@ -1721,6 +1934,23 @@ export const whatsapp_config = pgTable("whatsapp_config", {
 	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"] }),
 	check("whatsapp_config_source_check", sql`source = ANY (ARRAY['manual'::text, 'embedded_signup'::text, 'auto'::text, 'partner_onboarding'::text])`),
 	check("whatsapp_config_status_check", sql`status = ANY (ARRAY['connected'::text, 'disconnected'::text])`),
+]);
+
+export const platform_org_session = pgTable("platform_org_session", {
+	user_id: uuid().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	entered_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "platform_org_session_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.user_id],
+			foreignColumns: [users.id],
+			name: "platform_org_session_user_id_fkey"
+		}).onDelete("cascade"),
 ]);
 
 export const account_invitations = pgTable("account_invitations", {
