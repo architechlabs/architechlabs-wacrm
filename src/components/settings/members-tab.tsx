@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Copy, Loader2, MailPlus, RotateCcw } from 'lucide-react';
+import { Copy, Loader2, MailPlus, RotateCcw, Trash2 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { usePermission } from '@/hooks/use-permission';
 import { Badge } from '@/components/ui/badge';
@@ -76,7 +76,8 @@ function formatDate(value: string) {
 }
 
 export function MembersTab() {
-  const { user } = useAuth();
+  const { user, isOwner, isAdmin } = useAuth();
+  const isOrgAdmin = isOwner || isAdmin;
   const canViewMembers = usePermission('members.view');
   const canInvite = usePermission('members.invite');
   const canEditMembers = usePermission('members.edit');
@@ -90,6 +91,7 @@ export function MembersTab() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteUrl, setInviteUrl] = useState('');
@@ -172,6 +174,13 @@ export function MembersTab() {
     runMutation(`status:${member.user_id}`, async () => {
       await mutateAccess('status', member.user_id, { status });
       setMessage(status === 'active' ? 'Member reactivated.' : 'Member deactivated.');
+    });
+
+  const removeMember = (member: Member) =>
+    runMutation(`remove:${member.user_id}`, async () => {
+      await mutateAccess('remove_member', member.user_id);
+      setConfirmRemoveId(null);
+      setMessage('Member removed from organization.');
     });
 
   const createInvitation = (event: React.FormEvent<HTMLFormElement>) => {
@@ -302,7 +311,9 @@ export function MembersTab() {
               const isAdmin = ['owner', 'admin'].includes(member.membership_role);
               const canRename = canEditMembers && editableMember(member);
               const canChangeStatus = canDeactivateMembers && editableMember(member);
+              const canRemove = isOrgAdmin && canDeactivateMembers && editableMember(member);
               const editing = editingMemberId === member.user_id;
+              const confirmingRemove = confirmRemoveId === member.user_id;
               return (
                 <tr key={member.user_id}>
                   <td className="px-3 py-3">
@@ -391,6 +402,45 @@ export function MembersTab() {
                         )}
                         {member.status === 'active' ? '' : ' Reactivate'}
                       </Button>
+                      {isOrgAdmin && (
+                        confirmingRemove ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={!canRemove || busy !== null}
+                              onClick={() => void removeMember(member)}
+                            >
+                              {busy === `remove:${member.user_id}` ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                'Confirm remove'
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={busy !== null}
+                              onClick={() => setConfirmRemoveId(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="text-destructive hover:text-destructive"
+                            disabled={!canRemove || busy !== null}
+                            onClick={() => setConfirmRemoveId(member.user_id)}
+                          >
+                            <Trash2 className="size-3.5" /> Remove
+                          </Button>
+                        )
+                      )}
                     </div>
                   </td>
                 </tr>
