@@ -1,17 +1,36 @@
 import openNextWorker from './.open-next/worker.js';
 import { processBroadcastQueue, sweepBroadcastQueue } from './src/lib/whatsapp/broadcast-queue-worker.ts';
 export { CallAudioRoom } from './src/lib/simson/call-audio-room.ts';
+export { IncomingCallLine } from './src/lib/simson/incoming-call-line.ts';
 export * from './.open-next/worker.js';
 
 export default {
   ...openNextWorker,
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === '/ws/simson-media' || url.pathname === '/ws/agent-call') {
-      const roomKey =
-        url.pathname === '/ws/simson-media'
-          ? request.headers.get('X-Simson-Run') || request.headers.get('X-Simson-Media-Session')
-          : url.searchParams.get('roomKey') || url.searchParams.get('runId');
+    if (url.pathname === '/ws/simson-media') {
+      const runId = request.headers.get('X-Simson-Run');
+      if (runId) {
+        const id = env.CALL_AUDIO_ROOM.idFromName(runId);
+        return env.CALL_AUDIO_ROOM.get(id).fetch(request);
+      }
+      const mediaRoute = request.headers.get('X-Simson-Media-Route');
+      if (!mediaRoute) {
+        return new Response('Missing media route', { status: 400 });
+      }
+      const id = env.INCOMING_CALL_LINE.idFromName(mediaRoute);
+      return env.INCOMING_CALL_LINE.get(id).fetch(request);
+    }
+    if (url.pathname === '/ws/agent-listen') {
+      const lineKey = url.searchParams.get('lineKey');
+      if (!lineKey) {
+        return new Response('Missing line key', { status: 400 });
+      }
+      const id = env.INCOMING_CALL_LINE.idFromName(lineKey);
+      return env.INCOMING_CALL_LINE.get(id).fetch(request);
+    }
+    if (url.pathname === '/ws/agent-call') {
+      const roomKey = url.searchParams.get('roomKey') || url.searchParams.get('runId');
       if (!roomKey) {
         return new Response('Missing room key', { status: 400 });
       }

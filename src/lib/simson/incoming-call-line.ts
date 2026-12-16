@@ -1,0 +1,544 @@
+import { DurableObject, type DurableObjectState } from 'cloudflare:workers';
+
+const INBOUND_MAX_DRIFT_SECONDS = 60;
+export const INBOUND_DECISION_TIMEOUT_MS = 6000;
+const SIMSON_SUBPROTOCOL = 'simson.pcm.v1';
+const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+export interface IncomingCallLineEnv {
+  SIMSON_MEDIA_SIGNING_KEY?: string;
+  ENCRYPTION_KEY?: string;
+  NEXT_PUBLIC_SUPABASE_URL?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+}
+
+type SocketAttachment =
+  | { role: 'listener'; userId: string; lineKey: string }
+  | { role: 'simson'; sessionId: string; mediaRoute: string };
+
+interface InboundCallSession {
+  sessionId: string;
+  mediaRoute: string;
+  simsonWs: WebSocket;
+  offers: Set<WebSocket>;
+  winner: WebSocket | null;
+  winnerUserId: string | null;
+  done: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+function base64UrlToBytes(b64url: string): Uint8Array {
+  const padded = b64url.trim().replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const bin = atob(padded + '='.repeat(padLen));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function hmacSha256Hex(keyBytes: Uint8Array, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes.buffer as ArrayBuffer,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function verifyInboundSimsonRequest(
+  request: Request,
+  env: IncomingCallLineEnv,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): Promise<{
+  ok: boolean;
+  reason: string;
+  mediaRoute: string | null;
+  mediaSession: string | null;
+  timestamp: number;
+}> {
+  const signingKey = env.SIMSON_MEDIA_SIGNING_KEY?.trim();
+  const ts = request.headers.get('X-Simson-Timestamp');
+  const app = request.headers.get('X-Simson-App');
+  const route = request.headers.get('X-Simson-Media-Route');
+  const session = request.headers.get('X-Simson-Media-Session');
+  const run = request.headers.get('X-Simson-Run');
+  const sig = request.headers.get('X-Simson-Signature');
+
+  if (!signingKey) {
+    return { ok: false, reason: 'missing_signing_key', mediaRoute: route, mediaSession: session, timestamp: 0 };
+  }
+  if (run) {
+    return { ok: false, reason: 'unexpected_run_header', mediaRoute: route, mediaSession: session, timestamp: 0 };
+  }
+  if (!ts || !app || !route || !session || !sig) {
+    return { ok: false, reason: 'missing_header', mediaRoute: route, mediaSession: session, timestamp: 0 };
+  }
+  if (!UUID_RE.test(session)) {
+    return { ok: false, reason: 'invalid_session_uuid', mediaRoute: route, mediaSession: session, timestamp: 0 };
+  }
+  const tsNum = Number(ts);
+  if (!Number.isInteger(tsNum)) {
+    return { ok: false, reason: 'invalid_ts', mediaRoute: route, mediaSession: session, timestamp: 0 };
+  }
+  if (Math.abs(nowSeconds - tsNum) > INBOUND_MAX_DRIFT_SECONDS) {
+    return { ok: false, reason: `ts_drift:${nowSeconds - tsNum}`, mediaRoute: route, mediaSession: session, timestamp: tsNum };
+  }
+  if (!/^[a-f0-9]{64}$/.test(sig)) {
+    return { ok: false, reason: 'invalid_sig_format', mediaRoute: route, mediaSession: session, timestamp: tsNum };
+  }
+
+  const payload = `${ts}.${app}.${route}.${session}`;
+  const decodedExpected = await hmacSha256Hex(base64UrlToBytes(signingKey), payload);
+  if (constantTimeEqual(sig, decodedExpected)) {
+    return { ok: true, reason: 'ok', mediaRoute: route, mediaSession: session, timestamp: tsNum };
+  }
+
+  const rawExpected = await hmacSha256Hex(new TextEncoder().encode(signingKey), payload);
+  if (constantTimeEqual(sig, rawExpected)) {
+    return { ok: true, reason: 'ok_raw', mediaRoute: route, mediaSession: session, timestamp: tsNum };
+  }
+
+  return { ok: false, reason: 'sig_mismatch', mediaRoute: route, mediaSession: session, timestamp: tsNum };
+}
+
+export async function verifyListenerToken(
+  lineKey: string,
+  userId: string,
+  token: string | null,
+  env: IncomingCallLineEnv,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): Promise<boolean> {
+  const secret = env.SIMSON_MEDIA_SIGNING_KEY || env.ENCRYPTION_KEY;
+  if (!secret || !token) return false;
+
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!Number.isInteger(exp) || !/^[a-f0-9]{64}$/.test(sig)) return false;
+  if (nowSeconds > exp) return false;
+
+  const expected = await hmacSha256Hex(
+    new TextEncoder().encode(secret),
+    `${lineKey}.${userId}.${exp}`,
+  );
+  return constantTimeEqual(sig, expected);
+}
+
+function safeSendJson(ws: WebSocket, payload: Record<string, unknown>) {
+  try {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function safeClose(ws: WebSocket, code = 1000, reason = 'Closed') {
+  try {
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      ws.close(code, reason);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
+  private sessions = new Map<string, InboundCallSession>();
+  private listenerToSession = new Map<WebSocket, string>();
+  private seenSessions = new Map<string, number>();
+
+  constructor(ctx: DurableObjectState, env: IncomingCallLineEnv) {
+    super(ctx, env);
+    if (typeof WebSocketRequestResponsePair !== 'undefined') {
+      this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    }
+  }
+
+  private getSupabaseHeaders() {
+    const supabaseUrl = this.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceKey = this.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!supabaseUrl || !serviceKey) return null;
+    return {
+      supabaseUrl,
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+      },
+    };
+  }
+
+  private async registerInboundCall(
+    mediaRoute: string,
+    sessionId: string,
+    callerHint: string | null,
+    initialState: 'ringing' | 'ended',
+  ) {
+    const sb = this.getSupabaseHeaders();
+    if (!sb) return;
+    try {
+      const cfgRes = await fetch(
+        `${sb.supabaseUrl}/rest/v1/whatsapp_config?select=id,account_id,display_phone_number&simson_inbound_media_route_id=eq.${encodeURIComponent(mediaRoute)}&limit=1`,
+        { headers: sb.headers },
+      );
+      if (!cfgRes.ok) return;
+      const configs = (await cfgRes.json()) as Array<{
+        id: string;
+        account_id: string;
+        display_phone_number: string | null;
+      }>;
+      const cfg = configs[0];
+      if (!cfg) return;
+
+      const nowIso = new Date().toISOString();
+      await fetch(`${sb.supabaseUrl}/rest/v1/voice_calls`, {
+        method: 'POST',
+        headers: { ...sb.headers, Prefer: 'resolution=ignore-duplicates' },
+        body: JSON.stringify({
+          id: sessionId,
+          account_id: cfg.account_id,
+          whatsapp_config_id: cfg.id,
+          direction: 'inbound',
+          from_number: callerHint?.trim() || 'Unknown',
+          to_number: cfg.display_phone_number?.trim() || 'WhatsApp',
+          media_source: `media:${mediaRoute}`,
+          simson_media_route_id: mediaRoute,
+          simson_media_session_id: sessionId,
+          state: initialState,
+          ended_at: initialState === 'ended' ? nowIso : null,
+          updated_at: nowIso,
+        }),
+      });
+    } catch {
+      // best-effort history
+    }
+  }
+
+  private async markInboundCallActive(sessionId: string, userId: string) {
+    const sb = this.getSupabaseHeaders();
+    if (!sb) return;
+    try {
+      const nowIso = new Date().toISOString();
+      await fetch(
+        `${sb.supabaseUrl}/rest/v1/voice_calls?id=eq.${encodeURIComponent(sessionId)}`,
+        {
+          method: 'PATCH',
+          headers: sb.headers,
+          body: JSON.stringify({
+            state: 'active',
+            answered_by_user_id: userId,
+            answered_at: nowIso,
+            updated_at: nowIso,
+          }),
+        },
+      );
+    } catch {
+      // best-effort history
+    }
+  }
+
+  private async markInboundCallEnded(sessionId: string) {
+    const sb = this.getSupabaseHeaders();
+    if (!sb) return;
+    try {
+      const nowIso = new Date().toISOString();
+      await fetch(
+        `${sb.supabaseUrl}/rest/v1/voice_calls?id=eq.${encodeURIComponent(sessionId)}&state=neq.ended`,
+        {
+          method: 'PATCH',
+          headers: sb.headers,
+          body: JSON.stringify({
+            state: 'ended',
+            ended_at: nowIso,
+            updated_at: nowIso,
+          }),
+        },
+      );
+    } catch {
+      // best-effort history
+    }
+  }
+
+  private endSession(sessionId: string, reason: string) {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.done) return;
+    session.done = true;
+    if (session.timer) {
+      clearTimeout(session.timer);
+      session.timer = null;
+    }
+    this.sessions.delete(sessionId);
+
+    for (const offeredWs of session.offers) {
+      if (this.listenerToSession.get(offeredWs) === sessionId) {
+        this.listenerToSession.delete(offeredWs);
+      }
+      safeSendJson(offeredWs, { type: 'ended', sessionId, reason });
+    }
+    session.offers.clear();
+
+    if (session.winner) {
+      if (this.listenerToSession.get(session.winner) === sessionId) {
+        this.listenerToSession.delete(session.winner);
+      }
+      safeSendJson(session.winner, { type: 'ended', sessionId, reason });
+    }
+
+    if (session.simsonWs.readyState === WebSocket.OPEN) {
+      safeSendJson(session.simsonWs, { type: session.winner ? 'stop' : 'reject' });
+      safeClose(session.simsonWs, 1000, reason);
+    }
+
+    this.ctx.waitUntil(this.markInboundCallEnded(sessionId));
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('Expected WebSocket upgrade', { status: 426 });
+    }
+
+    const url = new URL(request.url);
+    if (url.pathname === '/ws/agent-listen') {
+      return this.handleListenerUpgrade(request, url);
+    }
+    if (url.pathname === '/ws/simson-media') {
+      return this.handleSimsonUpgrade(request);
+    }
+    return new Response('Not found', { status: 404 });
+  }
+
+  private async handleListenerUpgrade(request: Request, url: URL): Promise<Response> {
+    const lineKey = url.searchParams.get('lineKey');
+    const userId = url.searchParams.get('userId');
+    const token = url.searchParams.get('token');
+    if (!lineKey || !userId || !token) {
+      return new Response('Missing listener auth parameters', { status: 400 });
+    }
+
+    const valid = await verifyListenerToken(lineKey, userId, token, this.env);
+    if (!valid) {
+      return new Response('Unauthorized', { status: 401 });
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    this.ctx.acceptWebSocket(server, ['listener']);
+    server.serializeAttachment?.({ role: 'listener', userId, lineKey } satisfies SocketAttachment);
+    safeSendJson(server, { type: 'listener_ready', lineKey });
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private async handleSimsonUpgrade(request: Request): Promise<Response> {
+    const protoHeader = request.headers.get('Sec-WebSocket-Protocol') || '';
+    const offered = protoHeader.split(',').map((s) => s.trim());
+    if (!offered.includes(SIMSON_SUBPROTOCOL)) {
+      return new Response('Unsupported WebSocket subprotocol', { status: 400 });
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const check = await verifyInboundSimsonRequest(request, this.env, nowSec);
+    if (!check.ok || !check.mediaRoute || !check.mediaSession) {
+      return new Response(`Invalid Simson signature (${check.reason})`, { status: 401 });
+    }
+
+    for (const [id, exp] of this.seenSessions) {
+      if (nowSec > exp) this.seenSessions.delete(id);
+    }
+    if (this.seenSessions.has(check.mediaSession)) {
+      return new Response('Replay detected', { status: 409 });
+    }
+    this.seenSessions.set(check.mediaSession, check.timestamp + INBOUND_MAX_DRIFT_SECONDS);
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    const sessionId = check.mediaSession;
+    const mediaRoute = check.mediaRoute;
+
+    this.ctx.acceptWebSocket(server, ['simson']);
+    server.serializeAttachment?.({ role: 'simson', sessionId, mediaRoute } satisfies SocketAttachment);
+
+    const callerHint =
+      request.headers.get('X-Simson-From') || request.headers.get('X-Simson-Caller');
+
+    const availableListeners = this.ctx
+      .getWebSockets('listener')
+      .filter((ws) => ws.readyState === WebSocket.OPEN && !this.listenerToSession.has(ws));
+
+    if (availableListeners.length === 0) {
+      safeSendJson(server, { type: 'reject' });
+      safeClose(server, 1000, 'No listeners available');
+      this.ctx.waitUntil(this.registerInboundCall(mediaRoute, sessionId, callerHint, 'ended'));
+      return new Response(null, {
+        status: 101,
+        webSocket: client,
+        headers: { 'Sec-WebSocket-Protocol': SIMSON_SUBPROTOCOL },
+      });
+    }
+
+    const session: InboundCallSession = {
+      sessionId,
+      mediaRoute,
+      simsonWs: server,
+      offers: new Set(availableListeners),
+      winner: null,
+      winnerUserId: null,
+      done: false,
+      timer: setTimeout(() => {
+        this.endSession(sessionId, 'timeout');
+      }, INBOUND_DECISION_TIMEOUT_MS),
+    };
+    this.sessions.set(sessionId, session);
+
+    for (const listenerWs of availableListeners) {
+      this.listenerToSession.set(listenerWs, sessionId);
+      safeSendJson(listenerWs, {
+        type: 'ringing',
+        sessionId,
+        lineKey: mediaRoute,
+        fromNumber: callerHint?.trim() || 'Unknown',
+      });
+    }
+
+    this.ctx.waitUntil(this.registerInboundCall(mediaRoute, sessionId, callerHint, 'ringing'));
+
+    return new Response(null, {
+      status: 101,
+      webSocket: client,
+      headers: { 'Sec-WebSocket-Protocol': SIMSON_SUBPROTOCOL },
+    });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+    const attachment = ws.deserializeAttachment?.() as SocketAttachment | null | undefined;
+    if (!attachment) return;
+
+    if (attachment.role === 'simson') {
+      if (typeof message === 'string') return;
+      const session = this.sessions.get(attachment.sessionId);
+      if (session?.winner && session.winner.readyState === WebSocket.OPEN) {
+        try {
+          session.winner.send(message);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    const sessionId = this.listenerToSession.get(ws);
+    if (!sessionId) return;
+    const session = this.sessions.get(sessionId);
+    if (!session || session.done) return;
+
+    if (typeof message !== 'string') {
+      if (session.winner === ws && session.simsonWs.readyState === WebSocket.OPEN) {
+        try {
+          session.simsonWs.send(message);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    let msg: { type?: string; sessionId?: string };
+    try {
+      msg = JSON.parse(message) as { type?: string; sessionId?: string };
+    } catch {
+      return;
+    }
+    if (msg.sessionId && msg.sessionId !== sessionId) return;
+
+    if (msg.type === 'decline') {
+      session.offers.delete(ws);
+      this.listenerToSession.delete(ws);
+      safeSendJson(ws, { type: 'ended', sessionId, reason: 'declined' });
+      if (!session.winner && session.offers.size === 0) {
+        this.endSession(sessionId, 'all_declined');
+      }
+      return;
+    }
+
+    if (msg.type === 'hangup') {
+      if (session.winner === ws) {
+        this.endSession(sessionId, 'agent_hangup');
+      }
+      return;
+    }
+
+    if (msg.type === 'answer') {
+      if (session.winner || !session.offers.has(ws) || session.simsonWs.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      session.winner = ws;
+      session.winnerUserId = attachment.userId;
+      if (session.timer) {
+        clearTimeout(session.timer);
+        session.timer = null;
+      }
+
+      for (const otherWs of session.offers) {
+        if (otherWs !== ws) {
+          if (this.listenerToSession.get(otherWs) === sessionId) {
+            this.listenerToSession.delete(otherWs);
+          }
+          safeSendJson(otherWs, { type: 'answered_elsewhere', sessionId });
+        }
+      }
+      session.offers.clear();
+
+      safeSendJson(session.simsonWs, { type: 'ready' });
+      safeSendJson(ws, { type: 'connected', sessionId });
+      this.ctx.waitUntil(this.markInboundCallActive(sessionId, attachment.userId));
+    }
+  }
+
+  async webSocketClose(ws: WebSocket) {
+    this.handleDisconnect(ws);
+  }
+
+  async webSocketError(ws: WebSocket) {
+    this.handleDisconnect(ws);
+  }
+
+  private handleDisconnect(ws: WebSocket) {
+    const attachment = ws.deserializeAttachment?.() as SocketAttachment | null | undefined;
+    if (!attachment) return;
+
+    if (attachment.role === 'simson') {
+      this.endSession(attachment.sessionId, 'simson_closed');
+      return;
+    }
+
+    const sessionId = this.listenerToSession.get(ws);
+    this.listenerToSession.delete(ws);
+    if (!sessionId) return;
+    const session = this.sessions.get(sessionId);
+    if (!session || session.done) return;
+
+    session.offers.delete(ws);
+    if (session.winner === ws) {
+      this.endSession(sessionId, 'agent_disconnected');
+    } else if (!session.winner && session.offers.size === 0) {
+      this.endSession(sessionId, 'no_listeners');
+    }
+  }
+}

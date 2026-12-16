@@ -140,12 +140,14 @@ export async function POST(request: Request) {
         .single();
 
       const wsToken = createAgentCallWsToken(runId, userId);
+      const roomKey = run.id || runId;
 
       return NextResponse.json(
         {
           call: updated ?? inserted,
           wsToken,
           userId,
+          roomKey,
         },
         { status: 202 },
       );

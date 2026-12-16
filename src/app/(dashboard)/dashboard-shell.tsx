@@ -14,6 +14,7 @@ import {
 } from '@/contexts/voice-call-context';
 import { ActiveCallBar } from '@/components/inbox/active-call-bar';
 import { IncomingCallModal } from '@/components/inbox/incoming-call-modal';
+import { VoiceCallSetupBanner } from '@/components/inbox/voice-call-setup-banner';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
 import { AccountAccessAlert } from '@/components/layout/account-access-alert';
@@ -114,6 +115,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
           </div>
         )}
         <Header onOpenSidebar={() => setSidebarOpen(true)} />
+        <VoiceCallSetupBanner />
         {activeCall && (
           <ActiveCallBar
             call={activeCall}

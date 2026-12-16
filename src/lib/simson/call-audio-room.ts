@@ -12,7 +12,7 @@
  *   - Browser ↔ Server: `{"type":"simson_connected"}`, `{"type":"stop"}`
  */
 
-import { DurableObject } from 'cloudflare:workers';
+import { DurableObject, type DurableObjectState } from 'cloudflare:workers';
 
 const MAX_DRIFT_SECONDS = 300;
 const INBOUND_MAX_DRIFT_SECONDS = 60;
@@ -150,7 +150,7 @@ export class CallAudioRoom extends DurableObject<Env> {
   private inboundDecisionTimer: ReturnType<typeof setTimeout> | null = null;
   private inboundMediaSession: string | null = null;
 
-  constructor(ctx: unknown, env: Env) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
   }
 
@@ -317,18 +317,9 @@ export class CallAudioRoom extends DurableObject<Env> {
     }
 
     server.addEventListener('message', (event: MessageEvent) => {
-      if (typeof event.data === 'string') {
-        console.log('[CallAudioRoom] simson text msg', event.data.slice(0, 200));
-      }
       if (!this.agentSocket) return;
       try {
-        if (event.data instanceof ArrayBuffer) {
-          this.agentSocket.send(event.data);
-        } else if (ArrayBuffer.isView(event.data)) {
-          this.agentSocket.send(new Uint8Array(event.data.buffer as ArrayBuffer, event.data.byteOffset, event.data.byteLength));
-        } else if (typeof event.data === 'string') {
-          this.agentSocket.send(event.data);
-        }
+        this.agentSocket.send(event.data);
       } catch {
         // ignore send errors on closing socket
       }
@@ -370,7 +361,6 @@ export class CallAudioRoom extends DurableObject<Env> {
     return new Response(null, {
       status: 101,
       headers,
-      // @ts-expect-error Cloudflare Workers WebSocket response init
       webSocket: client,
     });
   }
@@ -417,15 +407,13 @@ export class CallAudioRoom extends DurableObject<Env> {
     server.addEventListener('message', (event: MessageEvent) => {
       if (!this.simsonSocket) return;
       try {
-        if (event.data instanceof ArrayBuffer) {
-          this.simsonSocket.send(event.data);
-        } else if (ArrayBuffer.isView(event.data)) {
-          this.simsonSocket.send(new Uint8Array(event.data.buffer as ArrayBuffer, event.data.byteOffset, event.data.byteLength));
-        } else if (typeof event.data === 'string') {
+        if (typeof event.data === 'string') {
           const parsed = JSON.parse(event.data) as { type?: string };
           if (parsed.type === 'stop') {
             this.simsonSocket.send(JSON.stringify({ type: 'stop' }));
           }
+        } else {
+          this.simsonSocket.send(event.data);
         }
       } catch {
         // ignore
@@ -450,7 +438,6 @@ export class CallAudioRoom extends DurableObject<Env> {
 
     return new Response(null, {
       status: 101,
-      // @ts-expect-error Cloudflare Workers WebSocket response init
       webSocket: client,
     });
   }

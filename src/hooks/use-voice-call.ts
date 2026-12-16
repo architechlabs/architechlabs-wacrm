@@ -29,6 +29,7 @@ export interface ActiveVoiceCall {
 
 export interface IncomingVoiceCall {
   id: string;
+  lineKey: string;
   whatsappConfigId: string;
   conversationId: string | null;
   fromNumber: string;
@@ -77,6 +78,9 @@ export function useVoiceCall() {
 
   const mutedRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
+  const inboundListenerWsRef = useRef<WebSocket | null>(null);
+  const inboundSessionIdRef = useRef<string | null>(null);
+  const inboundConnectedRef = useRef(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
@@ -88,7 +92,7 @@ export function useVoiceCall() {
     mutedRef.current = muted;
   }, [muted]);
 
-  const cleanupMedia = useCallback(() => {
+  const cleanupAudio = useCallback(() => {
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -105,6 +109,15 @@ export function useVoiceCall() {
       audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
+    pcmBufferRef.current = [];
+    playTimeRef.current = 0;
+    inboundListenerWsRef.current = null;
+    inboundSessionIdRef.current = null;
+    inboundConnectedRef.current = false;
+  }, []);
+
+  const cleanupMedia = useCallback(() => {
+    cleanupAudio();
     if (wsRef.current) {
       try {
         if (wsRef.current.readyState === WebSocket.OPEN) {
@@ -116,9 +129,7 @@ export function useVoiceCall() {
       }
       wsRef.current = null;
     }
-    pcmBufferRef.current = [];
-    playTimeRef.current = 0;
-  }, []);
+  }, [cleanupAudio]);
 
   useEffect(() => {
     return () => cleanupMedia();
@@ -137,6 +148,26 @@ export function useVoiceCall() {
     return () => clearInterval(id);
   }, [activeCall?.state, activeCall?.answeredAt]);
 
+  const playPcmFrame = useCallback((data: ArrayBuffer) => {
+    const ctx = audioCtxRef.current;
+    if (!ctx || data.byteLength < 2) return;
+    const int16 = new Int16Array(data);
+    const float32 = new Float32Array(int16.length);
+    for (let i = 0; i < int16.length; i++) {
+      float32[i] = int16[i] / 0x8000;
+    }
+    const buf = ctx.createBuffer(1, float32.length, TARGET_SAMPLE_RATE);
+    buf.getChannelData(0).set(float32);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    const maxLead = ctx.currentTime + 0.12;
+    const baseTime = playTimeRef.current > maxLead ? ctx.currentTime + 0.02 : playTimeRef.current;
+    const startAt = Math.max(ctx.currentTime, baseTime);
+    src.start(startAt);
+    playTimeRef.current = startAt + buf.duration;
+  }, []);
+
   const startCall = useCallback(
     async (params: {
       conversationId: string;
@@ -149,10 +180,18 @@ export function useVoiceCall() {
         return;
       }
 
+      // Create and resume AudioContext synchronously inside the user click gesture
+      // so Chrome does not suspend audio capture/playback after the async API call.
+      const audioCtx = new AudioContext();
+      if (audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => {});
+      }
+
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch {
+        void audioCtx.close().catch(() => {});
         toast.error('Microphone permission is required to make a voice call.');
         return;
       }
@@ -163,6 +202,7 @@ export function useVoiceCall() {
         conversationId: params.conversationId,
         contactName: params.contactName,
         toNumber: params.toNumber,
+        direction: 'outbound',
         state: 'connecting',
         failureCode: null,
         startedAt: Date.now(),
@@ -182,12 +222,14 @@ export function useVoiceCall() {
           call?: { id: string; state: VoiceCallUiState; failure_code?: string | null };
           wsToken?: string;
           userId?: string;
+          roomKey?: string;
           error?: string;
           code?: string;
         };
 
         if (!res.ok || !data.call || !data.wsToken || !data.userId) {
           stream.getTracks().forEach((t) => t.stop());
+          void audioCtx.close().catch(() => {});
           setActiveCall(null);
           toast.error(data.error || 'Could not start voice call.');
           return;
@@ -206,33 +248,19 @@ export function useVoiceCall() {
         );
 
         mediaStreamRef.current = stream;
-        const audioCtx = new AudioContext();
         audioCtxRef.current = audioCtx;
         playTimeRef.current = audioCtx.currentTime;
 
         const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${wsProto}//${window.location.host}/ws/agent-call?runId=${encodeURIComponent(runId)}&userId=${encodeURIComponent(data.userId)}&token=${encodeURIComponent(data.wsToken)}`;
+        const roomKey = data.roomKey || runId;
+        const wsUrl = `${wsProto}//${window.location.host}/ws/agent-call?runId=${encodeURIComponent(runId)}&roomKey=${encodeURIComponent(roomKey)}&userId=${encodeURIComponent(data.userId)}&token=${encodeURIComponent(data.wsToken)}`;
         const ws = new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
         wsRef.current = ws;
 
         ws.onmessage = (event) => {
           if (event.data instanceof ArrayBuffer) {
-            const ctx = audioCtxRef.current;
-            if (!ctx || event.data.byteLength < 2) return;
-            const int16 = new Int16Array(event.data);
-            const float32 = new Float32Array(int16.length);
-            for (let i = 0; i < int16.length; i++) {
-              float32[i] = int16[i] / 0x8000;
-            }
-            const buf = ctx.createBuffer(1, float32.length, TARGET_SAMPLE_RATE);
-            buf.getChannelData(0).set(float32);
-            const src = ctx.createBufferSource();
-            src.buffer = buf;
-            src.connect(ctx.destination);
-            const startAt = Math.max(ctx.currentTime, playTimeRef.current);
-            src.start(startAt);
-            playTimeRef.current = startAt + buf.duration;
+            playPcmFrame(event.data);
           } else if (typeof event.data === 'string') {
             try {
               const msg = JSON.parse(event.data) as { type?: string };
@@ -253,6 +281,7 @@ export function useVoiceCall() {
 
           processor.onaudioprocess = (e) => {
             if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+            if (wsRef.current.bufferedAmount >= 3200) return;
             const input = e.inputBuffer.getChannelData(0);
             const samples = downsampleToInt16(input, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
             const buf = pcmBufferRef.current;
@@ -306,21 +335,17 @@ export function useVoiceCall() {
         toast.error('Failed to start voice call.');
       }
     },
-    [activeCall, cleanupMedia],
+    [activeCall, cleanupMedia, playPcmFrame],
   );
 
-  const answerIncomingCall = useCallback(
-    async (incoming: IncomingVoiceCall) => {
+  const answerInboundOnSocket = useCallback(
+    async (incoming: IncomingVoiceCall, listenerWs: WebSocket | undefined) => {
       if (activeCall && !TERMINAL_STATES.has(activeCall.state)) {
         toast.error('Another voice call is already in progress.');
         return;
       }
-
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      } catch {
-        toast.error('Microphone permission is required to answer a voice call.');
+      if (!listenerWs || listenerWs.readyState !== WebSocket.OPEN) {
+        toast.error('Call connection is not ready. Please try again.');
         return;
       }
 
@@ -337,127 +362,133 @@ export function useVoiceCall() {
         answeredAt: null,
       });
 
+      let stream: MediaStream;
       try {
-        const res = await fetch(
-          `/api/whatsapp/calls/${encodeURIComponent(incoming.id)}/answer`,
-          { method: 'POST' },
-        );
-        const data = (await res.json()) as {
-          call?: { id: string; state: VoiceCallUiState };
-          wsToken?: string;
-          userId?: string;
-          roomKey?: string;
-          error?: string;
-        };
-
-        if (!res.ok || !data.call || !data.wsToken || !data.userId || !data.roomKey) {
-          stream.getTracks().forEach((t) => t.stop());
-          setActiveCall(null);
-          toast.error(data.error || 'Call is no longer available.');
-          return;
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        if (listenerWs.readyState === WebSocket.OPEN) {
+          listenerWs.send(JSON.stringify({ type: 'decline', sessionId: incoming.id }));
         }
+        setActiveCall(null);
+        toast.error('Microphone permission is required to answer a voice call.');
+        return;
+      }
 
-        const runId = data.call.id;
-        setActiveCall((prev) =>
-          prev
-            ? {
-                ...prev,
-                runId,
-                state: 'active',
-                answeredAt: Date.now(),
-              }
-            : null,
-        );
+      if (listenerWs.readyState !== WebSocket.OPEN) {
+        stream.getTracks().forEach((t) => t.stop());
+        setActiveCall(null);
+        toast.error('Call is no longer available.');
+        return;
+      }
 
+      try {
         mediaStreamRef.current = stream;
         const audioCtx = new AudioContext();
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
         audioCtxRef.current = audioCtx;
         playTimeRef.current = audioCtx.currentTime;
+        inboundListenerWsRef.current = listenerWs;
+        inboundSessionIdRef.current = incoming.id;
+        inboundConnectedRef.current = false;
 
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${wsProto}//${window.location.host}/ws/agent-call?runId=${encodeURIComponent(runId)}&roomKey=${encodeURIComponent(data.roomKey)}&userId=${encodeURIComponent(data.userId)}&token=${encodeURIComponent(data.wsToken)}`;
-        const ws = new WebSocket(wsUrl);
-        ws.binaryType = 'arraybuffer';
-        wsRef.current = ws;
+        const source = audioCtx.createMediaStreamSource(stream);
+        const processor = audioCtx.createScriptProcessor(2048, 1, 1);
+        processorRef.current = processor;
 
-        ws.onmessage = (event) => {
-          if (event.data instanceof ArrayBuffer) {
-            const ctx = audioCtxRef.current;
-            if (!ctx || event.data.byteLength < 2) return;
-            const int16 = new Int16Array(event.data);
-            const float32 = new Float32Array(int16.length);
-            for (let i = 0; i < int16.length; i++) {
-              float32[i] = int16[i] / 0x8000;
-            }
-            const buf = ctx.createBuffer(1, float32.length, TARGET_SAMPLE_RATE);
-            buf.getChannelData(0).set(float32);
-            const src = ctx.createBufferSource();
-            src.buffer = buf;
-            src.connect(ctx.destination);
-            const startAt = Math.max(ctx.currentTime, playTimeRef.current);
-            src.start(startAt);
-            playTimeRef.current = startAt + buf.duration;
-          } else if (typeof event.data === 'string') {
-            try {
-              const msg = JSON.parse(event.data) as { type?: string };
-              if (msg.type === 'simson_disconnected') {
-                cleanupMedia();
-                setActiveCall((prev) => (prev ? { ...prev, state: 'ended' } : null));
-              }
-            } catch {
-              // ignore
-            }
+        processor.onaudioprocess = (e) => {
+          const ws = inboundListenerWsRef.current;
+          if (!ws || ws.readyState !== WebSocket.OPEN || !inboundConnectedRef.current) return;
+          if (ws.bufferedAmount >= 3200) return;
+          const input = e.inputBuffer.getChannelData(0);
+          const samples = downsampleToInt16(input, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
+          const buf = pcmBufferRef.current;
+          for (let i = 0; i < samples.length; i++) {
+            buf.push(mutedRef.current ? 0 : samples[i]);
+          }
+          while (buf.length >= FRAME_SAMPLES) {
+            const frame = new Int16Array(buf.splice(0, FRAME_SAMPLES));
+            ws.send(frame.buffer);
           }
         };
 
-        ws.onopen = () => {
-          const source = audioCtx.createMediaStreamSource(stream);
-          const processor = audioCtx.createScriptProcessor(2048, 1, 1);
-          processorRef.current = processor;
+        source.connect(processor);
+        processor.connect(audioCtx.destination);
 
-          processor.onaudioprocess = (e) => {
-            if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-            const input = e.inputBuffer.getChannelData(0);
-            const samples = downsampleToInt16(input, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
-            const buf = pcmBufferRef.current;
-            for (let i = 0; i < samples.length; i++) {
-              buf.push(mutedRef.current ? 0 : samples[i]);
-            }
-            while (buf.length >= FRAME_SAMPLES) {
-              const frame = new Int16Array(buf.splice(0, FRAME_SAMPLES));
-              wsRef.current.send(frame.buffer);
-            }
-          };
-
-          source.connect(processor);
-          processor.connect(audioCtx.destination);
-        };
+        listenerWs.send(JSON.stringify({ type: 'answer', sessionId: incoming.id }));
       } catch {
         stream.getTracks().forEach((t) => t.stop());
-        cleanupMedia();
+        cleanupAudio();
+        if (listenerWs.readyState === WebSocket.OPEN) {
+          listenerWs.send(JSON.stringify({ type: 'decline', sessionId: incoming.id }));
+        }
         setActiveCall(null);
-        toast.error('Failed to answer voice call.');
+        toast.error('Failed to initialize audio for incoming call.');
       }
     },
-    [activeCall, cleanupMedia],
+    [activeCall, cleanupAudio],
   );
 
-  const declineIncomingCall = useCallback(async (callId: string) => {
-    try {
-      await fetch(`/api/whatsapp/calls/${encodeURIComponent(callId)}/decline`, {
-        method: 'POST',
-      });
-    } catch {
-      // ignore
-    }
+  const handleInboundBinary = useCallback(
+    (data: ArrayBuffer) => {
+      if (!inboundConnectedRef.current) return;
+      playPcmFrame(data);
+    },
+    [playPcmFrame],
+  );
+
+  const handleInboundConnected = useCallback((sessionId: string) => {
+    if (inboundSessionIdRef.current !== sessionId) return;
+    inboundConnectedRef.current = true;
+    setActiveCall((prev) =>
+      prev && prev.runId === sessionId
+        ? {
+            ...prev,
+            state: 'active',
+            answeredAt: Date.now(),
+          }
+        : prev,
+    );
   }, []);
+
+  const handleInboundEnded = useCallback(
+    (sessionId: string, reason?: string) => {
+      if (inboundSessionIdRef.current !== sessionId) return;
+      cleanupAudio();
+      if (reason === 'answered_elsewhere') {
+        toast.info('Call was answered by another agent.');
+        setActiveCall(null);
+      } else {
+        setActiveCall((prev) =>
+          prev && prev.runId === sessionId ? { ...prev, state: 'ended' } : prev,
+        );
+      }
+    },
+    [cleanupAudio],
+  );
 
   const endCall = useCallback(async () => {
     const runId = activeCall?.runId;
     const direction = activeCall?.direction;
+    if (direction === 'inbound') {
+      const ws = inboundListenerWsRef.current;
+      const sessionId = inboundSessionIdRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN && sessionId) {
+        try {
+          ws.send(JSON.stringify({ type: 'hangup', sessionId }));
+        } catch {
+          // ignore
+        }
+      }
+      cleanupAudio();
+      setActiveCall(null);
+      return;
+    }
+
     cleanupMedia();
     setActiveCall(null);
-    if (runId && direction !== 'inbound') {
+    if (runId) {
       try {
         await fetch(`/api/whatsapp/calls/${encodeURIComponent(runId)}`, {
           method: 'DELETE',
@@ -466,24 +497,30 @@ export function useVoiceCall() {
         // ignore
       }
     }
-  }, [activeCall?.runId, activeCall?.direction, cleanupMedia]);
+  }, [activeCall?.runId, activeCall?.direction, cleanupAudio, cleanupMedia]);
 
   const toggleMute = useCallback(() => {
     setMuted((m) => !m);
   }, []);
 
   const dismissCall = useCallback(() => {
-    cleanupMedia();
+    if (activeCall?.direction === 'inbound') {
+      cleanupAudio();
+    } else {
+      cleanupMedia();
+    }
     setActiveCall(null);
-  }, [cleanupMedia]);
+  }, [activeCall?.direction, cleanupAudio, cleanupMedia]);
 
   return {
     activeCall,
     muted,
     elapsedSeconds,
     startCall,
-    answerIncomingCall,
-    declineIncomingCall,
+    answerInboundOnSocket,
+    handleInboundBinary,
+    handleInboundConnected,
+    handleInboundEnded,
     endCall,
     toggleMute,
     dismissCall,

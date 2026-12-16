@@ -28,11 +28,13 @@
   },
   "durable_objects": {
     "bindings": [
-      { "name": "CALL_AUDIO_ROOM", "class_name": "CallAudioRoom" }
+      { "name": "CALL_AUDIO_ROOM", "class_name": "CallAudioRoom" },
+      { "name": "INCOMING_CALL_LINE", "class_name": "IncomingCallLine" }
     ]
   },
   "migrations": [
-    { "tag": "v1_call_audio_room", "new_sqlite_classes": ["CallAudioRoom"] }
+    { "tag": "v1_call_audio_room", "new_sqlite_classes": ["CallAudioRoom"] },
+    { "tag": "v2_incoming_call_line", "new_sqlite_classes": ["IncomingCallLine"] }
   ],
   "triggers": { "crons": ["*/2 * * * *"] },
   "compatibility_date": "2026-08-15",

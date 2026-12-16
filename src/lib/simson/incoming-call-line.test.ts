@@ -1,0 +1,314 @@
+import crypto from 'node:crypto';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('cloudflare:workers', () => ({
+  DurableObject: class {
+    protected ctx: unknown;
+    protected env: unknown;
+    constructor(ctx: unknown, env: unknown) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
+import {
+  IncomingCallLine,
+  INBOUND_DECISION_TIMEOUT_MS,
+  verifyInboundSimsonRequest,
+  verifyListenerToken,
+  type IncomingCallLineEnv,
+} from './incoming-call-line';
+import { createAgentCallWsToken } from './webhook-signature';
+
+class FakeWebSocket {
+  static OPEN = 1;
+  readyState = 1;
+  sent: Array<string | ArrayBuffer> = [];
+  closed = false;
+  closeCode?: number;
+  closeReason?: string;
+  private attachment: unknown = null;
+
+  send(data: string | ArrayBuffer) {
+    this.sent.push(data);
+  }
+  close(code?: number, reason?: string) {
+    this.closed = true;
+    this.readyState = 3;
+    this.closeCode = code;
+    this.closeReason = reason;
+  }
+  serializeAttachment(val: unknown) {
+    this.attachment = val;
+  }
+  deserializeAttachment() {
+    return this.attachment;
+  }
+  jsonMessages() {
+    return this.sent
+      .filter((m): m is string => typeof m === 'string')
+      .map((m) => JSON.parse(m) as Record<string, unknown>);
+  }
+}
+
+describe('IncomingCallLine', () => {
+  const rawKey = crypto.randomBytes(32);
+  const b64Key = rawKey.toString('base64url');
+  const env: IncomingCallLineEnv = { SIMSON_MEDIA_SIGNING_KEY: b64Key };
+  const routeId = '790fbd53-687f-4cd5-973a-7489a3469762';
+  const appId = '4658263a-f643-4cfb-a151-ff58c785f36f';
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('verifies inbound 4-part HMAC and rejects skew, bad UUID, or unexpected run header', async () => {
+    const now = 1_700_000_000;
+    const sessionId = 'a995af47-cd51-4322-b301-504e3be5c38a';
+    const payload = `${now}.${appId}.${routeId}.${sessionId}`;
+    const sig = crypto.createHmac('sha256', rawKey).update(payload).digest('hex');
+
+    const makeReq = (overrides: Record<string, string | null> = {}) => {
+      const headers = new Headers({
+        'X-Simson-Timestamp': String(now),
+        'X-Simson-App': appId,
+        'X-Simson-Media-Route': routeId,
+        'X-Simson-Media-Session': sessionId,
+        'X-Simson-Signature': sig,
+      });
+      for (const [k, v] of Object.entries(overrides)) {
+        if (v === null) headers.delete(k);
+        else headers.set(k, v);
+      }
+      return new Request('https://example.com/ws/simson-media', { headers });
+    };
+
+    expect((await verifyInboundSimsonRequest(makeReq(), env, now + 30)).ok).toBe(true);
+    expect((await verifyInboundSimsonRequest(makeReq(), env, now + 61)).ok).toBe(false);
+    expect(
+      (await verifyInboundSimsonRequest(makeReq({ 'X-Simson-Run': 'run-1' }), env, now)).ok,
+    ).toBe(false);
+    expect(
+      (
+        await verifyInboundSimsonRequest(
+          makeReq({ 'X-Simson-Media-Session': 'not-a-uuid' }),
+          env,
+          now,
+        )
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('verifies listener tokens and rejects expired or tampered tokens', async () => {
+    const now = 1_700_000_000;
+    const token = createAgentCallWsToken(routeId, 'user-1', {
+      secret: b64Key,
+      nowSeconds: now,
+      ttlSeconds: 60,
+    });
+    expect(await verifyListenerToken(routeId, 'user-1', token, env, now + 30)).toBe(true);
+    expect(await verifyListenerToken(routeId, 'user-1', token, env, now + 61)).toBe(false);
+    expect(await verifyListenerToken(routeId, 'user-2', token, env, now + 10)).toBe(false);
+  });
+
+  it('handles first-agent-wins, answered_elsewhere, and hangup cleanly', async () => {
+    const socketsByTag = new Map<string, FakeWebSocket[]>();
+    const ctx = {
+      acceptWebSocket(ws: FakeWebSocket, tags: string[] = []) {
+        for (const tag of tags) {
+          const list = socketsByTag.get(tag) ?? [];
+          list.push(ws);
+          socketsByTag.set(tag, list);
+        }
+      },
+      getWebSockets(tag?: string) {
+        return tag ? (socketsByTag.get(tag) ?? []) : [];
+      },
+      setWebSocketAutoResponse() {},
+      waitUntil() {},
+    };
+
+    const line = new IncomingCallLine(ctx as never, env);
+    const l1 = new FakeWebSocket();
+    const l2 = new FakeWebSocket();
+    const simson = new FakeWebSocket();
+    const sessionId = '11111111-1111-4111-8111-111111111111';
+
+    ctx.acceptWebSocket(l1, ['listener']);
+    l1.serializeAttachment({ role: 'listener', userId: 'u1', lineKey: routeId });
+    ctx.acceptWebSocket(l2, ['listener']);
+    l2.serializeAttachment({ role: 'listener', userId: 'u2', lineKey: routeId });
+
+    // Simulate inbound call session registration directly through the DO internals
+    // by invoking handleSimsonUpgrade via WebSocketPair stub
+    const originalPair = (globalThis as Record<string, unknown>).WebSocketPair;
+    (globalThis as Record<string, unknown>).WebSocketPair = class {
+      0 = new FakeWebSocket();
+      1 = simson;
+    };
+    const originalResponse = globalThis.Response;
+    // Node's Response rejects status 101, so stub Response for the upgrade return
+    const ResponseStub = class {
+      status: number;
+      constructor(_body: unknown, init?: { status?: number }) {
+        this.status = init?.status ?? 200;
+      }
+    };
+    (globalThis as Record<string, unknown>).Response = ResponseStub;
+
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const sig = crypto
+        .createHmac('sha256', rawKey)
+        .update(`${now}.${appId}.${routeId}.${sessionId}`)
+        .digest('hex');
+
+      const req = new Request('https://example.com/ws/simson-media', {
+        headers: {
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Protocol': 'simson.pcm.v1',
+          'X-Simson-Timestamp': String(now),
+          'X-Simson-App': appId,
+          'X-Simson-Media-Route': routeId,
+          'X-Simson-Media-Session': sessionId,
+          'X-Simson-Signature': sig,
+        },
+      });
+
+      const res = await line.fetch(req);
+      expect(res.status).toBe(101);
+      expect(l1.jsonMessages()).toContainEqual(
+        expect.objectContaining({ type: 'ringing', sessionId }),
+      );
+      expect(l2.jsonMessages()).toContainEqual(
+        expect.objectContaining({ type: 'ringing', sessionId }),
+      );
+
+      // Agent 1 answers first
+      await line.webSocketMessage(l1 as never, JSON.stringify({ type: 'answer', sessionId }));
+      expect(simson.jsonMessages()).toContainEqual({ type: 'ready' });
+      expect(l1.jsonMessages()).toContainEqual({ type: 'connected', sessionId });
+      expect(l2.jsonMessages()).toContainEqual({ type: 'answered_elsewhere', sessionId });
+
+      // Agent 2 late answer is ignored
+      await line.webSocketMessage(l2 as never, JSON.stringify({ type: 'answer', sessionId }));
+      expect(simson.jsonMessages().filter((m) => m.type === 'ready')).toHaveLength(1);
+
+      // Agent 1 hangs up -> Simson receives stop
+      await line.webSocketMessage(l1 as never, JSON.stringify({ type: 'hangup', sessionId }));
+      expect(simson.jsonMessages()).toContainEqual({ type: 'stop' });
+      expect(simson.closed).toBe(true);
+    } finally {
+      (globalThis as Record<string, unknown>).WebSocketPair = originalPair;
+      (globalThis as Record<string, unknown>).Response = originalResponse;
+    }
+  });
+
+  it('rejects immediately when no listeners are connected and rejects on 6s timeout', async () => {
+    const socketsByTag = new Map<string, FakeWebSocket[]>();
+    const ctx = {
+      acceptWebSocket(ws: FakeWebSocket, tags: string[] = []) {
+        for (const tag of tags) {
+          const list = socketsByTag.get(tag) ?? [];
+          list.push(ws);
+          socketsByTag.set(tag, list);
+        }
+      },
+      getWebSockets(tag?: string) {
+        return tag ? (socketsByTag.get(tag) ?? []) : [];
+      },
+      setWebSocketAutoResponse() {},
+      waitUntil() {},
+    };
+
+    const line = new IncomingCallLine(ctx as never, env);
+    const originalPair = (globalThis as Record<string, unknown>).WebSocketPair;
+    const originalResponse = globalThis.Response;
+    const ResponseStub = class {
+      status: number;
+      constructor(_body: unknown, init?: { status?: number }) {
+        this.status = init?.status ?? 200;
+      }
+    };
+    (globalThis as Record<string, unknown>).Response = ResponseStub;
+
+    try {
+      // Case 1: no listeners -> immediate reject
+      const simson1 = new FakeWebSocket();
+      (globalThis as Record<string, unknown>).WebSocketPair = class {
+        0 = new FakeWebSocket();
+        1 = simson1;
+      };
+      const now = Math.floor(Date.now() / 1000);
+      const s1 = '22222222-2222-4222-8222-222222222222';
+      const sig1 = crypto
+        .createHmac('sha256', rawKey)
+        .update(`${now}.${appId}.${routeId}.${s1}`)
+        .digest('hex');
+
+      await line.fetch(
+        new Request('https://example.com/ws/simson-media', {
+          headers: {
+            Upgrade: 'websocket',
+            'Sec-WebSocket-Protocol': 'simson.pcm.v1',
+            'X-Simson-Timestamp': String(now),
+            'X-Simson-App': appId,
+            'X-Simson-Media-Route': routeId,
+            'X-Simson-Media-Session': s1,
+            'X-Simson-Signature': sig1,
+          },
+        }),
+      );
+      expect(simson1.jsonMessages()).toContainEqual({ type: 'reject' });
+      expect(simson1.closed).toBe(true);
+
+      // Case 2: listener present, no answer -> reject after 6s timeout
+      const l1 = new FakeWebSocket();
+      ctx.acceptWebSocket(l1, ['listener']);
+      l1.serializeAttachment({ role: 'listener', userId: 'u1', lineKey: routeId });
+
+      const simson2 = new FakeWebSocket();
+      (globalThis as Record<string, unknown>).WebSocketPair = class {
+        0 = new FakeWebSocket();
+        1 = simson2;
+      };
+      const s2 = '33333333-3333-4333-8333-333333333333';
+      const sig2 = crypto
+        .createHmac('sha256', rawKey)
+        .update(`${now}.${appId}.${routeId}.${s2}`)
+        .digest('hex');
+
+      await line.fetch(
+        new Request('https://example.com/ws/simson-media', {
+          headers: {
+            Upgrade: 'websocket',
+            'Sec-WebSocket-Protocol': 'simson.pcm.v1',
+            'X-Simson-Timestamp': String(now),
+            'X-Simson-App': appId,
+            'X-Simson-Media-Route': routeId,
+            'X-Simson-Media-Session': s2,
+            'X-Simson-Signature': sig2,
+          },
+        }),
+      );
+      expect(simson2.closed).toBe(false);
+      vi.advanceTimersByTime(INBOUND_DECISION_TIMEOUT_MS);
+      expect(simson2.jsonMessages()).toContainEqual({ type: 'reject' });
+      expect(simson2.closed).toBe(true);
+      expect(l1.jsonMessages()).toContainEqual({
+        type: 'ended',
+        sessionId: s2,
+        reason: 'timeout',
+      });
+    } finally {
+      (globalThis as Record<string, unknown>).WebSocketPair = originalPair;
+      (globalThis as Record<string, unknown>).Response = originalResponse;
+    }
+  });
+});

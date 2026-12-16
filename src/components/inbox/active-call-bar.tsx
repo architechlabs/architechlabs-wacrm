@@ -1,8 +1,9 @@
 'use client';
 
-import { PhoneOff, Mic, MicOff, X } from 'lucide-react';
+import { PhoneOff, Mic, MicOff, X, Phone } from 'lucide-react';
 import type { ActiveVoiceCall } from '@/hooks/use-voice-call';
 import { cn } from '@/lib/utils';
+import { DraggableCallCard } from './draggable-call-card';
 
 interface ActiveCallBarProps {
   call: ActiveVoiceCall;
@@ -42,6 +43,13 @@ function statusLabel(call: ActiveVoiceCall, elapsedSeconds: number): string {
   }
 }
 
+function getInitials(label: string): string {
+  const parts = label.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
 export function ActiveCallBar({
   call,
   muted,
@@ -52,38 +60,33 @@ export function ActiveCallBar({
 }: ActiveCallBarProps) {
   const isTerminal =
     call.state === 'ended' || call.state === 'rejected' || call.state === 'cancelled';
+  const initials = getInitials(call.contactName);
 
   return (
-    <div
-      className={cn(
-        'flex items-center justify-between gap-3 border-b border-border px-4 py-2 text-xs',
-        call.state === 'active'
-          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-          : isTerminal
-            ? 'bg-muted/60 text-muted-foreground'
-            : 'bg-primary/10 text-primary',
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <span
-          className={cn(
-            'h-2 w-2 flex-shrink-0 rounded-full',
-            call.state === 'active'
-              ? 'bg-emerald-500'
-              : isTerminal
-                ? 'bg-muted-foreground'
-                : 'animate-pulse bg-primary',
+    <DraggableCallCard ariaLabel="Active WhatsApp voice call">
+      <div className="flex items-center gap-3">
+        <div className="relative flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-emerald-600/25 text-sm font-semibold text-emerald-300 ring-1 ring-white/10">
+          {initials || <Phone className="h-4 w-4" />}
+          {!isTerminal && (
+            <span
+              className={cn(
+                'absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-[#1f2428]',
+                call.state === 'active' ? 'bg-emerald-500' : 'animate-pulse bg-amber-400',
+              )}
+            />
           )}
-        />
-        <span className="truncate font-medium">
-          {call.contactName} ({call.toNumber})
-        </span>
-        <span className="flex-shrink-0 font-mono">
-          {statusLabel(call, elapsedSeconds)}
-        </span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold text-white">
+            {call.contactName || call.toNumber}
+          </p>
+          <p className="truncate text-xs text-zinc-400">
+            {statusLabel(call, elapsedSeconds)}
+          </p>
+        </div>
       </div>
 
-      <div className="flex flex-shrink-0 items-center gap-1.5">
+      <div className="mt-3.5 flex items-center justify-between gap-2">
         {!isTerminal ? (
           <>
             <button
@@ -92,36 +95,38 @@ export function ActiveCallBar({
               aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
               title={muted ? 'Unmute' : 'Mute'}
               className={cn(
-                'inline-flex h-7 w-7 items-center justify-center rounded-md border border-border transition-colors',
+                'inline-flex h-9 w-11 items-center justify-center rounded-full transition-colors',
                 muted
-                  ? 'bg-destructive/15 text-destructive'
-                  : 'bg-background/80 text-foreground hover:bg-muted',
+                  ? 'bg-white text-[#1f2428] hover:bg-zinc-200'
+                  : 'bg-white/10 text-white hover:bg-white/20',
               )}
             >
-              {muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+              {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
             </button>
             <button
               type="button"
               onClick={onEndCall}
               aria-label="Hang up call"
               title="Hang up"
-              className="inline-flex h-7 items-center gap-1 rounded-md bg-destructive px-2.5 text-xs font-medium text-destructive-foreground transition-colors hover:bg-destructive/90"
+              className="inline-flex h-9 items-center justify-center rounded-full bg-[#e51937] px-5 text-white transition-colors hover:bg-[#cc1530]"
             >
-              <PhoneOff className="h-3.5 w-3.5" />
-              <span>End</span>
+              <PhoneOff className="h-4 w-4" />
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Dismiss call status"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md hover:bg-muted"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex w-full justify-end">
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Dismiss call status"
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-white/10 px-3 text-xs font-medium text-white transition-colors hover:bg-white/20"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Dismiss</span>
+            </button>
+          </div>
         )}
       </div>
-    </div>
+    </DraggableCallCard>
   );
 }
