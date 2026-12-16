@@ -8,6 +8,7 @@ import {
   rpcResult,
 } from '@/lib/auth/rbac-api';
 import { generateInviteToken, inviteExpiresAt } from '@/lib/auth/invitations';
+import { sendInviteEmail } from '@/lib/email/gmail';
 
 export async function GET(request: Request) {
   try {
@@ -66,8 +67,18 @@ export async function POST(request: Request) {
     if (error || !token) return rpcResult(data, error);
     const base =
       process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin;
+    const url = new URL(`/join/${token}`, base).toString();
+    const emailResult =
+      typeof payload.email === 'string' && payload.email.trim()
+        ? await sendInviteEmail({ to: payload.email.trim(), inviteUrl: url })
+        : { sent: false };
     return NextResponse.json(
-      { data, url: new URL(`/join/${token}`, base).toString() },
+      {
+        data,
+        url,
+        emailSent: emailResult.sent,
+        ...(emailResult.error ? { emailError: emailResult.error } : {}),
+      },
       {
         status: 201,
         headers: {

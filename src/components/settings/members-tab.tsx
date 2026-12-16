@@ -50,7 +50,7 @@ async function mutateAccess(
   action: string,
   target: string | null,
   payload: object = {}
-): Promise<{ url?: string }> {
+): Promise<{ url?: string; emailSent?: boolean; emailError?: string }> {
   const response = await fetch('/api/account/access', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -198,7 +198,11 @@ export function MembersTab() {
       });
       setInviteUrl(body.url ?? '');
       setInviteEmail('');
-      setMessage('Invitation created. Copy the one-time link now.');
+      setMessage(
+        body.emailSent
+          ? 'Invitation email sent. You can also copy the one-time link below.'
+          : 'Invitation created. Copy the one-time link now.'
+      );
     });
   };
 
