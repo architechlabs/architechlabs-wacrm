@@ -8,6 +8,12 @@ import {
 } from '@/lib/auth/permission-model';
 import { AuthProvider, useAuth } from '@/hooks/use-auth';
 import { WhatsAppNumberProvider } from '@/hooks/use-whatsapp-number';
+import {
+  VoiceCallProvider,
+  useVoiceCallContext,
+} from '@/contexts/voice-call-context';
+import { ActiveCallBar } from '@/components/inbox/active-call-bar';
+import { IncomingCallModal } from '@/components/inbox/incoming-call-modal';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
 import { AccountAccessAlert } from '@/components/layout/account-access-alert';
@@ -20,6 +26,17 @@ import { PresenceHeartbeat } from '@/components/presence/presence-heartbeat';
 function DashboardShellInner({ children }: { children: React.ReactNode }) {
   const { user, loading, profileLoading, accountStatus, signOut, access } =
     useAuth();
+  const {
+    activeCall,
+    incomingCall,
+    muted: callMuted,
+    elapsedSeconds: callElapsedSeconds,
+    answerCall,
+    declineCall,
+    endCall,
+    toggleMute,
+    dismissCall,
+  } = useVoiceCallContext();
   const router = useRouter();
   const pathname = usePathname();
   const permission = PAGE_PERMISSIONS[`/${pathname.split('/')[1]}`];
@@ -97,6 +114,16 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
           </div>
         )}
         <Header onOpenSidebar={() => setSidebarOpen(true)} />
+        {activeCall && (
+          <ActiveCallBar
+            call={activeCall}
+            muted={callMuted}
+            elapsedSeconds={callElapsedSeconds}
+            onToggleMute={toggleMute}
+            onEndCall={endCall}
+            onDismiss={dismissCall}
+          />
+        )}
         {/* Thinner horizontal padding on mobile so cards have room to breathe. */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6">
           {/* Above every page: writes are being rejected and here's why.
@@ -115,6 +142,13 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
           )}
         </main>
       </div>
+      {incomingCall && (
+        <IncomingCallModal
+          call={incomingCall}
+          onAccept={answerCall}
+          onDecline={declineCall}
+        />
+      )}
     </div>
   );
 }
@@ -123,7 +157,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
     <AuthProvider>
       <WhatsAppNumberProvider>
-        <DashboardShellInner>{children}</DashboardShellInner>
+        <VoiceCallProvider>
+          <DashboardShellInner>{children}</DashboardShellInner>
+        </VoiceCallProvider>
       </WhatsAppNumberProvider>
     </AuthProvider>
   );

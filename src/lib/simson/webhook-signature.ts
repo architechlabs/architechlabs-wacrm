@@ -97,6 +97,54 @@ export function verifySimsonMediaSignature(
 }
 
 /**
+ * Verify Simson inbound `#stream` WebSocket media upgrade signature.
+ *
+ * Payload: `${Timestamp}.${App}.${Media-Route}.${Media-Session}`
+ * Clock skew: <= 60 seconds per Simson `#stream` spec.
+ */
+export function verifySimsonInboundMediaSignature(
+  headers: {
+    timestamp: string | null;
+    app: string | null;
+    mediaRoute: string | null;
+    mediaSession: string | null;
+    signature: string | null;
+  },
+  options?: { signingKey?: string; nowSeconds?: number },
+): boolean {
+  const signingKey = options?.signingKey ?? process.env.SIMSON_MEDIA_SIGNING_KEY;
+  if (
+    !signingKey ||
+    !headers.timestamp ||
+    !headers.app ||
+    !headers.mediaRoute ||
+    !headers.mediaSession ||
+    !headers.signature
+  ) {
+    return false;
+  }
+
+  const ts = Number(headers.timestamp);
+  if (!Number.isInteger(ts)) return false;
+
+  const nowSeconds = options?.nowSeconds ?? Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - ts) > 60) return false;
+
+  if (!/^[a-f0-9]{64}$/.test(headers.signature)) return false;
+
+  const keyBytes = decodeBase64UrlKey(signingKey);
+  const payload = [
+    headers.timestamp,
+    headers.app,
+    headers.mediaRoute,
+    headers.mediaSession,
+  ].join('.');
+  const expected = crypto.createHmac('sha256', keyBytes).update(payload).digest('hex');
+
+  return timingSafeHexEqual(headers.signature, expected);
+}
+
+/**
  * Sign a short-lived token for the agent browser to connect to `/ws/agent-call`.
  * Format: `${expSeconds}.${hexHmac}` over `${runId}.${userId}.${expSeconds}`.
  */

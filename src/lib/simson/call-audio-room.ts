@@ -15,11 +15,15 @@
 import { DurableObject } from 'cloudflare:workers';
 
 const MAX_DRIFT_SECONDS = 300;
+const INBOUND_MAX_DRIFT_SECONDS = 60;
+const INBOUND_DECISION_TIMEOUT_MS = 7500;
 const SIMSON_SUBPROTOCOL = 'simson.pcm.v1';
 
 interface Env {
   SIMSON_MEDIA_SIGNING_KEY?: string;
   ENCRYPTION_KEY?: string;
+  NEXT_PUBLIC_SUPABASE_URL?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
 function base64UrlToBytes(b64url: string): Uint8Array {
@@ -54,45 +58,66 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-async function verifySimsonUpgrade(request: Request, env: Env): Promise<{ ok: boolean; reason: string }> {
-  const signingKey = env.SIMSON_MEDIA_SIGNING_KEY;
-  if (!signingKey) return { ok: false, reason: 'missing_signing_key' };
+interface SimsonUpgradeCheck {
+  ok: boolean;
+  reason: string;
+  direction: 'outbound' | 'inbound';
+  mediaRoute: string | null;
+  mediaSession: string | null;
+}
 
+async function verifySimsonUpgrade(request: Request, env: Env): Promise<SimsonUpgradeCheck> {
+  const signingKey = env.SIMSON_MEDIA_SIGNING_KEY;
   const ts = request.headers.get('X-Simson-Timestamp');
   const app = request.headers.get('X-Simson-App');
   const route = request.headers.get('X-Simson-Media-Route');
   const session = request.headers.get('X-Simson-Media-Session');
   const run = request.headers.get('X-Simson-Run');
   const sig = request.headers.get('X-Simson-Signature');
+  const direction: 'outbound' | 'inbound' = run ? 'outbound' : 'inbound';
 
-  if (!ts || !app || !route || !session || !run || !sig) {
+  if (!signingKey) {
+    return { ok: false, reason: 'missing_signing_key', direction, mediaRoute: route, mediaSession: session };
+  }
+
+  if (!ts || !app || !route || !session || !sig) {
     return {
       ok: false,
       reason: `missing_header:${JSON.stringify({ ts: !!ts, app: !!app, route: !!route, session: !!session, run: !!run, sig: !!sig })}`,
+      direction,
+      mediaRoute: route,
+      mediaSession: session,
     };
   }
   const tsNum = Number(ts);
-  if (!Number.isInteger(tsNum)) return { ok: false, reason: 'invalid_ts' };
-  const now = Math.floor(Date.now() / 1000);
-  if (Math.abs(now - tsNum) > MAX_DRIFT_SECONDS) {
-    return { ok: false, reason: `ts_drift:${now - tsNum}` };
+  if (!Number.isInteger(tsNum)) {
+    return { ok: false, reason: 'invalid_ts', direction, mediaRoute: route, mediaSession: session };
   }
-  if (!/^[a-f0-9]{64}$/.test(sig)) return { ok: false, reason: 'invalid_sig_format' };
+  const now = Math.floor(Date.now() / 1000);
+  const maxDrift = direction === 'inbound' ? INBOUND_MAX_DRIFT_SECONDS : MAX_DRIFT_SECONDS;
+  if (Math.abs(now - tsNum) > maxDrift) {
+    return { ok: false, reason: `ts_drift:${now - tsNum}`, direction, mediaRoute: route, mediaSession: session };
+  }
+  if (!/^[a-f0-9]{64}$/.test(sig)) {
+    return { ok: false, reason: 'invalid_sig_format', direction, mediaRoute: route, mediaSession: session };
+  }
 
   const keyBytes = base64UrlToBytes(signingKey);
-  const payload5 = `${ts}.${app}.${route}.${session}.${run}`;
-  const expected5 = await hmacSha256Hex(keyBytes, payload5);
-  if (constantTimeEqual(sig, expected5)) {
-    return { ok: true, reason: 'ok_5part' };
+  if (run) {
+    const payload5 = `${ts}.${app}.${route}.${session}.${run}`;
+    const expected5 = await hmacSha256Hex(keyBytes, payload5);
+    if (constantTimeEqual(sig, expected5)) {
+      return { ok: true, reason: 'ok_5part', direction: 'outbound', mediaRoute: route, mediaSession: session };
+    }
   }
 
   const payload4 = `${ts}.${app}.${route}.${session}`;
   const expected4 = await hmacSha256Hex(keyBytes, payload4);
   if (constantTimeEqual(sig, expected4)) {
-    return { ok: true, reason: 'ok_4part' };
+    return { ok: true, reason: 'ok_4part', direction, mediaRoute: route, mediaSession: session };
   }
 
-  return { ok: false, reason: 'sig_mismatch' };
+  return { ok: false, reason: 'sig_mismatch', direction, mediaRoute: route, mediaSession: session };
 }
 
 async function verifyAgentToken(
@@ -121,9 +146,95 @@ async function verifyAgentToken(
 export class CallAudioRoom extends DurableObject<Env> {
   private simsonSocket: WebSocket | null = null;
   private agentSocket: WebSocket | null = null;
+  private pendingInboundReady = false;
+  private inboundDecisionTimer: ReturnType<typeof setTimeout> | null = null;
+  private inboundMediaSession: string | null = null;
 
   constructor(ctx: unknown, env: Env) {
     super(ctx, env);
+  }
+
+  private clearInboundTimer() {
+    if (this.inboundDecisionTimer) {
+      clearTimeout(this.inboundDecisionTimer);
+      this.inboundDecisionTimer = null;
+    }
+  }
+
+  private async registerInboundCall(mediaRoute: string, mediaSession: string, callerHint: string | null) {
+    const supabaseUrl = this.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceKey = this.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!supabaseUrl || !serviceKey) return;
+
+    const headers = {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      const cfgRes = await fetch(
+        `${supabaseUrl}/rest/v1/whatsapp_config?select=id,account_id,display_phone_number&simson_inbound_media_route_id=eq.${encodeURIComponent(mediaRoute)}&limit=1`,
+        { headers },
+      );
+      if (!cfgRes.ok) return;
+      const configs = (await cfgRes.json()) as Array<{
+        id: string;
+        account_id: string;
+        display_phone_number: string | null;
+      }>;
+      const cfg = configs[0];
+      if (!cfg) return;
+
+      const fromNumber = callerHint?.trim() || 'Unknown';
+      const toNumber = cfg.display_phone_number?.trim() || 'WhatsApp';
+
+      await fetch(`${supabaseUrl}/rest/v1/voice_calls`, {
+        method: 'POST',
+        headers: { ...headers, Prefer: 'resolution=ignore-duplicates' },
+        body: JSON.stringify({
+          account_id: cfg.account_id,
+          whatsapp_config_id: cfg.id,
+          direction: 'inbound',
+          from_number: fromNumber,
+          to_number: toNumber,
+          media_source: `media:${mediaRoute}`,
+          simson_media_route_id: mediaRoute,
+          simson_media_session_id: mediaSession,
+          state: 'ringing',
+        }),
+      });
+    } catch (err) {
+      console.error('[CallAudioRoom] failed to register inbound call', err);
+    }
+  }
+
+  private async markInboundCallEnded(mediaSession: string) {
+    const supabaseUrl = this.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceKey = this.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!supabaseUrl || !serviceKey) return;
+
+    try {
+      const now = new Date().toISOString();
+      await fetch(
+        `${supabaseUrl}/rest/v1/voice_calls?simson_media_session_id=eq.${encodeURIComponent(mediaSession)}&state=eq.ringing`,
+        {
+          method: 'PATCH',
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            state: 'ended',
+            ended_at: now,
+            updated_at: now,
+          }),
+        },
+      );
+    } catch {
+      // best-effort cleanup
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -146,6 +257,7 @@ export class CallAudioRoom extends DurableObject<Env> {
     console.log('[CallAudioRoom] simson upgrade', {
       ok: check.ok,
       reason: check.reason,
+      direction: check.direction,
       proto: request.headers.get('Sec-WebSocket-Protocol'),
       hasAgent: !!this.agentSocket,
     });
@@ -153,7 +265,7 @@ export class CallAudioRoom extends DurableObject<Env> {
       return new Response('Unauthorized', { status: 401 });
     }
 
-    // Allow only one Simson media connection per run.
+    // Allow only one Simson media connection per run/session.
     if (this.simsonSocket) {
       return new Response('Media session already active for run', { status: 409 });
     }
@@ -166,15 +278,42 @@ export class CallAudioRoom extends DurableObject<Env> {
     server.accept();
     this.simsonSocket = server;
 
-    // Immediately acknowledge readiness per Simson simson.pcm.v1 protocol.
-    server.send(JSON.stringify({ type: 'ready' }));
-
-    if (this.agentSocket) {
-      try {
-        this.agentSocket.send(JSON.stringify({ type: 'simson_connected' }));
-      } catch {
-        // ignore if agent socket is closing
+    if (check.direction === 'outbound') {
+      // Immediately acknowledge readiness per Simson simson.pcm.v1 outbound protocol.
+      server.send(JSON.stringify({ type: 'ready' }));
+      if (this.agentSocket) {
+        try {
+          this.agentSocket.send(JSON.stringify({ type: 'simson_connected' }));
+        } catch {
+          // ignore if agent socket is closing
+        }
       }
+    } else {
+      // Inbound #stream protocol: wait up to 7.5s for an agent to answer before
+      // sending {"type":"ready"} or {"type":"reject"} (Simson enforces an 8s limit).
+      this.pendingInboundReady = true;
+      this.inboundMediaSession = check.mediaSession;
+      const callerHint =
+        request.headers.get('X-Simson-From') || request.headers.get('X-Simson-Caller');
+
+      if (check.mediaRoute && check.mediaSession) {
+        void this.registerInboundCall(check.mediaRoute, check.mediaSession, callerHint);
+      }
+
+      this.clearInboundTimer();
+      this.inboundDecisionTimer = setTimeout(() => {
+        if (!this.pendingInboundReady || this.simsonSocket !== server) return;
+        this.pendingInboundReady = false;
+        try {
+          server.send(JSON.stringify({ type: 'reject' }));
+          server.close(1000, 'No agent answered in time');
+        } catch {
+          // ignore
+        }
+        if (this.inboundMediaSession) {
+          void this.markInboundCallEnded(this.inboundMediaSession);
+        }
+      }, INBOUND_DECISION_TIMEOUT_MS);
     }
 
     server.addEventListener('message', (event: MessageEvent) => {
@@ -202,6 +341,11 @@ export class CallAudioRoom extends DurableObject<Env> {
         code: closeEv?.code,
         reason: closeEv?.reason,
       });
+      this.clearInboundTimer();
+      if (this.pendingInboundReady && this.inboundMediaSession) {
+        void this.markInboundCallEnded(this.inboundMediaSession);
+      }
+      this.pendingInboundReady = false;
       if (this.simsonSocket === server) this.simsonSocket = null;
       if (this.agentSocket) {
         try {
@@ -258,6 +402,15 @@ export class CallAudioRoom extends DurableObject<Env> {
     this.agentSocket = server;
 
     if (this.simsonSocket) {
+      if (this.pendingInboundReady) {
+        this.pendingInboundReady = false;
+        this.clearInboundTimer();
+        try {
+          this.simsonSocket.send(JSON.stringify({ type: 'ready' }));
+        } catch {
+          // ignore
+        }
+      }
       server.send(JSON.stringify({ type: 'simson_connected' }));
     }
 

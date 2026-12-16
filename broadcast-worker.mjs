@@ -8,14 +8,14 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === '/ws/simson-media' || url.pathname === '/ws/agent-call') {
-      const runId =
+      const roomKey =
         url.pathname === '/ws/simson-media'
-          ? request.headers.get('X-Simson-Run')
-          : url.searchParams.get('runId');
-      if (!runId) {
-        return new Response('Missing run ID', { status: 400 });
+          ? request.headers.get('X-Simson-Run') || request.headers.get('X-Simson-Media-Session')
+          : url.searchParams.get('roomKey') || url.searchParams.get('runId');
+      if (!roomKey) {
+        return new Response('Missing room key', { status: 400 });
       }
-      const id = env.CALL_AUDIO_ROOM.idFromName(runId);
+      const id = env.CALL_AUDIO_ROOM.idFromName(roomKey);
       return env.CALL_AUDIO_ROOM.get(id).fetch(request);
     }
     return openNextWorker.fetch(request, env, ctx);

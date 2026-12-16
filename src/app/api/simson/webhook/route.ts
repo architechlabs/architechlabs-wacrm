@@ -38,6 +38,10 @@ const EVENT_TO_STATE: Record<string, string> = {
   'whatsapp.call.terminate': 'ended',
   'outgoing.connected': 'active',
   'outgoing.ended': 'ended',
+  'incoming.ringing': 'ringing',
+  'incoming.connected': 'active',
+  'incoming.missed': 'ended',
+  'incoming.ended': 'ended',
 };
 
 const TERMINAL_STATES = new Set(['ended', 'rejected', 'cancelled']);

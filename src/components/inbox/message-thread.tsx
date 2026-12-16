@@ -60,8 +60,7 @@ import {
   type TemplateSendOptions,
 } from "./template-picker";
 import { AiThreadBanner } from "./ai-thread-banner";
-import { ActiveCallBar } from "./active-call-bar";
-import { useVoiceCall } from "@/hooks/use-voice-call";
+import { useVoiceCallContext } from "@/contexts/voice-call-context";
 import { buildReplyPreview } from "./reply-quote";
 import { renderTemplateBody } from "@/lib/whatsapp/template-body";
 import { downloadChatExport } from "@/lib/inbox/download-export";
@@ -236,13 +235,8 @@ export function MessageThread({
   const [exportingChat, setExportingChat] = useState(false);
   const {
     activeCall,
-    muted: callMuted,
-    elapsedSeconds: callElapsedSeconds,
     startCall,
-    endCall,
-    toggleMute,
-    dismissCall,
-  } = useVoiceCall();
+  } = useVoiceCallContext();
   const handleExportChat = useCallback(async () => {
     if (!conversation || exportingChat) return;
     setExportingChat(true);
@@ -1304,17 +1298,6 @@ export function MessageThread({
           </div>
         )}
       </div>
-
-      {activeCall && (
-        <ActiveCallBar
-          call={activeCall}
-          muted={callMuted}
-          elapsedSeconds={callElapsedSeconds}
-          onToggleMute={toggleMute}
-          onEndCall={endCall}
-          onDismiss={dismissCall}
-        />
-      )}
 
       {/* AI auto-reply banner — take over an active bot, or resume it
           after a handoff. Renders nothing unless the account has
