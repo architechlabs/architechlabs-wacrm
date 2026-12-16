@@ -24,6 +24,8 @@ type Invitation = {
   email: string;
   expires_at: string;
   created_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
 };
 
 type Role = {
@@ -74,7 +76,7 @@ function formatDate(value: string) {
 }
 
 export function MembersTab() {
-  const { user, refreshProfile } = useAuth();
+  const { user } = useAuth();
   const canViewMembers = usePermission('members.view');
   const canInvite = usePermission('members.invite');
   const canEditMembers = usePermission('members.edit');
@@ -101,7 +103,10 @@ export function MembersTab() {
     setMembers(memberRows);
     setInvitations(
       invitationRows.filter(
-        (invitation) => Date.parse(invitation.expires_at) > Date.now()
+        (invitation) =>
+          !invitation.accepted_at &&
+          !invitation.revoked_at &&
+          Date.parse(invitation.expires_at) > Date.now()
       )
     );
     setRoles(roleRows);
@@ -143,7 +148,6 @@ export function MembersTab() {
     try {
       await operation();
       await load();
-      await refreshProfile();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Access change failed');
     } finally {

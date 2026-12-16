@@ -193,9 +193,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // refreshProfile() callback. Reads the current session's user id and
   // pulls the matching profile row along with its account summary.
   const fetchProfile = useCallback(
-    async (userId: string) => {
+    async (userId: string, options?: { background?: boolean }) => {
       if (!profileInitialization.isActive(userId)) return;
-      setProfileLoading(true);
+      if (!options?.background) setProfileLoading(true);
       setStatusDetail(null);
       await profileInitialization.run(
         userId,
@@ -465,7 +465,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     if (!user?.id) return;
-    await fetchProfile(user.id);
+    await fetchProfile(user.id, { background: true });
   }, [user?.id, fetchProfile]);
 
   // Derive the role booleans once per profile change rather than on
