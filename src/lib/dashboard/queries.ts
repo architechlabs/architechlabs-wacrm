@@ -4,12 +4,14 @@ import {
   DOW_SHORT_MON_FIRST,
   mondayIndex,
   kolkataDayStart,
-  kolkataDayKey,
 } from './date-utils'
 import type {
   ActivityItem,
   ConversationsSeriesPoint,
+  ConversationsSeriesResult,
+  DashboardOverview,
   MetricsBundle,
+  PeakHourPoint,
   PipelineDonutData,
   PipelineStageSlice,
   ResponseTimeBucket,
@@ -112,19 +114,41 @@ export async function loadMetrics(db: DB): Promise<MetricsBundle> {
 
 // --- 2. Conversations over time ---------------------------------------
 
+export async function loadDashboardOverview(
+  whatsappConfigId?: string | null,
+): Promise<DashboardOverview> {
+  const params = new URLSearchParams()
+  if (whatsappConfigId) params.set('whatsapp_config_id', whatsappConfigId)
+  const qs = params.toString()
+  const response = await fetch(`/api/dashboard/overview${qs ? `?${qs}` : ''}`, {
+    cache: 'no-store',
+  })
+  const body = (await response.json().catch(() => ({}))) as {
+    data?: DashboardOverview
+    error?: string
+  }
+  if (!response.ok || !body.data) {
+    throw new DashboardSeriesHttpError(
+      response.status,
+      body.error ?? `Could not load dashboard overview (${response.status})`,
+    )
+  }
+  return body.data
+}
+
 export async function loadConversationsSeries(
   _db: DB,
   rangeDays: number,
-): Promise<ConversationsSeriesPoint[]> {
-  // Aggregate on the server. Downloading every message through the
-  // RLS-heavy messages policies made this widget fail intermittently once
-  // the other dashboard queries ran concurrently, and PostgREST's 1000-row
-  // cap silently truncated busy accounts.
-  const response = await fetch(`/api/dashboard/conversations-series?range=${rangeDays}`, {
+  whatsappConfigId?: string | null,
+): Promise<ConversationsSeriesResult> {
+  const params = new URLSearchParams({ range: String(rangeDays) })
+  if (whatsappConfigId) params.set('whatsapp_config_id', whatsappConfigId)
+  const response = await fetch(`/api/dashboard/conversations-series?${params.toString()}`, {
     cache: 'no-store',
   })
   const body = (await response.json().catch(() => ({}))) as {
     data?: ConversationsSeriesPoint[]
+    peakHours?: PeakHourPoint[]
     error?: string
   }
   if (!response.ok) {
@@ -133,7 +157,10 @@ export async function loadConversationsSeries(
       body.error ?? `Could not load conversations series (${response.status})`,
     )
   }
-  return body.data ?? []
+  return {
+    data: body.data ?? [],
+    peakHours: body.peakHours ?? [],
+  }
 }
 
 // --- 3. Pipeline donut -------------------------------------------------
