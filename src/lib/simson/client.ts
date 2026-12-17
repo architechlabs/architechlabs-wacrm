@@ -8,6 +8,8 @@ export interface SimsonSenderSource {
 }
 
 export interface SimsonWhatsAppSender {
+  phone_number_id?: string;
+  business_id?: string;
   from: string;
   route_ids: string[];
   requires_route: boolean;
@@ -109,7 +111,7 @@ async function simsonFetch<T>(
       cache: 'no-store',
       // workerd rejects redirect: 'error' before issuing a request.
       redirect: 'manual',
-      signal: AbortSignal.timeout(6500),
+      signal: AbortSignal.timeout(path.endsWith('/lines/sync') ? 13000 : 6500),
     });
   let response: Response;
   try {
@@ -224,7 +226,8 @@ export async function getCapacity(): Promise<SimsonCapacity> {
 
 export async function resolveMediaSourceForNumber(
   fromNumber: string,
-  mediaSource?: string
+  mediaSource?: string,
+  identity?: { phone: string; business: string }
 ): Promise<{ from: string; mediaSource: string; routeId: string }> {
   const normalizedFrom = toE164(fromNumber);
   const senders = await listWhatsAppSenders();
@@ -234,6 +237,13 @@ export async function resolveMediaSourceForNumber(
       `WhatsApp number ${normalizedFrom} is not an approved Simson sender`,
       { status: 403, code: 'from_not_allowed' }
     );
+  }
+  if (identity && ((sender.phone_number_id && sender.phone_number_id !== identity.phone) ||
+      (sender.business_id && sender.business_id !== identity.business) ||
+      (process.env.SIMSON_LINE_SYNC === 'yes' && (!sender.phone_number_id || !sender.business_id)))) {
+    throw new SimsonApiError('WhatsApp account or phone changed. Sync numbers in Settings before calling.', {
+      status: 409, code: 'line_identity_mismatch',
+    });
   }
   const candidates = sender.sources?.filter(
     (src) =>
@@ -293,4 +303,16 @@ export async function endWhatsAppCall(runId: string): Promise<SimsonRun> {
     `/v1/developer/whatsapp/calls/${encodeURIComponent(runId)}`,
     { method: 'DELETE' }
   );
+}
+
+
+// Only send a customer grant to the trusted production origin. No redirects.
+export function syncVoiceLine(business: string, phone: string, token: string) {
+  if (getBaseUrl() !== DEFAULT_SIMSON_BASE_URL || process.env.SIMSON_LINE_SYNC !== 'yes')
+    throw new Error('Voice sync disabled');
+  return simsonFetch<{ phone_number_id: string; from: string; status: string; inbound_media_route_id?: string }>(
+    '/v1/developer/whatsapp/lines/sync', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ business_id: business, phone_number_id: phone, access_token: token }),
+    });
 }

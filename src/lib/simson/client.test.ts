@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   resolveMediaSourceForNumber,
+  syncVoiceLine,
   startWhatsAppCall,
   toE164,
   SimsonApiError,
@@ -12,6 +13,27 @@ describe('simson client', () => {
   beforeEach(() => {
     process.env.SIMSON_API_TOKEN = 'sdv1_test_token';
     process.env.SIMSON_API_BASE_URL = 'https://api-simson.example.test';
+  });
+
+  it('resolves each selected number separately and refuses a stale account', async () => {
+    const items = ['11', '22'].map(phone => ({
+      from: '+120255501' + phone, phone_number_id: phone, business_id: '33',
+      sources: [{route_id: phone, media_source: 'media:' + phone}],
+    }));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({items}));
+    for (const phone of ['11', '22', '11']) {
+      await expect(resolveMediaSourceForNumber('+120255501' + phone, undefined,
+        {phone, business:'33'})).resolves.toMatchObject({mediaSource:'media:' + phone});
+    }
+    await expect(resolveMediaSourceForNumber('+12025550111', undefined,
+      {phone:'11', business:'44'})).rejects.toMatchObject({code:'line_identity_mismatch'});
+  });
+
+  it('does not forward a customer grant to a custom API host', () => {
+    process.env.SIMSON_LINE_SYNC = 'yes';
+    const fetch = vi.spyOn(globalThis,'fetch');
+    expect(() => syncVoiceLine('11','22','test')).toThrow();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   afterEach(() => {

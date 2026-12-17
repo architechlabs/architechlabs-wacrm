@@ -1,3 +1,4 @@
+import { syncCrmVoice } from '@/lib/simson/sync-line';
 import { NextResponse } from 'next/server';
 import {
   requirePermission,
@@ -76,7 +77,7 @@ export async function POST(request: Request) {
     let phones = await listWabaPhoneNumbers({ wabaId, accessToken });
     if (sessionPhoneId) {
       const match = phones.filter((phone) => phone.id === sessionPhoneId);
-      if (match.length > 0) phones = match;
+      phones = match;
     }
     if (phones.length === 0) {
       return NextResponse.json(
@@ -92,6 +93,7 @@ export async function POST(request: Request) {
     const saved: Array<{
       phone_number_id: string;
       display_phone_number?: string;
+      voice?: string;
     }> = [];
 
     const { data: defaultRow } = await supabase
@@ -168,6 +170,7 @@ export async function POST(request: Request) {
       }
 
       saved.push({
+        voice: await syncCrmVoice(admin(), accountId, wabaId, phone.id, accessToken),
         phone_number_id: phone.id,
         display_phone_number: phone.display_phone_number,
       });

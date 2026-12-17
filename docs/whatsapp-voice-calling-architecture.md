@@ -433,3 +433,9 @@ supabase/migrations/092_incoming_voice_calls.sql        inbound columns + RLS
 - **PCM16LE 8 kHz mono** — the raw audio format on the wire: 20 ms = 160 samples = 320 bytes per frame.
 - **Durable Object (DO)** — Cloudflare's strongly-consistent single-instance stateful worker; here used as a per-call/per-line WebSocket switch.
 - **Hibernation API** — DO WebSocket mode that lets idle sockets stay connected at the edge without billable object time.
+
+## Optional voice sync during WhatsApp onboarding
+
+Only enable this when both servers use the same Meta app and customer grants may be shared with Simson. Enable the developer token UUID on Simson first. Set SIMSON_LINE_SYNC=yes on the CRM server with the default production API origin. Leave it unset for manual setup. SIMSON_VOICE_LINES restrictions still apply.
+
+Onboarding syncs the selected phone. Settings > WhatsApp > Sync numbers reconciles other numbers and retries partial failures. Platform system tokens are excluded. A failed voice sync leaves messaging connected. Resolve existing incoming mapping conflicts manually. Disable sync on both servers to stop future imports. Existing lines and mappings remain.

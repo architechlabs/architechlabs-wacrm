@@ -579,6 +579,22 @@ export function WhatsAppConfig() {
         toast.error(data.error || 'Sync failed');
         return;
       }
+      const voice = (data.results ?? []).flatMap((r: { voice?: {number: string; status: string}[] }) => r.voice ?? []);
+      const tips: Record<string,string> = {
+        configured: 'Calling routes linked',
+        needs_meta_calling: 'Enable calling and SIP in Meta',
+        needs_gateway: 'Approve a matching gateway in Simson',
+        multiple_gateways: 'Choose one gateway in Simson',
+        needs_outbound_media: 'Set up outbound audio in Simson',
+        multiple_sources: 'Pin an audio source for this line',
+        needs_inbound: 'Configure incoming app audio in Simson',
+        check_inbound: 'Review the existing incoming route',
+        check_grant: 'Check Simson sync access and Meta permissions',
+        customer_grant_required: 'Reconnect with a customer WhatsApp grant',
+        check_policy: 'Review calling permissions for this line',
+      };
+      if (voice.length) toast.info('Voice setup', {duration: 10000, description:
+        voice.map((line: {number:string; status:string}) => line.number + ' - ' + (tips[line.status] || 'Check this line and sync again')).join(' | ')});
       const provisioned = (data.results ?? []).reduce(
         (sum: number, r: { provisioned?: unknown[] }) =>
           sum + (r.provisioned?.length ?? 0),

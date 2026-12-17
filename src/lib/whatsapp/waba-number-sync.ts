@@ -24,6 +24,7 @@
  * returns a structured result and logs.
  */
 
+import { syncCrmVoice } from '../simson/sync-line'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { isUniqueViolation } from '@/lib/contacts/dedupe'
@@ -45,6 +46,7 @@ export type WabaSyncStatus =
   | 'error'
 
 export interface WabaSyncResult {
+  voice?: Array<{ number: string; status: string }>
   status: WabaSyncStatus
   provisioned: Array<{
     phone_number_id: string
@@ -330,11 +332,13 @@ export async function syncWabaNumbers(
       }
     }
 
+    let verifiedToken = ''
     let phones: WabaPhoneNumber[] | null = null
     let lastError: unknown = null
     for (const token of ctx.tokens) {
       try {
         phones = await listWabaPhoneNumbers({ wabaId, accessToken: token })
+        verifiedToken = token
         break
       } catch (err) {
         lastError = err
@@ -356,6 +360,11 @@ export async function syncWabaNumbers(
     for (const phone of phones) {
       if (!phone.id) continue
       const outcome = await reconcilePhoneNumber(db, ctx, wabaId, phone)
+      if (process.env.SIMSON_LINE_SYNC === 'yes' && outcome !== 'failed') {
+        const status = ctx.systemToken ? 'customer_grant_required'
+          : await syncCrmVoice(db, ctx.accountId, wabaId, phone.id, verifiedToken)
+        if (status) (result.voice ??= []).push({ number: phone.display_phone_number || phone.id, status })
+      }
       if (outcome === 'provisioned') {
         result.provisioned.push({
           phone_number_id: phone.id,

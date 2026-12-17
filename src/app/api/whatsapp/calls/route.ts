@@ -95,7 +95,7 @@ export async function POST(request: Request) {
       requireLine(ctx, configId),
       supabase
         .from('whatsapp_config')
-        .select('id, display_phone_number')
+        .select('id, display_phone_number, phone_number_id, waba_id')
         .eq('id', configId)
         .eq('account_id', accountId)
         .single(),
@@ -125,7 +125,8 @@ export async function POST(request: Request) {
     const toNumber = toE164(rawContactPhone);
     const { from: fromNumber, mediaSource } = await resolveMediaSourceForNumber(
       rawFrom,
-      policy.source
+      policy.source,
+      { phone: configRow.phone_number_id, business: configRow.waba_id }
     );
 
     const runId = crypto.randomUUID();
