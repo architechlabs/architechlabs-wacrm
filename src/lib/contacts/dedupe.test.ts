@@ -4,7 +4,9 @@ import {
   dedupeByPhone,
   findExistingContact,
   isExactMatch,
+  isPhonePlaceholderName,
   isUniqueViolation,
+  matchContactByPhone,
   normalizeKey,
 } from "./dedupe";
 
@@ -63,6 +65,41 @@ describe("dedupeByPhone", () => {
     ]);
     expect(unique).toHaveLength(1);
     expect(duplicates).toBe(1);
+  });
+});
+
+describe("matchContactByPhone", () => {
+  const rows = [
+    { id: "other", phone: "+44 1212 345678" },
+    { id: "exact", phone: "+91 1212 345678" },
+  ];
+
+  it("prefers an exact normalized match over fuzzy trunk variants", () => {
+    expect(matchContactByPhone(rows, "911212345678")?.id).toBe("exact");
+  });
+
+  it("returns a sole trunk-variant match", () => {
+    expect(
+      matchContactByPhone([{ id: "c1", phone: "37063949836" }], "+370 063 949 836")?.id,
+    ).toBe("c1");
+  });
+
+  it("refuses ambiguous fuzzy matches and empty input", () => {
+    expect(matchContactByPhone(rows, "331212345678")).toBeNull();
+    expect(matchContactByPhone(rows, "   ")).toBeNull();
+  });
+});
+
+describe("isPhonePlaceholderName", () => {
+  it("detects formatted and trunk-variant phone-number placeholders", () => {
+    expect(isPhonePlaceholderName("+91 98765 43210", "919876543210")).toBe(true);
+    expect(isPhonePlaceholderName("370063949836", "37063949836")).toBe(true);
+  });
+
+  it("does not treat real or blank names as placeholders", () => {
+    expect(isPhonePlaceholderName("Ada Lovelace", "919876543210")).toBe(false);
+    expect(isPhonePlaceholderName(null, "919876543210")).toBe(false);
+    expect(isPhonePlaceholderName("   ", "919876543210")).toBe(false);
   });
 });
 

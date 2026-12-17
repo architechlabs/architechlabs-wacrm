@@ -20,7 +20,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import {
+  findExistingContact,
+  isPhonePlaceholderName,
+  isUniqueViolation,
+} from '@/lib/contacts/dedupe';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/resolve-config';
 import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
@@ -99,8 +103,10 @@ export async function resolveConversationByPhone(
   if (existing) {
     contactId = existing.id;
     const existingName = existing.name?.trim() ?? '';
-    const nameIsPhonePlaceholder =
-      sanitizePhoneForMeta(existingName) === sanitized;
+    const nameIsPhonePlaceholder = isPhonePlaceholderName(
+      existingName,
+      sanitized
+    );
     if (
       name &&
       name !== existing.name &&
