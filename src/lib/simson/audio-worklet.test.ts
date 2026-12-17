@@ -17,12 +17,14 @@ function audio(rate: number) {
     },
   };
   let processor!: {
+    count: number;
     process(i: Float32Array[][], o: Float32Array[][]): boolean;
     port: { onmessage(e: { data: ArrayBuffer }): void };
   };
   runInNewContext(readFileSync('public/simson-audio-v1.js', 'utf8'), clock);
   return {
     frames,
+    queued: () => processor.count,
     receive: (data: ArrayBuffer) => processor.port.onmessage({ data }),
     render: (size: number) => {
       const output = new Float32Array(size);
@@ -48,6 +50,18 @@ it.each([44100, 48000, 96000])(
     ).toBe(true);
   }
 );
+it('drains extra playback delay after a burst without losing microphone frames', () => {
+  const a = audio(48000);
+  const frame = new Int16Array(160).fill(8192).buffer;
+  for (let i = 0; i < 4; i++) a.receive(frame);
+  for (let i = 0; i < 200; i++) {
+    a.receive(frame);
+    for (let j = 0; j < 8; j++) a.render(120);
+  }
+  expect(a.queued()).toBeLessThan(320);
+  expect(a.queued()).toBeGreaterThan(80);
+  expect(a.frames).toHaveLength(200);
+});
 it('buffers jitter and discards old audio on burst delivery', () => {
   const a = audio(48000);
   a.receive(new Int16Array(160).fill(1024).buffer);

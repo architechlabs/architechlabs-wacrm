@@ -2,7 +2,7 @@ import { voiceLine } from '@/lib/simson/line-policy';
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requirePermission, toErrorResponse } from '@/lib/auth/account';
-import { requireConversation, requireLine } from '@/lib/auth/permissions';
+import { requireLine } from '@/lib/auth/permissions';
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
       );
     }
 
-    await requireConversation(ctx, conversationId);
+    // Read the conversation once through RLS, then verify line access before dialing.
 
     const { data: conversation, error: convErr } = await supabase
       .from('conversations')
@@ -91,13 +91,15 @@ export async function POST(request: Request) {
         { status: 409 }
       );
     }
-    await requireLine(ctx, configId);
-    const { data: configRow, error: cfgErr } = await supabase
-      .from('whatsapp_config')
-      .select('id, display_phone_number')
-      .eq('id', configId)
-      .eq('account_id', accountId)
-      .single();
+    const [, { data: configRow, error: cfgErr }] = await Promise.all([
+      requireLine(ctx, configId),
+      supabase
+        .from('whatsapp_config')
+        .select('id, display_phone_number')
+        .eq('id', configId)
+        .eq('account_id', accountId)
+        .single(),
+    ]);
 
     if (cfgErr || !configRow) {
       return NextResponse.json(

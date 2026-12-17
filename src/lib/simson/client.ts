@@ -107,7 +107,8 @@ async function simsonFetch<T>(
       ...init,
       headers,
       cache: 'no-store',
-      redirect: 'error',
+      // workerd rejects redirect: 'error' before issuing a request.
+      redirect: 'manual',
       signal: AbortSignal.timeout(6500),
     });
   let response: Response;
@@ -116,14 +117,37 @@ async function simsonFetch<T>(
       if (!dispatch) throw err;
       return request();
     });
-  } catch {
+  } catch (error) {
+    const timeout =
+      error instanceof Error &&
+      ['TimeoutError', 'AbortError'].includes(error.name);
+    console.warn('[simson] transport failure', {
+      method: init.method,
+      timeout,
+      operation: dispatch
+        ? 'dispatch'
+        : path.endsWith('/senders')
+          ? 'senders'
+          : 'call',
+    });
     throw new SimsonApiError(
       dispatch
         ? 'Call status unknown. Check call activity before retrying.'
-        : 'Calling service unavailable.',
+        : timeout
+          ? 'The calling service timed out. Please retry.'
+          : 'Could not reach the calling service. Check the API connection.',
       {
         status: 503,
         code: dispatch ? 'submission_uncertain' : 'service_unavailable',
+      }
+    );
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw new SimsonApiError(
+      'The calling API redirected the request. Check the Simson API base URL.',
+      {
+        status: 502,
+        code: 'unexpected_redirect',
       }
     );
   }

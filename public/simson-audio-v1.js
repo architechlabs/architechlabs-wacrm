@@ -8,6 +8,7 @@ class SimsonAudio extends AudioWorkletProcessor {
     this.ring = new Float32Array(160 * 6);
     this.head = this.count = this.cursor = 0;
     this.playing = false;
+    this.catchUp = false;
     this.port.onmessage = ({ data }) => {
       if (data.byteLength !== 320) return;
       const pcm = new DataView(data);
@@ -29,6 +30,11 @@ class SimsonAudio extends AudioWorkletProcessor {
     const input = inputs[0][0];
     const output = outputs[0][0];
     if (!this.playing && this.count >= 320) this.playing = true;
+    // A burst can leave playback permanently behind even if the queue
+    // never overflows. Gently drain excess lead, preserving the mic clock.
+    if (this.count > 480) this.catchUp = true;
+    if (this.count <= 320) this.catchUp = false;
+    const playbackRate = this.catchUp ? 8160 : 8000;
     for (let i = 0; i < output.length; i++) {
       const x = input ? input[i] : 0;
       const weight = Math.min(8000, sampleRate - this.phase);
@@ -57,7 +63,7 @@ class SimsonAudio extends AudioWorkletProcessor {
       const first = this.ring[this.head];
       output[i] =
         first + ((this.ring[next] - first) * this.cursor) / sampleRate;
-      this.cursor += 8000;
+      this.cursor += playbackRate;
       if (this.cursor >= sampleRate) {
         this.cursor -= sampleRate;
         this.head = next;

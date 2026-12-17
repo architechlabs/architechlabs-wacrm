@@ -19,6 +19,22 @@ describe('simson client', () => {
     vi.restoreAllMocks();
   });
 
+  it('uses the Worker-supported manual redirect mode and rejects redirects without following them', async () => {
+    const f = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 307,
+          headers: { Location: 'https://example.invalid/' },
+        })
+      );
+    await expect(
+      resolveMediaSourceForNumber('+12025550120')
+    ).rejects.toMatchObject({ code: 'unexpected_redirect' });
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(f.mock.calls[0][1]?.redirect).toBe('manual');
+  });
+
   it('normalizes phone numbers to E.164', () => {
     expect(toE164('+91 99710-44710')).toBe('+919971044710');
     expect(toE164('917428996006')).toBe('+917428996006');
