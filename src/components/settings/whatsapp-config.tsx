@@ -511,8 +511,20 @@ export function WhatsAppConfig() {
   }
 
   async function handleConnectWhatsapp() {
-    const appId = process.env.NEXT_PUBLIC_META_APP_ID;
-    const configId = process.env.NEXT_PUBLIC_META_CONFIG_ID;
+    let appId = process.env.NEXT_PUBLIC_META_APP_ID;
+    let configId = process.env.NEXT_PUBLIC_META_CONFIG_ID;
+    if (!appId || !configId) {
+      try {
+        const cfgRes = await fetch('/api/whatsapp/onboarding');
+        if (cfgRes.ok) {
+          const cfg = await cfgRes.json();
+          appId = appId || cfg.app_id || undefined;
+          configId = configId || cfg.config_id || undefined;
+        }
+      } catch {
+        // Fall through to missing-config toast below.
+      }
+    }
     if (!appId || !configId) {
       toast.error(t('embeddedSignupMissing'));
       return;

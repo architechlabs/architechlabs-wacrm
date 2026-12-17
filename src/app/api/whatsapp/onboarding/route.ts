@@ -22,6 +22,33 @@ function admin() {
 }
 
 /**
+ * Return the public Meta Embedded Signup identifiers from runtime server env
+ * so client bundles built without NEXT_PUBLIC_* vars still work.
+ */
+export async function GET() {
+  try {
+    await requirePermission('whatsapp.manage');
+    const appId =
+      process.env.META_APP_ID?.trim() ||
+      process.env.NEXT_PUBLIC_META_APP_ID?.trim() ||
+      null;
+    const configId =
+      process.env.META_CONFIG_ID?.trim() ||
+      process.env.NEXT_PUBLIC_META_CONFIG_ID?.trim() ||
+      null;
+    return NextResponse.json({ app_id: appId, config_id: configId });
+  } catch (error) {
+    if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+      return toErrorResponse(error);
+    }
+    return NextResponse.json(
+      { error: 'Failed to load Embedded Signup configuration' },
+      { status: 500 }
+    );
+  }
+}
+
+/**
  * Finish Embedded Signup: exchange the code, subscribe the WABA,
  * store one encrypted row per phone, and request coexistence sync.
  * The business token is never returned.
