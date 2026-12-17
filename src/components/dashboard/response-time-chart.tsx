@@ -2,20 +2,15 @@
 
 import { Clock } from 'lucide-react'
 import { DOW_SHORT_MON_FIRST } from '@/lib/dashboard/date-utils'
-import type { ResponseTimeSummary } from '@/lib/dashboard/types'
+import type { ResponseTimeSummary, SlaSummary } from '@/lib/dashboard/types'
 import { BarChart } from '@/components/tremor/bar-chart'
 import { EmptyState } from './empty-state'
 import { Skeleton } from './skeleton'
 
 interface ResponseTimeChartProps {
   data: ResponseTimeSummary | null
+  sla?: SlaSummary | null
   loading: boolean
-  /** Minutes. Surfaced as a "target" pill in the header. The
-   *  hand-rolled SVG version drew this as a horizontal dashed
-   *  line on the chart; Tremor BarChart doesn't expose Recharts
-   *  primitives, so we promote it to the header for now. A
-   *  follow-up can introduce an overlay or extend the vendored
-   *  BarChart with a `referenceLines` prop. */
   thresholdMinutes?: number
 }
 
@@ -29,6 +24,7 @@ const CATEGORY = 'Avg minutes'
 
 export function ResponseTimeChart({
   data,
+  sla,
   loading,
   thresholdMinutes = 5,
 }: ResponseTimeChartProps) {
@@ -57,9 +53,15 @@ export function ResponseTimeChart({
             {t('description')}
           </p>
         </div>
-        <div className="flex items-center gap-3 text-right text-xs">
+        <div className="flex flex-wrap items-center justify-end gap-3 text-right text-xs">
+          {sla && sla.totalSamples > 0 && sla.complianceRate != null && (
+            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 font-medium text-emerald-600 dark:text-emerald-300 tabular-nums">
+              SLA {sla.complianceRate}% · {sla.breaches}{' '}
+              {sla.breaches === 1 ? 'breach' : 'breaches'}
+            </span>
+          )}
           {thresholdMinutes > 0 && (
-            <span className="rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 font-medium text-rose-300 tabular-nums">
+            <span className="rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 font-medium text-rose-500 dark:text-rose-300 tabular-nums">
               {t('target', { minutes: thresholdMinutes })}
             </span>
           )}
@@ -97,11 +99,9 @@ export function ResponseTimeChart({
             // 'violet' maps to Tailwind's `fill-violet-500` — matches
             // the brand accent the hand-rolled bars used (#7c3aed).
             colors={['violet']}
-            valueFormatter={(value) => `${value.toFixed(1)}m`}
+            valueFormatter={(value) => fmt(value)}
             showLegend={false}
-            yAxisWidth={48}
-            // Compact height so the chart sits well inside the card
-            // without dominating the row alongside the donut + activity feed.
+            yAxisWidth={56}
             className="h-[260px]"
           />
         )}

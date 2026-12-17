@@ -1,8 +1,11 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { MessageSquare } from 'lucide-react'
-import type { ConversationsSeriesPoint } from '@/lib/dashboard/types'
+import { AlertCircle, Clock, MessageSquare, RefreshCw } from 'lucide-react'
+import type {
+  ConversationsSeriesPoint,
+  PeakHourPoint,
+} from '@/lib/dashboard/types'
 import { EmptyState } from './empty-state'
 import { Skeleton } from './skeleton'
 import { cn } from '@/lib/utils'
@@ -12,7 +15,10 @@ type RangeDays = 7 | 30 | 90
 interface ConversationsChartProps {
   /** Per-range data, so switching tabs never re-fetches. */
   series: Record<RangeDays, ConversationsSeriesPoint[] | null>
+  peakHours?: Record<RangeDays, PeakHourPoint[] | null>
   loading: boolean
+  error?: string | null
+  onRetry?: () => void
   range: RangeDays
   onRangeChange: (r: RangeDays) => void
 }
@@ -29,9 +35,27 @@ const PADDING = { top: 16, right: 16, bottom: 28, left: 40 }
 
 import { useTranslations } from 'next-intl'
 
-export function ConversationsChart({ series, loading, range, onRangeChange }: ConversationsChartProps) {
+export function ConversationsChart({
+  series,
+  peakHours,
+  loading,
+  error,
+  onRetry,
+  range,
+  onRangeChange,
+}: ConversationsChartProps) {
   const t = useTranslations('Dashboard.conversationsChart')
   const data = series[range]
+  const hours = peakHours?.[range] ?? null
+
+  const peakHour = useMemo(() => {
+    if (!hours || hours.length === 0) return null
+    const best = hours.reduce<PeakHourPoint | null>(
+      (acc, h) => (!acc || h.total > acc.total ? h : acc),
+      null,
+    )
+    return best && best.total > 0 ? best : null
+  }, [hours])
 
   // Memoise the max so per-day hover math doesn't recompute it.
   const { maxY, niceTicks } = useMemo(() => {
@@ -75,9 +99,24 @@ export function ConversationsChart({ series, loading, range, onRangeChange }: Co
       </header>
 
       <div className="p-5">
-        {loading || !data ? (
+        {loading ? (
           <Skeleton className="h-[240px] w-full" />
-        ) : data.every((p) => p.incoming === 0 && p.outgoing === 0) ? (
+        ) : error ? (
+          <div className="flex h-[240px] flex-col items-center justify-center gap-2 text-center">
+            <AlertCircle className="h-5 w-5 text-rose-400" />
+            <p className="text-sm font-medium text-foreground">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/60 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </button>
+            )}
+          </div>
+        ) : !data || data.every((p) => p.incoming === 0 && p.outgoing === 0) ? (
           <EmptyState
             icon={MessageSquare}
             title={t('noActivity')}
@@ -88,9 +127,19 @@ export function ConversationsChart({ series, loading, range, onRangeChange }: Co
         )}
       </div>
 
-      <footer className="flex items-center gap-4 border-t border-border px-5 py-3 text-xs text-muted-foreground">
-        <LegendDot color="#3b82f6" label={t('incoming')} />
-        <LegendDot color="#7c3aed" label={t('outgoing')} />
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-xs text-muted-foreground">
+        <div className="flex items-center gap-4">
+          <LegendDot color="#3b82f6" label={t('incoming')} />
+          <LegendDot color="#7c3aed" label={t('outgoing')} />
+        </div>
+        {peakHour && (
+          <span className="inline-flex items-center gap-1.5 tabular-nums">
+            <Clock className="h-3.5 w-3.5" />
+            Peak hour: {String(peakHour.hour).padStart(2, '0')}:00–
+            {String((peakHour.hour + 1) % 24).padStart(2, '0')}:00 IST (
+            {peakHour.total.toLocaleString()})
+          </span>
+        )}
       </footer>
     </section>
   )

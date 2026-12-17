@@ -21,6 +21,85 @@ export interface ConversationsSeriesPoint {
   outgoing: number
 }
 
+export interface PeakHourPoint {
+  /** 0..23 in Asia/Kolkata (IST) */
+  hour: number
+  incoming: number
+  outgoing: number
+  total: number
+}
+
+export interface ConversationsSeriesResult {
+  data: ConversationsSeriesPoint[]
+  peakHours: PeakHourPoint[]
+}
+
+export interface InboxHealth {
+  unread: number
+  unassigned: number
+  pendingReply: number
+  overdue: number
+  slaMinutes: number
+}
+
+export interface DeliveryHealth {
+  sent: number
+  delivered: number
+  read: number
+  failed: number
+  totalOutbound: number
+  deliveryRate: number | null
+  readRate: number | null
+}
+
+export interface SlaSummary {
+  targetMinutes: number
+  totalSamples: number
+  withinTarget: number
+  breaches: number
+  complianceRate: number | null
+}
+
+export interface TeamMemberPerformance {
+  userId: string
+  name: string
+  email: string | null
+  openAssigned: number
+  repliesToday: number
+  resolvedCount: number
+  avgResponseMinutes: number | null
+}
+
+export interface LineComparisonRow {
+  id: string
+  label: string
+  displayPhone: string | null
+  openConversations: number
+  unreadConversations: number
+  messagesToday: number
+  failedToday: number
+}
+
+export interface SmartAlert {
+  id: string
+  severity: 'warning' | 'critical' | 'info'
+  title: string
+  detail: string
+  href?: string
+}
+
+export interface DashboardOverview {
+  metrics: MetricsBundle
+  inboxHealth: InboxHealth
+  deliveryHealth: DeliveryHealth
+  responseTime: ResponseTimeSummary
+  sla: SlaSummary
+  teamPerformance: TeamMemberPerformance[]
+  lineComparison: LineComparisonRow[]
+  alerts: SmartAlert[]
+  generatedAt: string
+}
+
 export interface PipelineStageSlice {
   id: string
   name: string

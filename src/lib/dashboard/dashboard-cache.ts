@@ -16,14 +16,18 @@
 import type {
   ActivityItem,
   ConversationsSeriesPoint,
+  DashboardOverview,
   MetricsBundle,
+  PeakHourPoint,
   PipelineDonutData,
   ResponseTimeSummary,
 } from './types';
 
 export interface DashboardCacheEntry {
+  overview?: DashboardOverview;
   metrics?: MetricsBundle;
   series?: Partial<Record<7 | 30 | 90, ConversationsSeriesPoint[]>>;
+  peakHours?: Partial<Record<7 | 30 | 90, PeakHourPoint[]>>;
   pipeline?: PipelineDonutData;
   responseTime?: ResponseTimeSummary;
   activity?: ActivityItem[];
