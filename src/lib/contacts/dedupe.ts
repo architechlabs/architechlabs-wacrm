@@ -26,6 +26,28 @@ export interface ExistingContact {
   [key: string]: unknown;
 }
 
+export function matchContactByPhone<T extends { phone: string }>(
+  candidates: readonly T[],
+  phone: string,
+): T | null {
+  const normalized = normalizePhone(phone);
+  if (!normalized) return null;
+
+  const exact = candidates.find((contact) => normalizePhone(contact.phone) === normalized);
+  if (exact) return exact;
+  const matches = candidates.filter((contact) => phonesMatch(contact.phone, phone));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export function isPhonePlaceholderName(
+  name: string | null | undefined,
+  phone: string,
+): boolean {
+  const normalizedName = normalizePhone(name ?? "");
+  if (!normalizedName) return false;
+  return phonesMatch(normalizedName, phone);
+}
+
 /**
  * Find an existing contact in `accountId` whose phone matches `phone`,
  * or null. Pre-filters in SQL by the last-8-digit suffix (so we don't
@@ -52,10 +74,7 @@ export async function findExistingContact(
   if (error || !data) return null;
 
   const candidates = data as ExistingContact[];
-  const exact = candidates.find((contact) => normalizePhone(contact.phone) === normalized);
-  if (exact) return exact;
-  const matches = candidates.filter((contact) => phonesMatch(contact.phone, phone));
-  return matches.length === 1 ? matches[0] : null;
+  return matchContactByPhone(candidates, phone);
 }
 
 /**

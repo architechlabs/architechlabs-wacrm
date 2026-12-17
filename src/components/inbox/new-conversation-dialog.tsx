@@ -23,6 +23,10 @@ import { Label } from '@/components/ui/label';
 import { createClient } from '@/lib/supabase/client';
 import { useWhatsAppNumber } from '@/hooks/use-whatsapp-number';
 import { cn } from '@/lib/utils';
+import {
+  isPhonePlaceholderName,
+  matchContactByPhone,
+} from '@/lib/contacts/dedupe';
 import { isValidE164, sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import {
   RECIPIENT_RETRY_ACKNOWLEDGEMENT_CODE,
@@ -117,7 +121,21 @@ export function NewConversationDialog({
   }, [contacts, search]);
 
   const normalizedPhone = sanitizePhoneForMeta(phone);
-  const validNewTarget = name.trim().length > 0 && isValidE164(normalizedPhone);
+  const syncedContact = useMemo(() => {
+    if (mode !== 'new' || !isValidE164(normalizedPhone)) return null;
+    const contact = matchContactByPhone(contacts, normalizedPhone);
+    if (!contact) return null;
+    const syncedName = contact.name?.trim() ?? '';
+    if (
+      !syncedName ||
+      isPhonePlaceholderName(syncedName, contact.phone) ||
+      isPhonePlaceholderName(syncedName, normalizedPhone)
+    ) {
+      return null;
+    }
+    return { contact, name: syncedName };
+  }, [contacts, mode, normalizedPhone]);
+  const validNewTarget = isValidE164(normalizedPhone);
   const canContinue =
     mode === 'existing' ? selectedContactId !== null : validNewTarget;
 
@@ -152,15 +170,14 @@ export function NewConversationDialog({
       }
       return { contactId: selectedContactId };
     }
-    if (!name.trim()) {
-      setTargetError(t('nameRequired'));
-      return null;
-    }
     if (!isValidE164(normalizedPhone)) {
       setTargetError(t('invalidPhone'));
       return null;
     }
-    return { name: name.trim(), phone: `+${normalizedPhone}` };
+    if (syncedContact) {
+      return { contactId: syncedContact.contact.id };
+    }
+    return { name: name.trim() || undefined, phone: `+${normalizedPhone}` };
   }
 
   function continueToTemplate() {
@@ -385,17 +402,6 @@ export function NewConversationDialog({
           ) : (
             <div className="space-y-3">
               <div className="space-y-1.5">
-                <Label htmlFor="new-contact-name">{t('customerName')}</Label>
-                <Input
-                  id="new-contact-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  maxLength={200}
-                  placeholder={t('namePlaceholder')}
-                  className="border-border bg-muted"
-                />
-              </div>
-              <div className="space-y-1.5">
                 <Label htmlFor="new-contact-phone">{t('whatsappNumber')}</Label>
                 <Input
                   id="new-contact-phone"
@@ -409,6 +415,36 @@ export function NewConversationDialog({
                 <p className="text-muted-foreground text-xs">
                   {t('phoneHint')}
                 </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-contact-name">{t('customerName')}</Label>
+                <Input
+                  id="new-contact-name"
+                  value={syncedContact?.name ?? name}
+                  onChange={(event) => setName(event.target.value)}
+                  readOnly={Boolean(syncedContact)}
+                  maxLength={200}
+                  placeholder={t('namePlaceholder')}
+                  className={cn(
+                    'border-border bg-muted',
+                    syncedContact && 'border-primary/40 bg-primary/5'
+                  )}
+                />
+                {syncedContact ? (
+                  <p className="flex items-center gap-1.5 text-xs text-emerald-400">
+                    <Check className="h-3.5 w-3.5" />
+                    {t('syncedContactFound')}
+                  </p>
+                ) : contactsLoading && validNewTarget ? (
+                  <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {t('checkingSyncedContacts')}
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground text-xs">
+                    {t('nameSyncHint')}
+                  </p>
+                )}
               </div>
             </div>
           )}

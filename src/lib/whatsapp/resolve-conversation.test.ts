@@ -38,6 +38,7 @@ interface Script {
    *  test simulate "miss, then hit" for the unique-race path. */
   contactCandidatesByCall?: ContactRow[][];
   insertedContactId?: string; // contacts insert -> single
+  insertedContactRows?: Record<string, unknown>[];
   insertContactError?: { code?: string } | null;
   /** Conversation lookup result (oldest-first `.order().limit(1)`).
    *  A single row or null; wrapped into a one-element array internally. */
@@ -58,8 +59,9 @@ function makeDb(script: Script): SupabaseClient {
 
   const builder: Record<string, unknown> = {
     select: () => builder,
-    insert: () => {
+    insert: (row: Record<string, unknown>) => {
       mode = 'insert';
+      if (table === 'contacts') script.insertedContactRows?.push(row);
       return builder;
     },
     update: (row: Record<string, unknown>) => {
@@ -196,6 +198,32 @@ describe('resolveConversationByPhone', () => {
     expect(updates.filter((entry) => entry.table === 'contacts')).toEqual([]);
   });
 
+  it('updates a trunk-variant phone placeholder when a manual name is provided', async () => {
+    const updates: { table: string; row: Record<string, unknown> }[] = [];
+    const db = makeDb({
+      config: { user_id: 'owner-1' },
+      contactCandidates: [
+        { id: 'c1', phone: '37063949836', name: '37063949836' },
+      ],
+      existingConversation: { id: 'cv1' },
+      updates,
+    });
+
+    await resolveConversationByPhone(
+      db,
+      'acct',
+      '+370 063 949 836',
+      'Jane'
+    );
+
+    expect(updates.filter((entry) => entry.table === 'contacts')).toEqual([
+      {
+        table: 'contacts',
+        row: expect.objectContaining({ name: 'Jane' }),
+      },
+    ]);
+  });
+
   it('creates contact + conversation when none exist', async () => {
     const db = makeDb({
       config: { user_id: 'owner-1' },
@@ -216,6 +244,27 @@ describe('resolveConversationByPhone', () => {
       contactCreated: true,
       conversationCreated: true,
     });
+  });
+
+  it('uses the phone as the placeholder name when none is provided', async () => {
+    const insertedContactRows: Record<string, unknown>[] = [];
+    const db = makeDb({
+      config: { user_id: 'owner-1' },
+      contactCandidates: [],
+      insertedContactId: 'c2',
+      insertedContactRows,
+      existingConversation: null,
+      insertedConversationId: 'cv2',
+    });
+
+    await resolveConversationByPhone(db, 'acct', '+14155550199');
+
+    expect(insertedContactRows).toEqual([
+      expect.objectContaining({
+        phone: '14155550199',
+        name: '14155550199',
+      }),
+    ]);
   });
 
   it('re-resolves an existing contact when the insert loses a unique race', async () => {
