@@ -1,8 +1,13 @@
+import { voiceLine } from '@/lib/simson/line-policy';
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requirePermission, toErrorResponse } from '@/lib/auth/account';
-import { requireConversation } from '@/lib/auth/permissions';
-import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit';
+import { requireConversation, requireLine } from '@/lib/auth/permissions';
+import {
+  checkRateLimit,
+  rateLimitResponse,
+  RATE_LIMITS,
+} from '@/lib/rate-limit';
 import {
   resolveMediaSourceForNumber,
   startWhatsAppCall,
@@ -30,7 +35,7 @@ export async function POST(request: Request) {
     if (!conversationId) {
       return NextResponse.json(
         { error: 'conversation_id is required' },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
@@ -38,18 +43,23 @@ export async function POST(request: Request) {
 
     const { data: conversation, error: convErr } = await supabase
       .from('conversations')
-      .select('id, contact_id, whatsapp_config_id, group_id, contacts(id, phone, name)')
+      .select(
+        'id, contact_id, whatsapp_config_id, group_id, contacts(id, phone, name)'
+      )
       .eq('id', conversationId)
       .eq('account_id', accountId)
       .single();
 
     if (convErr || !conversation) {
-      return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
+      return NextResponse.json(
+        { error: 'Conversation not found' },
+        { status: 404 }
+      );
     }
     if (conversation.group_id) {
       return NextResponse.json(
         { error: 'Voice calls are not supported for group conversations' },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
@@ -60,7 +70,7 @@ export async function POST(request: Request) {
     if (!rawContactPhone) {
       return NextResponse.json(
         { error: 'Contact has no phone number' },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
@@ -68,10 +78,20 @@ export async function POST(request: Request) {
     if (!configId) {
       return NextResponse.json(
         { error: 'No WhatsApp line selected for this conversation' },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
+    if (
+      conversation.whatsapp_config_id &&
+      configId !== conversation.whatsapp_config_id
+    ) {
+      return NextResponse.json(
+        { error: 'Switch to the conversation’s WhatsApp line to call.' },
+        { status: 409 }
+      );
+    }
+    await requireLine(ctx, configId);
     const { data: configRow, error: cfgErr } = await supabase
       .from('whatsapp_config')
       .select('id, display_phone_number')
@@ -80,21 +100,35 @@ export async function POST(request: Request) {
       .single();
 
     if (cfgErr || !configRow) {
-      return NextResponse.json({ error: 'WhatsApp line not found' }, { status: 404 });
+      return NextResponse.json(
+        { error: 'WhatsApp line not found' },
+        { status: 404 }
+      );
     }
 
     const rawFrom = configRow.display_phone_number as string | null;
     if (!rawFrom) {
       return NextResponse.json(
         { error: 'Selected WhatsApp line has no phone number configured' },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
+    const policy = voiceLine(accountId, configId, rawFrom);
+    if (!policy.outbound)
+      return NextResponse.json(
+        { error: 'This line is not approved for outbound calls.' },
+        { status: 403 }
+      );
     const toNumber = toE164(rawContactPhone);
-    const { from: fromNumber, mediaSource } = await resolveMediaSourceForNumber(rawFrom);
+    const { from: fromNumber, mediaSource } = await resolveMediaSourceForNumber(
+      rawFrom,
+      policy.source
+    );
 
     const runId = crypto.randomUUID();
+    // Generate credentials before placing a billable call.
+    const wsToken = createAgentCallWsToken('outbound:' + runId, userId);
     const { data: inserted, error: insertErr } = await supabase
       .from('voice_calls')
       .insert({
@@ -115,7 +149,7 @@ export async function POST(request: Request) {
     if (insertErr || !inserted) {
       return NextResponse.json(
         { error: insertErr?.message || 'Failed to persist voice call' },
-        { status: 500 },
+        { status: 500 }
       );
     }
 
@@ -136,37 +170,56 @@ export async function POST(request: Request) {
           updated_at: new Date().toISOString(),
         })
         .eq('id', runId)
+        .eq('account_id', accountId)
+        .eq('state', 'queued')
         .select('*')
-        .single();
+        .maybeSingle();
 
-      const wsToken = createAgentCallWsToken(runId, userId);
-      const roomKey = run.id || runId;
+      const roomKey = runId;
 
       return NextResponse.json(
         {
-          call: updated ?? inserted,
+          call: updated ?? {
+            ...inserted,
+            state: run.state,
+            failure_code: run.failure_code,
+          },
           wsToken,
           userId,
           roomKey,
         },
-        { status: 202 },
+        { status: 202 }
       );
     } catch (err) {
       const code = err instanceof SimsonApiError ? err.code : 'dispatch_failed';
+      const uncertain = code === 'submission_uncertain';
       await supabase
         .from('voice_calls')
         .update({
-          state: 'rejected',
+          state: uncertain ? 'uncertain' : 'rejected',
           failure_code: code,
-          ended_at: new Date().toISOString(),
+          ended_at: uncertain ? null : new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
-        .eq('id', runId);
+        .eq('id', runId)
+        .eq('account_id', accountId)
+        .eq('state', 'queued');
+      if (uncertain) {
+        return NextResponse.json(
+          {
+            call: { ...inserted, state: 'uncertain', failure_code: code },
+            wsToken,
+            userId,
+            roomKey: runId,
+          },
+          { status: 202 }
+        );
+      }
 
       if (err instanceof SimsonApiError) {
         return NextResponse.json(
           { error: err.message, code: err.code, requestId: err.requestId },
-          { status: err.status },
+          { status: err.status }
         );
       }
       throw err;
@@ -175,7 +228,7 @@ export async function POST(request: Request) {
     if (err instanceof SimsonApiError) {
       return NextResponse.json(
         { error: err.message, code: err.code, requestId: err.requestId },
-        { status: err.status },
+        { status: err.status }
       );
     }
     return toErrorResponse(err);

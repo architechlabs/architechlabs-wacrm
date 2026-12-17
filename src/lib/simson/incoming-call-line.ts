@@ -3,10 +3,12 @@ import { DurableObject, type DurableObjectState } from 'cloudflare:workers';
 const INBOUND_MAX_DRIFT_SECONDS = 60;
 export const INBOUND_DECISION_TIMEOUT_MS = 6000;
 const SIMSON_SUBPROTOCOL = 'simson.pcm.v1';
-const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const UUID_RE =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 export interface IncomingCallLineEnv {
   SIMSON_MEDIA_SIGNING_KEY?: string;
+  SIMSON_INBOUND_MEDIA_SIGNING_KEY?: string;
   ENCRYPTION_KEY?: string;
   NEXT_PUBLIC_SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
@@ -25,6 +27,7 @@ interface InboundCallSession {
   winnerUserId: string | null;
   done: boolean;
   timer: ReturnType<typeof setTimeout> | null;
+  history: Promise<void>;
 }
 
 function base64UrlToBytes(b64url: string): Uint8Array {
@@ -36,15 +39,22 @@ function base64UrlToBytes(b64url: string): Uint8Array {
   return out;
 }
 
-async function hmacSha256Hex(keyBytes: Uint8Array, message: string): Promise<string> {
+async function hmacSha256Hex(
+  keyBytes: Uint8Array,
+  message: string
+): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
     keyBytes.buffer as ArrayBuffer,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['sign'],
+    ['sign']
   );
-  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(message)
+  );
   return Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
@@ -62,7 +72,7 @@ function constantTimeEqual(a: string, b: string): boolean {
 export async function verifyInboundSimsonRequest(
   request: Request,
   env: IncomingCallLineEnv,
-  nowSeconds = Math.floor(Date.now() / 1000),
+  nowSeconds = Math.floor(Date.now() / 1000)
 ): Promise<{
   ok: boolean;
   reason: string;
@@ -70,7 +80,9 @@ export async function verifyInboundSimsonRequest(
   mediaSession: string | null;
   timestamp: number;
 }> {
-  const signingKey = env.SIMSON_MEDIA_SIGNING_KEY?.trim();
+  const signingKey = (
+    env.SIMSON_INBOUND_MEDIA_SIGNING_KEY ?? env.SIMSON_MEDIA_SIGNING_KEY
+  )?.trim();
   const ts = request.headers.get('X-Simson-Timestamp');
   const app = request.headers.get('X-Simson-App');
   const route = request.headers.get('X-Simson-Media-Route');
@@ -79,40 +91,106 @@ export async function verifyInboundSimsonRequest(
   const sig = request.headers.get('X-Simson-Signature');
 
   if (!signingKey) {
-    return { ok: false, reason: 'missing_signing_key', mediaRoute: route, mediaSession: session, timestamp: 0 };
+    return {
+      ok: false,
+      reason: 'missing_signing_key',
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: 0,
+    };
   }
   if (run) {
-    return { ok: false, reason: 'unexpected_run_header', mediaRoute: route, mediaSession: session, timestamp: 0 };
+    return {
+      ok: false,
+      reason: 'unexpected_run_header',
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: 0,
+    };
   }
   if (!ts || !app || !route || !session || !sig) {
-    return { ok: false, reason: 'missing_header', mediaRoute: route, mediaSession: session, timestamp: 0 };
+    return {
+      ok: false,
+      reason: 'missing_header',
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: 0,
+    };
   }
   if (!UUID_RE.test(session)) {
-    return { ok: false, reason: 'invalid_session_uuid', mediaRoute: route, mediaSession: session, timestamp: 0 };
+    return {
+      ok: false,
+      reason: 'invalid_session_uuid',
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: 0,
+    };
   }
   const tsNum = Number(ts);
   if (!Number.isInteger(tsNum)) {
-    return { ok: false, reason: 'invalid_ts', mediaRoute: route, mediaSession: session, timestamp: 0 };
+    return {
+      ok: false,
+      reason: 'invalid_ts',
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: 0,
+    };
   }
   if (Math.abs(nowSeconds - tsNum) > INBOUND_MAX_DRIFT_SECONDS) {
-    return { ok: false, reason: `ts_drift:${nowSeconds - tsNum}`, mediaRoute: route, mediaSession: session, timestamp: tsNum };
+    return {
+      ok: false,
+      reason: `ts_drift:${nowSeconds - tsNum}`,
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: tsNum,
+    };
   }
   if (!/^[a-f0-9]{64}$/.test(sig)) {
-    return { ok: false, reason: 'invalid_sig_format', mediaRoute: route, mediaSession: session, timestamp: tsNum };
+    return {
+      ok: false,
+      reason: 'invalid_sig_format',
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: tsNum,
+    };
   }
 
   const payload = `${ts}.${app}.${route}.${session}`;
-  const decodedExpected = await hmacSha256Hex(base64UrlToBytes(signingKey), payload);
+  const decodedExpected = await hmacSha256Hex(
+    base64UrlToBytes(signingKey),
+    payload
+  );
   if (constantTimeEqual(sig, decodedExpected)) {
-    return { ok: true, reason: 'ok', mediaRoute: route, mediaSession: session, timestamp: tsNum };
+    return {
+      ok: true,
+      reason: 'ok',
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: tsNum,
+    };
   }
 
-  const rawExpected = await hmacSha256Hex(new TextEncoder().encode(signingKey), payload);
+  const rawExpected = await hmacSha256Hex(
+    new TextEncoder().encode(signingKey),
+    payload
+  );
   if (constantTimeEqual(sig, rawExpected)) {
-    return { ok: true, reason: 'ok_raw', mediaRoute: route, mediaSession: session, timestamp: tsNum };
+    return {
+      ok: true,
+      reason: 'ok_raw',
+      mediaRoute: route,
+      mediaSession: session,
+      timestamp: tsNum,
+    };
   }
 
-  return { ok: false, reason: 'sig_mismatch', mediaRoute: route, mediaSession: session, timestamp: tsNum };
+  return {
+    ok: false,
+    reason: 'sig_mismatch',
+    mediaRoute: route,
+    mediaSession: session,
+    timestamp: tsNum,
+  };
 }
 
 export async function verifyListenerToken(
@@ -120,7 +198,7 @@ export async function verifyListenerToken(
   userId: string,
   token: string | null,
   env: IncomingCallLineEnv,
-  nowSeconds = Math.floor(Date.now() / 1000),
+  nowSeconds = Math.floor(Date.now() / 1000)
 ): Promise<boolean> {
   const secret = env.SIMSON_MEDIA_SIGNING_KEY || env.ENCRYPTION_KEY;
   if (!secret || !token) return false;
@@ -134,7 +212,7 @@ export async function verifyListenerToken(
 
   const expected = await hmacSha256Hex(
     new TextEncoder().encode(secret),
-    `${lineKey}.${userId}.${exp}`,
+    `${lineKey}.${userId}.${exp}`
   );
   return constantTimeEqual(sig, expected);
 }
@@ -151,7 +229,10 @@ function safeSendJson(ws: WebSocket, payload: Record<string, unknown>) {
 
 function safeClose(ws: WebSocket, code = 1000, reason = 'Closed') {
   try {
-    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+    if (
+      ws.readyState === WebSocket.OPEN ||
+      ws.readyState === WebSocket.CONNECTING
+    ) {
       ws.close(code, reason);
     }
   } catch {
@@ -167,7 +248,9 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
   constructor(ctx: DurableObjectState, env: IncomingCallLineEnv) {
     super(ctx, env);
     if (typeof WebSocketRequestResponsePair !== 'undefined') {
-      this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+      this.ctx.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair('ping', 'pong')
+      );
     }
   }
 
@@ -189,14 +272,14 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     mediaRoute: string,
     sessionId: string,
     callerHint: string | null,
-    initialState: 'ringing' | 'ended',
+    initialState: 'ringing' | 'ended'
   ) {
     const sb = this.getSupabaseHeaders();
     if (!sb) return;
     try {
       const cfgRes = await fetch(
         `${sb.supabaseUrl}/rest/v1/whatsapp_config?select=id,account_id,display_phone_number&simson_inbound_media_route_id=eq.${encodeURIComponent(mediaRoute)}&limit=1`,
-        { headers: sb.headers },
+        { headers: sb.headers }
       );
       if (!cfgRes.ok) return;
       const configs = (await cfgRes.json()) as Array<{
@@ -247,7 +330,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
             answered_at: nowIso,
             updated_at: nowIso,
           }),
-        },
+        }
       );
     } catch {
       // best-effort history
@@ -269,7 +352,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
             ended_at: nowIso,
             updated_at: nowIso,
           }),
-        },
+        }
       );
     } catch {
       // best-effort history
@@ -302,11 +385,15 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     }
 
     if (session.simsonWs.readyState === WebSocket.OPEN) {
-      safeSendJson(session.simsonWs, { type: session.winner ? 'stop' : 'reject' });
+      safeSendJson(session.simsonWs, {
+        type: session.winner ? 'stop' : 'reject',
+      });
       safeClose(session.simsonWs, 1000, reason);
     }
 
-    this.ctx.waitUntil(this.markInboundCallEnded(sessionId));
+    this.ctx.waitUntil(
+      session.history.then(() => this.markInboundCallEnded(sessionId))
+    );
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -324,7 +411,10 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     return new Response('Not found', { status: 404 });
   }
 
-  private async handleListenerUpgrade(request: Request, url: URL): Promise<Response> {
+  private async handleListenerUpgrade(
+    request: Request,
+    url: URL
+  ): Promise<Response> {
     const lineKey = url.searchParams.get('lineKey');
     const userId = url.searchParams.get('userId');
     const token = url.searchParams.get('token');
@@ -340,7 +430,11 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server, ['listener']);
-    server.serializeAttachment?.({ role: 'listener', userId, lineKey } satisfies SocketAttachment);
+    server.serializeAttachment?.({
+      role: 'listener',
+      userId,
+      lineKey,
+    } satisfies SocketAttachment);
     safeSendJson(server, { type: 'listener_ready', lineKey });
 
     return new Response(null, { status: 101, webSocket: client });
@@ -356,7 +450,9 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     const nowSec = Math.floor(Date.now() / 1000);
     const check = await verifyInboundSimsonRequest(request, this.env, nowSec);
     if (!check.ok || !check.mediaRoute || !check.mediaSession) {
-      return new Response(`Invalid Simson signature (${check.reason})`, { status: 401 });
+      return new Response(`Invalid Simson signature (${check.reason})`, {
+        status: 401,
+      });
     }
 
     for (const [id, exp] of this.seenSessions) {
@@ -365,7 +461,10 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     if (this.seenSessions.has(check.mediaSession)) {
       return new Response('Replay detected', { status: 409 });
     }
-    this.seenSessions.set(check.mediaSession, check.timestamp + INBOUND_MAX_DRIFT_SECONDS);
+    this.seenSessions.set(
+      check.mediaSession,
+      check.timestamp + INBOUND_MAX_DRIFT_SECONDS
+    );
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -373,19 +472,29 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     const mediaRoute = check.mediaRoute;
 
     this.ctx.acceptWebSocket(server, ['simson']);
-    server.serializeAttachment?.({ role: 'simson', sessionId, mediaRoute } satisfies SocketAttachment);
+    server.serializeAttachment?.({
+      role: 'simson',
+      sessionId,
+      mediaRoute,
+    } satisfies SocketAttachment);
 
     const callerHint =
-      request.headers.get('X-Simson-From') || request.headers.get('X-Simson-Caller');
+      request.headers.get('X-Simson-From') ||
+      request.headers.get('X-Simson-Caller');
 
     const availableListeners = this.ctx
       .getWebSockets('listener')
-      .filter((ws) => ws.readyState === WebSocket.OPEN && !this.listenerToSession.has(ws));
+      .filter(
+        (ws) =>
+          ws.readyState === WebSocket.OPEN && !this.listenerToSession.has(ws)
+      );
 
     if (availableListeners.length === 0) {
       safeSendJson(server, { type: 'reject' });
       safeClose(server, 1000, 'No listeners available');
-      this.ctx.waitUntil(this.registerInboundCall(mediaRoute, sessionId, callerHint, 'ended'));
+      this.ctx.waitUntil(
+        this.registerInboundCall(mediaRoute, sessionId, callerHint, 'ended')
+      );
       return new Response(null, {
         status: 101,
         webSocket: client,
@@ -397,6 +506,12 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       sessionId,
       mediaRoute,
       simsonWs: server,
+      history: this.registerInboundCall(
+        mediaRoute,
+        sessionId,
+        callerHint,
+        'ringing'
+      ),
       offers: new Set(availableListeners),
       winner: null,
       winnerUserId: null,
@@ -417,7 +532,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       });
     }
 
-    this.ctx.waitUntil(this.registerInboundCall(mediaRoute, sessionId, callerHint, 'ringing'));
+    this.ctx.waitUntil(session.history);
 
     return new Response(null, {
       status: 101,
@@ -427,11 +542,12 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
-    const attachment = ws.deserializeAttachment?.() as SocketAttachment | null | undefined;
+    const attachment = ws.deserializeAttachment?.() as
+      SocketAttachment | null | undefined;
     if (!attachment) return;
 
     if (attachment.role === 'simson') {
-      if (typeof message === 'string') return;
+      if (typeof message === 'string' || message.byteLength !== 320) return;
       const session = this.sessions.get(attachment.sessionId);
       if (session?.winner && session.winner.readyState === WebSocket.OPEN) {
         try {
@@ -449,7 +565,11 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     if (!session || session.done) return;
 
     if (typeof message !== 'string') {
-      if (session.winner === ws && session.simsonWs.readyState === WebSocket.OPEN) {
+      if (
+        message.byteLength === 320 &&
+        session.winner === ws &&
+        session.simsonWs.readyState === WebSocket.OPEN
+      ) {
         try {
           session.simsonWs.send(message);
         } catch {
@@ -468,6 +588,10 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     if (msg.sessionId && msg.sessionId !== sessionId) return;
 
     if (msg.type === 'decline') {
+      if (session.winner === ws) {
+        this.endSession(sessionId, 'agent_hangup');
+        return;
+      }
       session.offers.delete(ws);
       this.listenerToSession.delete(ws);
       safeSendJson(ws, { type: 'ended', sessionId, reason: 'declined' });
@@ -485,7 +609,11 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     }
 
     if (msg.type === 'answer') {
-      if (session.winner || !session.offers.has(ws) || session.simsonWs.readyState !== WebSocket.OPEN) {
+      if (
+        session.winner ||
+        !session.offers.has(ws) ||
+        session.simsonWs.readyState !== WebSocket.OPEN
+      ) {
         return;
       }
       session.winner = ws;
@@ -507,7 +635,10 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
 
       safeSendJson(session.simsonWs, { type: 'ready' });
       safeSendJson(ws, { type: 'connected', sessionId });
-      this.ctx.waitUntil(this.markInboundCallActive(sessionId, attachment.userId));
+      session.history = session.history.then(() =>
+        this.markInboundCallActive(sessionId, attachment.userId)
+      );
+      this.ctx.waitUntil(session.history);
     }
   }
 
@@ -520,7 +651,8 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
   }
 
   private handleDisconnect(ws: WebSocket) {
-    const attachment = ws.deserializeAttachment?.() as SocketAttachment | null | undefined;
+    const attachment = ws.deserializeAttachment?.() as
+      SocketAttachment | null | undefined;
     if (!attachment) return;
 
     if (attachment.role === 'simson') {

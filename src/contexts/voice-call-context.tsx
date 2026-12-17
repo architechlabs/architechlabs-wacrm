@@ -47,9 +47,12 @@ const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
 const TERMINAL_STATES = new Set(['ended', 'rejected', 'cancelled']);
 
 export function VoiceCallProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, accountId } = useAuth();
+  const userId = user?.id;
   const voiceCall = useVoiceCall();
-  const [incomingCall, setIncomingCall] = useState<IncomingVoiceCall | null>(null);
+  const [incomingCall, setIncomingCall] = useState<IncomingVoiceCall | null>(
+    null
+  );
 
   const socketsRef = useRef<Map<string, WebSocket>>(new Map());
   const activeCallRef = useRef<ActiveVoiceCall | null>(null);
@@ -63,8 +66,15 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     incomingCallRef.current = incomingCall;
   }, [incomingCall]);
 
+  const {
+    disconnect,
+    endCall,
+    handleInboundBinary,
+    handleInboundConnected,
+    handleInboundEnded,
+  } = voiceCall;
   useEffect(() => {
-    if (!user) {
+    if (!userId || !accountId) {
       setIncomingCall(null);
       for (const ws of socketsRef.current.values()) {
         try {
@@ -89,6 +99,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       pingTimers.clear();
       for (const ws of socketsRef.current.values()) {
         try {
+          disconnect(ws);
           ws.close(1000, 'Reconnect');
         } catch {
           // ignore
@@ -131,8 +142,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       };
 
       ws.onmessage = (event) => {
+        if (cancelled || socketsRef.current.get(line.lineKey) !== ws) return;
         if (event.data instanceof ArrayBuffer) {
-          voiceCall.handleInboundBinary(event.data);
+          handleInboundBinary(event.data, ws);
           return;
         }
         if (typeof event.data !== 'string' || event.data === 'pong') return;
@@ -152,43 +164,58 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
         if (msg.type === 'ringing' && msg.sessionId) {
           const busyActive =
-            activeCallRef.current && !TERMINAL_STATES.has(activeCallRef.current.state);
+            activeCallRef.current &&
+            !TERMINAL_STATES.has(activeCallRef.current.state);
           const busyRinging = incomingCallRef.current !== null;
           if (busyActive || busyRinging) {
             if (ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ type: 'decline', sessionId: msg.sessionId }));
+              ws.send(
+                JSON.stringify({ type: 'decline', sessionId: msg.sessionId })
+              );
             }
             return;
           }
-          setIncomingCall({
+          incomingCallRef.current = {
             id: msg.sessionId,
             lineKey: line.lineKey,
             whatsappConfigId: line.whatsappConfigId,
             conversationId: null,
             fromNumber: msg.fromNumber || 'Unknown',
-            toNumber: line.displayPhoneNumber || line.verifiedName || 'WhatsApp',
+            toNumber:
+              line.displayPhoneNumber || line.verifiedName || 'WhatsApp',
             contactName: null,
             state: 'ringing',
             createdAt: new Date().toISOString(),
-          });
+          };
+          setIncomingCall(incomingCallRef.current);
           return;
         }
 
         if (msg.type === 'connected' && msg.sessionId) {
-          voiceCall.handleInboundConnected(msg.sessionId);
+          handleInboundConnected(msg.sessionId);
           return;
         }
 
-        if ((msg.type === 'answered_elsewhere' || msg.type === 'ended') && msg.sessionId) {
+        if (
+          (msg.type === 'answered_elsewhere' || msg.type === 'ended') &&
+          msg.sessionId
+        ) {
           setIncomingCall((prev) => (prev?.id === msg.sessionId ? null : prev));
-          voiceCall.handleInboundEnded(
+          handleInboundEnded(
             msg.sessionId,
-            msg.type === 'answered_elsewhere' ? 'answered_elsewhere' : msg.reason,
+            msg.type === 'answered_elsewhere'
+              ? 'answered_elsewhere'
+              : msg.reason
           );
         }
       };
 
       ws.onclose = () => {
+        if (cancelled || socketsRef.current.get(line.lineKey) !== ws) return;
+        disconnect(ws);
+        setIncomingCall((prev) =>
+          prev?.lineKey === line.lineKey ? null : prev
+        );
         const pingId = pingTimers.get(line.lineKey);
         if (pingId) {
           clearInterval(pingId);
@@ -200,6 +227,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         const delay = Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
         const timer = setTimeout(() => {
+          if (cancelled || socketsRef.current.has(line.lineKey)) return;
           if (Date.now() + 60000 >= line.expiresAt) {
             void loadAndConnect();
           } else {
@@ -214,19 +242,50 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       try {
         const res = await fetch('/api/whatsapp/calls/listener-tokens');
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as { userId?: string; lines?: ListenerLine[] };
+        if (cancelled) return;
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) closeAllSockets();
+          throw new Error('Listener authorization unavailable');
+        }
+        const data = (await res.json()) as {
+          userId?: string;
+          lines?: ListenerLine[];
+        };
         if (cancelled || !data.userId || !Array.isArray(data.lines)) return;
 
-        closeAllSockets();
+        if (data.userId !== userId) {
+          closeAllSockets();
+          return;
+        }
+        for (const [key, timer] of reconnectTimers) {
+          if (!data.lines.some((line) => line.lineKey === key)) {
+            clearTimeout(timer);
+            reconnectTimers.delete(key);
+          }
+        }
+        for (const [key, socket] of socketsRef.current) {
+          if (!data.lines.some((line) => line.lineKey === key)) {
+            const ping = pingTimers.get(key);
+            if (ping) clearInterval(ping);
+            pingTimers.delete(key);
+            socketsRef.current.delete(key);
+            disconnect(socket);
+            socket.close(1000, 'Line access removed');
+          }
+        }
         for (const line of data.lines) {
+          if (socketsRef.current.has(line.lineKey)) continue;
           connectLine(data.userId, line, 0);
         }
 
-        if (data.lines.length > 0) {
-          refreshTimer = setTimeout(() => {
-            void loadAndConnect();
-          }, 45 * 60 * 1000);
+        if (refreshTimer) clearTimeout(refreshTimer);
+        {
+          refreshTimer = setTimeout(
+            () => {
+              void loadAndConnect();
+            },
+            5 * 60 * 1000
+          );
         }
       } catch {
         if (!cancelled) {
@@ -241,14 +300,19 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
+      void endCall();
+      setIncomingCall(null);
       if (refreshTimer) clearTimeout(refreshTimer);
       closeAllSockets();
     };
   }, [
-    user,
-    voiceCall.handleInboundBinary,
-    voiceCall.handleInboundConnected,
-    voiceCall.handleInboundEnded,
+    userId,
+    accountId,
+    endCall,
+    disconnect,
+    handleInboundBinary,
+    handleInboundConnected,
+    handleInboundEnded,
   ]);
 
   const answerCall = useCallback(
@@ -257,7 +321,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       const ws = socketsRef.current.get(incoming.lineKey);
       await voiceCall.answerInboundOnSocket(incoming, ws);
     },
-    [voiceCall],
+    [voiceCall]
   );
 
   const declineCall = useCallback(async (incoming: IncomingVoiceCall) => {
@@ -295,7 +359,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 export function useVoiceCallContext(): VoiceCallContextValue {
   const ctx = useContext(VoiceCallContext);
   if (!ctx) {
-    throw new Error('useVoiceCallContext must be used inside VoiceCallProvider');
+    throw new Error(
+      'useVoiceCallContext must be used inside VoiceCallProvider'
+    );
   }
   return ctx;
 }

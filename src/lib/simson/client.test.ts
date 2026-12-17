@@ -45,8 +45,8 @@ describe('simson client', () => {
             },
           ],
         }),
-        { status: 200 },
-      ),
+        { status: 200 }
+      )
     );
 
     const res = await resolveMediaSourceForNumber('917428996006');
@@ -76,11 +76,13 @@ describe('simson client', () => {
             },
           ],
         }),
-        { status: 200 },
-      ),
+        { status: 200 }
+      )
     );
 
-    await expect(resolveMediaSourceForNumber('+917428996006')).rejects.toMatchObject({
+    await expect(
+      resolveMediaSourceForNumber('+917428996006')
+    ).rejects.toMatchObject({
       code: 'media_source_unavailable',
       status: 403,
     });
@@ -96,8 +98,8 @@ describe('simson client', () => {
           state: 'queued',
           created_at: '2026-12-14T00:00:00Z',
         }),
-        { status: 202 },
-      ),
+        { status: 202 }
+      )
     );
 
     const run = await startWhatsAppCall({
@@ -109,7 +111,9 @@ describe('simson client', () => {
 
     expect(run.state).toBe('queued');
     const [url, init] = fetchSpy.mock.calls[0];
-    expect(url).toBe('https://api-simson.example.test/v1/developer/whatsapp/calls');
+    expect(url).toBe(
+      'https://api-simson.example.test/v1/developer/whatsapp/calls'
+    );
     const headers = init?.headers as Headers;
     expect(headers.get('Idempotency-Key')).toBe('run-uuid');
     expect(headers.get('Authorization')).toBe('Bearer sdv1_test_token');
@@ -118,5 +122,33 @@ describe('simson client', () => {
       to: '+919971044710',
       source: 'media:22222222-2222-4222-8222-222222222222',
     });
+  });
+  it('replays a lost HTTP response with the original key and source', async () => {
+    const fn = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('network'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'run', state: 'queued' }))
+      );
+    await startWhatsAppCall({
+      runId: 'run',
+      from: '+12025550120',
+      to: '+12025550121',
+      mediaSource: 'media:test',
+    });
+    expect(fn).toHaveBeenCalledTimes(2);
+    for (const [, opts] of fn.mock.calls)
+      expect((opts?.headers as Headers).get('Idempotency-Key')).toBe('run');
+    expect(fn.mock.calls[0][1]?.body).toEqual(fn.mock.calls[1][1]?.body);
+  });
+  it('keeps account, number and media route together', async () => {
+    const { voiceLine } = await import('./line-policy');
+    const source = 'media:22222222-2222-4222-8222-222222222222';
+    const cfg = JSON.stringify({ a: { l: { from: '+12025550120', source } } });
+    expect(voiceLine('a', 'l', '12025550120', cfg).source).toBe(source);
+    expect(voiceLine('b', 'l', '12025550120', cfg).outbound).toBe(false);
+    expect(voiceLine('a', 'l', '12025550121', cfg).outbound).toBe(false);
+    expect(voiceLine('a', 'l', '12025550120', cfg).inbound).toBe(false);
+    expect(voiceLine('a', 'l', '12025550120', 'bad').outbound).toBe(false);
   });
 });

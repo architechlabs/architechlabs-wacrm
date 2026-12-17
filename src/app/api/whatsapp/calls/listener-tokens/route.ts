@@ -1,3 +1,4 @@
+import { voiceLine } from '@/lib/simson/line-policy';
 import { NextResponse } from 'next/server';
 import { requirePermission, toErrorResponse } from '@/lib/auth/account';
 import { createAgentCallWsToken } from '@/lib/simson/webhook-signature';
@@ -11,7 +12,9 @@ export async function GET() {
 
     const { data, error } = await supabase
       .from('whatsapp_config')
-      .select('id, display_phone_number, verified_name, simson_inbound_media_route_id')
+      .select(
+        'id, display_phone_number, verified_name, simson_inbound_media_route_id'
+      )
       .eq('account_id', accountId)
       .not('simson_inbound_media_route_id', 'is', null);
 
@@ -22,8 +25,29 @@ export async function GET() {
     const nowSeconds = Math.floor(Date.now() / 1000);
     const expiresAt = (nowSeconds + LISTENER_TOKEN_TTL_SECONDS) * 1000;
 
-    const lines = (data ?? [])
-      .filter((row) => typeof row.simson_inbound_media_route_id === 'string' && row.simson_inbound_media_route_id.trim())
+    const authorized = await Promise.all(
+      (data ?? []).map(async (row) => {
+        const policy = voiceLine(accountId, row.id, row.display_phone_number);
+        if (
+          policy.inbound !== true &&
+          policy.inbound !== row.simson_inbound_media_route_id
+        )
+          return null;
+        const result = await supabase.rpc('can_access_line', {
+          target_account_id: accountId,
+          line_id: row.id,
+        });
+        if (result.error) throw result.error;
+        return result.data === true ? row : null;
+      })
+    );
+    const lines = authorized
+      .filter((row) => row !== null)
+      .filter(
+        (row) =>
+          typeof row.simson_inbound_media_route_id === 'string' &&
+          row.simson_inbound_media_route_id.trim()
+      )
       .map((row) => {
         const lineKey = (row.simson_inbound_media_route_id as string).trim();
         const token = createAgentCallWsToken(lineKey, userId, {
@@ -32,7 +56,8 @@ export async function GET() {
         });
         return {
           whatsappConfigId: row.id as string,
-          displayPhoneNumber: (row.display_phone_number as string | null) ?? null,
+          displayPhoneNumber:
+            (row.display_phone_number as string | null) ?? null,
           verifiedName: (row.verified_name as string | null) ?? null,
           lineKey,
           token,

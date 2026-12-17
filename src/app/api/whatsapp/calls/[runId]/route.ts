@@ -10,7 +10,7 @@ const TERMINAL_STATES = new Set(['ended', 'rejected', 'cancelled']);
 
 export async function GET(
   request: Request,
-  context: { params: Promise<{ runId: string }> },
+  context: { params: Promise<{ runId: string }> }
 ) {
   try {
     const { supabase, accountId } = await requirePermission('inbox.view');
@@ -21,6 +21,7 @@ export async function GET(
       .select('*')
       .eq('id', runId)
       .eq('account_id', accountId)
+      .eq('direction', 'outbound')
       .single();
 
     if (error || !call) {
@@ -29,7 +30,8 @@ export async function GET(
 
     const url = new URL(request.url);
     const shouldRefresh =
-      url.searchParams.get('refresh') === '1' && !TERMINAL_STATES.has(call.state);
+      url.searchParams.get('refresh') === '1' &&
+      !TERMINAL_STATES.has(call.state);
 
     if (shouldRefresh) {
       try {
@@ -50,6 +52,7 @@ export async function GET(
         const { data: updated } = await supabase
           .from('voice_calls')
           .update(updates)
+          .eq('state', call.state)
           .eq('id', runId)
           .eq('account_id', accountId)
           .select('*')
@@ -68,10 +71,11 @@ export async function GET(
 
 export async function DELETE(
   _request: Request,
-  context: { params: Promise<{ runId: string }> },
+  context: { params: Promise<{ runId: string }> }
 ) {
   try {
-    const { supabase, accountId } = await requirePermission('inbox.send');
+    const { supabase, accountId, userId } =
+      await requirePermission('inbox.send');
     const { runId } = await context.params;
 
     const { data: call, error } = await supabase
@@ -79,12 +83,19 @@ export async function DELETE(
       .select('*')
       .eq('id', runId)
       .eq('account_id', accountId)
+      .eq('direction', 'outbound')
       .single();
 
     if (error || !call) {
       return NextResponse.json({ error: 'Call not found' }, { status: 404 });
     }
 
+    if (call.initiated_by_user_id !== userId)
+      return NextResponse.json(
+        { error: 'Only the calling agent can hang up.' },
+        { status: 403 }
+      );
+    if (TERMINAL_STATES.has(call.state)) return NextResponse.json({ call });
     let remoteState = 'cancelled';
     let failureCode: string | null = call.failure_code;
     try {
@@ -117,7 +128,7 @@ export async function DELETE(
     if (err instanceof SimsonApiError) {
       return NextResponse.json(
         { error: err.message, code: err.code, requestId: err.requestId },
-        { status: err.status },
+        { status: err.status }
       );
     }
     return toErrorResponse(err);

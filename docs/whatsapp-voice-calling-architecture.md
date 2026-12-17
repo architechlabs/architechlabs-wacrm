@@ -92,9 +92,9 @@ The build prints a warning that the DO classes are "not exported" — this is a 
 File: `src/lib/simson/call-audio-room.ts`
 
 - Validates Simson's 5-part HMAC upgrade signature.
-- Sends `{"type":"ready"}` immediately on connect (outbound protocol has no decision window).
+- Sends `{"type":"ready"}` once both authenticated sockets have joined. If Simson arrives first, the browser has four seconds to join.
 - Accepts exactly one Simson socket and one agent socket; pipes every binary frame in both directions verbatim.
-- Agent auth: short-lived HMAC token (`runId.userId.exp`) in query params.
+- Agent auth: short-lived HMAC token (`outbound:runId.userId.exp`) in query params.
 - On either side closing, sends `stop`/closes the peer so the call cannot zombie.
 
 ## 3.4 `IncomingCallLine` (inbound, one per line)
@@ -126,14 +126,14 @@ File: `src/lib/simson/incoming-call-line.ts`
 
 - Binary WebSocket messages only; no compression (`perMessageDeflate` off).
 - **320 bytes per frame = 20 ms** of mono, 8 kHz, signed 16-bit little-endian PCM.
-- Sender-side backpressure: skip sending when `bufferedAmount >= 3200` (200 ms of audio) — matches Simson's reference implementation.
+- Sender-side backpressure: skip sending when `bufferedAmount >= 960` (60 ms of audio).
 
 ## 4.2 Control messages (JSON text frames)
 
 Simson-facing, sent by the CRM:
 
 ```
-{"type":"ready"}   - media path is ready; outbound: immediately, inbound: after winner's audio is up
+{"type":"ready"}   - media path is ready; outbound: both sockets joined, inbound: after winner's audio is up
 {"type":"reject"}  - nobody can/will take the inbound call; Simson continues fallback routing
 {"type":"stop"}    - tear down an established call
 ```
@@ -176,13 +176,13 @@ Headers: `X-Simson-Timestamp`, `X-Simson-App`, `X-Simson-Media-Route`, `X-Simson
 
 Important production note: the configured key is a 43-char base64url string encoding 32 random bytes. Simson's reference code decodes it before HMAC, but production evidence shows the node signs using the raw string bytes. `verifyInboundSimsonRequest` therefore accepts **either** the decoded-key HMAC or the raw-string-key HMAC. Do not "fix" this to one variant without re-testing against the live node.
 
-Replay protection: each media session UUID is remembered for its validity window; duplicates are rejected with 409.
+The inbound object tracks recent session IDs and each outbound room accepts a single provider session. These replay guards are in memory and reset on object eviction.
 
 # 5. Security Model
 
 1. **Simson -> CRM**: HMAC signature + timestamp skew + exact subprotocol + UUID format + replay cache, as above.
-2. **Browser -> CRM (outbound)**: `POST /api/whatsapp/calls` requires an authenticated session with `inbox.send` plus conversation/line access via RLS. The response contains a 5-minute HMAC `wsToken` over `runId.userId.expiry`; `CallAudioRoom` re-verifies it before upgrading.
-3. **Browser -> CRM (inbound listeners)**: `GET /api/whatsapp/calls/listener-tokens` returns one token per line the user can access (RLS-filtered `whatsapp_config`), scoped to `lineKey.userId.expiry` (1 hour TTL, refreshed every 45 minutes). The media signing key itself is never exposed to browsers.
+2. **Browser -> CRM (outbound)**: `POST /api/whatsapp/calls` requires an authenticated session with `inbox.send` plus conversation/line access via RLS. The response contains a 5-minute HMAC `wsToken` over `outbound:runId.userId.expiry`; `CallAudioRoom` re-verifies it before upgrading.
+3. **Browser -> CRM (inbound listeners)**: `GET /api/whatsapp/calls/listener-tokens` returns one token per line the user can access (RLS-filtered `whatsapp_config`), scoped to `lineKey.userId.expiry` (1 hour TTL, permissions rechecked every five minutes without disconnecting healthy calls). The media signing key itself is never exposed to browsers.
 4. **History writes**: performed by the Durable Object with the service role key, server-side only.
 5. **Reading history**: normal authenticated client access, constrained by `voice_calls` RLS (`can_access_line`).
 6. **Secrets**: `SIMSON_MEDIA_SIGNING_KEY`, `SIMSON_API_TOKEN`, Supabase keys live in Worker secrets; deploys use `--keep-vars`, so redeploys never rotate or drop them. Token rotation procedure: `npm run setup:production`.
@@ -233,9 +233,9 @@ State semantics after the redesign:
    - Simson returns its own `run.id` and `call_id`. **The run.id is what Simson will send back as `X-Simson-Run` — this is not necessarily the CRM's idempotency UUID.**
    - Response: `{call, wsToken, userId, roomKey: run.id}`.
 3. Browser opens `/ws/agent-call?runId&roomKey&userId&token`. The worker routes by `roomKey`, so browser and Simson land in the **same** `CallAudioRoom` instance.
-4. Simson's media bridge connects to `/ws/simson-media` with the 5-part signature. The object validates it and immediately answers `{"type":"ready"}`, then notifies the agent socket `simson_connected`.
+4. Simson's media bridge connects to `/ws/simson-media` with the 5-part signature. The object validates it and, once the browser joins, answers `{"type":"ready"}`, then notifies the agent socket `simson_connected`.
 5. Simson dials the customer. Ringback/voice frames flow: phone <-> Simson <-> object <-> browser, 50 frames/second/direction at steady state.
-6. The browser polls `GET /api/whatsapp/calls/[runId]?refresh=1` every 2.5 s; the route proxies `getWhatsAppCall(runId)` to Simson and mirrors state (`ringing`/`active`/terminal + `failure_code`) into `voice_calls` — this is how the UI learns the customer picked up or the call failed.
+6. The browser polls `GET /api/whatsapp/calls/[runId]?refresh=1` without overlapping requests, every 1.8 seconds during setup and every five seconds with media connected. the route proxies `getWhatsAppCall(runId)` to Simson and mirrors state (`ringing`/`active`/terminal + `failure_code`) into `voice_calls` — this is how the UI learns the customer picked up or the call failed.
 7. Hangup paths:
    - Agent presses End: browser sends `stop` on the socket, closes it, and `DELETE /api/whatsapp/calls/[runId]` tells Simson to end the run.
    - Customer hangs up: Simson closes the media socket; the object forwards `simson_disconnected`, the UI shows `ended`, and the poll reconciles the row.
@@ -298,34 +298,23 @@ alternatives:
 5. **workerd pitfall:** binary WebSocket frames in workerd do **not** pass `instanceof ArrayBuffer` checks reliably. Production logs showed 1,000+ frames arriving on each side with `bytes: -1` and total silence because the forwarding code type-checked them away. Both objects now forward `event.data` verbatim for anything that isn't a string.
 6. **Observability:** structured `console.log` in the objects (`simson upgrade`, close reasons) visible with `npx wrangler tail architech-wacrm`; frame-count logging was used during debugging and then removed.
 
-# 10. Browser Audio Pipeline
+# 10. Live browser audio and customer isolation
 
-Capture path (both directions of call share the same code):
+The browser opens an interactive AudioContext during the click, requests the microphone and loads /simson-audio-v1.js before dialing. Use HTTPS and serve this file as JavaScript. Capture starts forwarding after media readiness. Each 20 ms packet contains 160 signed little-endian PCM samples. The AudioWorklet preserves fractional sample positions. Playback starts at 40 ms of queued audio and sheds old frames above 120 ms. These thresholds apply to local buffering only.
 
-```
-getUserMedia mono, echoCancellation+noiseSuppression+autoGainControl
-  -> MediaStreamSource -> ScriptProcessorNode(1024, 1, 1)   (~21 ms per callback)
-  -> downsampleToInt16 (averaging resampler, e.g. 48k -> 8k)
-  -> accumulate into 160-sample chunks
-  -> 320-byte ArrayBuffer frames -> ws.send  (skip while bufferedAmount >= 3200)
-```
+Keep SIMSON_API_TOKEN on the CRM server. The outbound and inbound routes point to the same Worker. SIMSON_MEDIA_SIGNING_KEY verifies outbound audio. SIMSON_INBOUND_MEDIA_SIGNING_KEY can override it for incoming audio. Each account needs an approved sender in Pinnacle, a CRM line and a unique inbound media route mapped to that line. A new CRM login alone grants no calling permissions.
 
-Playback path:
+For shared production credentials set SIMSON_VOICE_LINES as a private Worker variable before onboarding additional customers. Example with placeholder IDs
 
-```
-binary frame -> Int16Array -> Float32 (x/32768)
-  -> AudioBuffer @8 kHz -> BufferSource -> destination
-  -> scheduled at max(currentTime, playhead)
-  -> if playhead ever exceeds currentTime + 200 ms, snap back to currentTime + 40 ms
-     (bounded jitter buffer — prevents permanent latency drift after bursts)
-```
+~~~json
+{"crm-account-uuid":{"whatsapp-config-uuid":{"from":"+12025550120","source":"media:22222222-2222-4222-8222-222222222222","inbound":"33333333-3333-4333-8333-333333333333"}}}
+~~~
 
-Why the details matter (all learned from production incidents):
+Use the real account and config IDs. The inbound value must match the CRM line's simson_inbound_media_route_id. Omit either direction to disable it. Once enabled the map denies unlisted lines. Without this variable, existing installations rely on account membership, line permissions, database line configuration and the approved sender list. A shared source reservation can return source_busy. Use a separate approved outbound source for simultaneous calls. Never retry with a different key after an uncertain response.
 
-- `new AudioContext()` must be created inside the click handler — Chrome suspends contexts created outside a user gesture, and a suspended context silently kills both capture and playback.
-- Buffer size 1024 (not 2048): at 48 kHz, 2048 samples is ~43 ms, which forced 2–3 frames to burst out unevenly and produced choppy outgoing audio.
-- `processor.connect(audioCtx.destination)` is required to keep the node alive; it does not echo mic to speakers because nothing is written to the output bus.
-- The microphone preflight banner (`voice-call-setup-banner.tsx`) uses `navigator.permissions.query({name:'microphone'})` and a one-shot `getUserMedia` (tracks stopped immediately) so Chrome remembers the grant before the first real call.
+### Rollout checks
+
+Deploy the CRM Worker and its versioned worklet together. Keep existing Worker secrets. Check that /simson-audio-v1.js returns JavaScript over HTTPS on the CRM domain. Confirm that the inbound route belongs to the intended customer line and that a user without line access receives no listener token. On an authorized test number, check both call directions, two-way speech, mute, end and redial. A busy browser source and a full number are separate errors. Use the Simson request ID when diagnosing failed requests. Never log audio, signed WebSocket URLs or authorization headers.
 
 # 11. Simson Dashboard Configuration (production reference)
 
@@ -333,7 +322,7 @@ Why the details matter (all learned from production incidents):
 - App ID: `4658263a-f643-4cfb-a151-ff58c785f36f`
 - Gateway: `WhatsApp test line 96006`, dial code `1192`, number `+917428996006`
 - Outbound:
-  - extension `1010  WhatsApp CRM Browser Audio` (unregistered, PCMU)
+  - extension `1010  WhatsApp CRM Browser Audio` (app media uses private loopback)
   - Live audio route mode `Outbound - use app audio only`, media source `media:a1e2bc18-9d18-4be2-a34b-183f125423ea`
   - office dial-out rule `*802` unchanged
 - Inbound:
@@ -341,7 +330,7 @@ Why the details matter (all learned from production incidents):
   - inbound media route id `790fbd53-687f-4cd5-973a-7489a3469762` (stored in `whatsapp_config.simson_inbound_media_route_id` **without** the `media:` prefix)
   - fallback ring group: office phones `1001`, `1007`
   - extension `1011` was created experimentally but is unnecessary at gateway-level routing and should not sit in the ring group
-- Both Live audio routes point at `wss://whatsapp.architechlabs.in/ws/simson-media` and currently share one audio signing key (`SIMSON_MEDIA_SIGNING_KEY`). Simson recommends separate inbound/outbound keys; support exists to introduce `SIMSON_INBOUND_MEDIA_SIGNING_KEY` later without architectural change.
+- Both Live audio routes point at `wss://whatsapp.architechlabs.in/ws/simson-media` and currently share one audio signing key (`SIMSON_MEDIA_SIGNING_KEY`). Simson recommends separate inbound/outbound keys; set `SIMSON_INBOUND_MEDIA_SIGNING_KEY` for a separate incoming key without architectural change.
 
 # 12. API Reference
 
@@ -403,7 +392,7 @@ limit 10;
 
 - Caller-ID correlation via Meta `calls` webhook field or Simson headers; contact matching and conversation linking for inbound rows.
 - Migration of the audio pipeline to an `AudioWorklet` (Simson ships a reference `audio-worklet.js`) for glitch-free capture/playback off the main thread.
-- Optional separate inbound/outbound media signing keys (`SIMSON_INBOUND_MEDIA_SIGNING_KEY`).
+- Rotate inbound and outbound media signing keys independently.
 - Instant access-revocation by revalidating line grants inside the object on ring/answer.
 - Multi-call queuing UI (currently one visible incoming call at a time per browser).
 

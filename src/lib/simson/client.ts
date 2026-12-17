@@ -45,7 +45,12 @@ export class SimsonApiError extends Error {
 
   constructor(
     message: string,
-    opts: { status: number; code: string; requestId?: string; retryAfter?: number },
+    opts: {
+      status: number;
+      code: string;
+      requestId?: string;
+      retryAfter?: number;
+    }
   ) {
     super(message);
     this.name = 'SimsonApiError';
@@ -57,7 +62,10 @@ export class SimsonApiError extends Error {
 }
 
 function getBaseUrl(): string {
-  return (process.env.SIMSON_API_BASE_URL || DEFAULT_SIMSON_BASE_URL).replace(/\/+$/, '');
+  return (process.env.SIMSON_API_BASE_URL || DEFAULT_SIMSON_BASE_URL).replace(
+    /\/+$/,
+    ''
+  );
 }
 
 function getToken(): string {
@@ -84,14 +92,41 @@ export function toE164(raw: string): string {
 
 async function simsonFetch<T>(
   path: string,
-  init: RequestInit = {},
+  init: RequestInit = {}
 ): Promise<T> {
   const url = `${getBaseUrl()}${path}`;
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${getToken()}`);
   headers.set('Accept', 'application/json');
 
-  const response = await fetch(url, { ...init, headers });
+  // A dropped response can hide an accepted call. Replay only with the
+  // original Simson idempotency key, never mint a second run.
+  const dispatch = init.method === 'POST' && headers.has('Idempotency-Key');
+  const request = () =>
+    fetch(url, {
+      ...init,
+      headers,
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(6500),
+    });
+  let response: Response;
+  try {
+    response = await request().catch(async (err) => {
+      if (!dispatch) throw err;
+      return request();
+    });
+  } catch {
+    throw new SimsonApiError(
+      dispatch
+        ? 'Call status unknown. Check call activity before retrying.'
+        : 'Calling service unavailable.',
+      {
+        status: 503,
+        code: dispatch ? 'submission_uncertain' : 'service_unavailable',
+      }
+    );
+  }
   const text = await response.text();
   let parsed: Record<string, unknown> = {};
   if (text) {
@@ -103,15 +138,30 @@ async function simsonFetch<T>(
   }
 
   if (!response.ok) {
-    const code = typeof parsed.code === 'string' ? parsed.code : `http_${response.status}`;
+    const code =
+      typeof parsed.code === 'string' ? parsed.code : `http_${response.status}`;
+    const hints: Record<string, string> = {
+      source_busy:
+        'Another call is using this browser audio route. Wait for it to finish or ask an administrator for another source.',
+      gateway_busy:
+        'All channels for this WhatsApp number are in use. Try again when a call ends.',
+      app_limit_reached: 'The calling app is at its concurrent call limit.',
+      route_cooldown:
+        'This line is temporarily cooling down. Wait before trying again.',
+      cleanup_pending:
+        'The previous call is still ending. Wait a moment before redialing.',
+    };
     const message =
-      typeof parsed.message === 'string'
+      hints[code] ||
+      (typeof parsed.message === 'string' && parsed.message
         ? parsed.message
-        : `Simson API error (${code})`;
+        : `Simson API error (${code})`);
     const requestId =
       typeof parsed.request_id === 'string' ? parsed.request_id : undefined;
     const retryAfterRaw = response.headers.get('Retry-After');
-    const retryAfter = retryAfterRaw ? Number.parseInt(retryAfterRaw, 10) : undefined;
+    const retryAfter = retryAfterRaw
+      ? Number.parseInt(retryAfterRaw, 10)
+      : undefined;
 
     throw new SimsonApiError(message, {
       status: response.status,
@@ -121,23 +171,36 @@ async function simsonFetch<T>(
     });
   }
 
+  if (
+    dispatch &&
+    (parsed.id !== headers.get('Idempotency-Key') ||
+      typeof parsed.state !== 'string')
+  ) {
+    throw new SimsonApiError('Call submission could not be confirmed.', {
+      status: 503,
+      code: 'submission_uncertain',
+    });
+  }
   return parsed as T;
 }
 
 export async function listWhatsAppSenders(): Promise<SimsonWhatsAppSender[]> {
   const res = await simsonFetch<{ items?: SimsonWhatsAppSender[] }>(
     '/v1/developer/whatsapp/senders',
-    { method: 'GET' },
+    { method: 'GET' }
   );
   return Array.isArray(res.items) ? res.items : [];
 }
 
 export async function getCapacity(): Promise<SimsonCapacity> {
-  return simsonFetch<SimsonCapacity>('/v1/developer/capacity', { method: 'GET' });
+  return simsonFetch<SimsonCapacity>('/v1/developer/capacity', {
+    method: 'GET',
+  });
 }
 
 export async function resolveMediaSourceForNumber(
   fromNumber: string,
+  mediaSource?: string
 ): Promise<{ from: string; mediaSource: string; routeId: string }> {
   const normalizedFrom = toE164(fromNumber);
   const senders = await listWhatsAppSenders();
@@ -145,16 +208,26 @@ export async function resolveMediaSourceForNumber(
   if (!sender) {
     throw new SimsonApiError(
       `WhatsApp number ${normalizedFrom} is not an approved Simson sender`,
-      { status: 403, code: 'from_not_allowed' },
+      { status: 403, code: 'from_not_allowed' }
     );
   }
-  const mediaEntry = sender.sources?.find(
-    (src) => typeof src.media_source === 'string' && src.media_source.startsWith('media:'),
+  const candidates = sender.sources?.filter(
+    (src) =>
+      typeof src.media_source === 'string' &&
+      src.media_source.startsWith('media:') &&
+      (!mediaSource || src.media_source === mediaSource)
   );
+  if (new Set(candidates?.map((s) => s.media_source)).size > 1) {
+    throw new SimsonApiError(
+      'Multiple browser audio routes are approved for this line. Ask an administrator to pin a browser audio route for this CRM line.',
+      { status: 409, code: 'ambiguous_media_source' }
+    );
+  }
+  const mediaEntry = candidates?.[0];
   if (!mediaEntry?.media_source) {
     throw new SimsonApiError(
       `WhatsApp number ${normalizedFrom} has no outbound browser audio route configured in Simson`,
-      { status: 403, code: 'media_source_unavailable' },
+      { status: 403, code: 'media_source_unavailable' }
     );
   }
   return {
@@ -187,13 +260,13 @@ export async function startWhatsAppCall(params: {
 export async function getWhatsAppCall(runId: string): Promise<SimsonRun> {
   return simsonFetch<SimsonRun>(
     `/v1/developer/whatsapp/calls/${encodeURIComponent(runId)}`,
-    { method: 'GET' },
+    { method: 'GET' }
   );
 }
 
 export async function endWhatsAppCall(runId: string): Promise<SimsonRun> {
   return simsonFetch<SimsonRun>(
     `/v1/developer/whatsapp/calls/${encodeURIComponent(runId)}`,
-    { method: 'DELETE' },
+    { method: 'DELETE' }
   );
 }
