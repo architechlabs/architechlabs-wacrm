@@ -161,8 +161,8 @@ export function useVoiceCall() {
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.connect(ctx.destination);
-    const maxLead = ctx.currentTime + 0.12;
-    const baseTime = playTimeRef.current > maxLead ? ctx.currentTime + 0.02 : playTimeRef.current;
+    const maxLead = ctx.currentTime + 0.2;
+    const baseTime = playTimeRef.current > maxLead ? ctx.currentTime + 0.04 : playTimeRef.current;
     const startAt = Math.max(ctx.currentTime, baseTime);
     src.start(startAt);
     playTimeRef.current = startAt + buf.duration;
@@ -189,7 +189,14 @@ export function useVoiceCall() {
 
       let stream: MediaStream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        });
       } catch {
         void audioCtx.close().catch(() => {});
         toast.error('Microphone permission is required to make a voice call.');
@@ -276,7 +283,7 @@ export function useVoiceCall() {
 
         ws.onopen = () => {
           const source = audioCtx.createMediaStreamSource(stream);
-          const processor = audioCtx.createScriptProcessor(2048, 1, 1);
+          const processor = audioCtx.createScriptProcessor(1024, 1, 1);
           processorRef.current = processor;
 
           processor.onaudioprocess = (e) => {
@@ -364,7 +371,14 @@ export function useVoiceCall() {
 
       let stream: MediaStream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        });
       } catch {
         if (listenerWs.readyState === WebSocket.OPEN) {
           listenerWs.send(JSON.stringify({ type: 'decline', sessionId: incoming.id }));
