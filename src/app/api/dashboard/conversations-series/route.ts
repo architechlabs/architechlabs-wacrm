@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { sql } from 'drizzle-orm';
 
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
 import { hasSessionPermission } from '@/lib/auth/permission-model';
@@ -8,23 +7,13 @@ import type {
   ConversationsSeriesPoint,
   PeakHourPoint,
 } from '@/lib/dashboard/types';
-import { withDb } from '@/lib/db';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 
 const ALLOWED_RANGES = new Set([7, 30, 90]);
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-type AggregateRow = {
-  day: string;
-  incoming: number | string | bigint;
-  outgoing: number | string | bigint;
-};
-
-type HourRow = {
-  hour: number | string;
-  incoming: number | string | bigint;
-  outgoing: number | string | bigint;
-};
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 15;
 
 function zeroFilledSeries(rangeDays: number): ConversationsSeriesPoint[] {
   return Array.from({ length: rangeDays }, (_, index) => {
@@ -43,12 +32,20 @@ function zeroFilledHours(): PeakHourPoint[] {
   }));
 }
 
+function toKolkataParts(iso: string): { day: string; hour: number } {
+  const ist = new Date(new Date(iso).getTime() + 330 * 60_000);
+  return {
+    day: ist.toISOString().slice(0, 10),
+    hour: ist.getUTCHours(),
+  };
+}
+
 /**
  * GET /api/dashboard/conversations-series?range=30[&whatsapp_config_id=<uuid>]
  *
- * Server-side aggregate for the dashboard line chart + 24-hour IST peak-hour
- * distribution. Strictly enforces workspace tenancy, line grants, and
- * sticky-routing visibility.
+ * Uses supabaseAdmin() over HTTPS (avoiding raw TCP postgres.js issues on
+ * Cloudflare Workers) with explicit account, line-grant, and sticky-routing
+ * filtering, paginated past PostgREST's 1,000-row cap.
  */
 export async function GET(request: Request) {
   try {
@@ -61,16 +58,18 @@ export async function GET(request: Request) {
 
     const lineParam = url.searchParams.get('whatsapp_config_id')?.trim() || null;
     if (lineParam && !UUID_RE.test(lineParam)) {
-      return NextResponse.json({ error: 'Invalid whatsapp_config_id' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Invalid whatsapp_config_id' },
+        { status: 400 }
+      );
     }
 
     const series = zeroFilledSeries(rangeDays);
-    const emptyHours = zeroFilledHours();
+    const hours = zeroFilledHours();
     if (!hasSessionPermission(ctx.access, 'inbox.view')) {
-      return NextResponse.json({ data: series, peakHours: emptyHours });
+      return NextResponse.json({ data: series, peakHours: hours });
     }
 
-    const start = kolkataDayStart(new Date(), rangeDays - 1).toISOString();
     const isAdminTier = ['owner', 'admin'].includes(
       ctx.access.membership?.membership_role ?? ''
     );
@@ -80,95 +79,71 @@ export async function GET(request: Request) {
     );
 
     if (!isAdminTier && lineGrants.length === 0) {
-      return NextResponse.json({ data: series, peakHours: emptyHours });
+      return NextResponse.json({ data: series, peakHours: hours });
     }
     if (lineParam && !isAdminTier && !lineGrants.includes(lineParam)) {
-      return NextResponse.json({ data: series, peakHours: emptyHours });
+      return NextResponse.json({ data: series, peakHours: hours });
     }
 
-    const lineCondition = lineParam
-      ? sql`and c.whatsapp_config_id = ${lineParam}::uuid`
-      : isAdminTier
-        ? sql``
-        : sql`and c.whatsapp_config_id in (${sql.join(
-            lineGrants.map((id) => sql`${id}::uuid`),
-            sql`, `
-          )})`;
+    const start = kolkataDayStart(new Date(), rangeDays - 1).toISOString();
+    const admin = supabaseAdmin();
+    const byDay = new Map(series.map((p) => [p.day, p]));
 
-    const agentCondition = canManageInbox
-      ? sql``
-      : sql`and (c.assigned_agent_id is null or c.assigned_agent_id = ${ctx.userId}::uuid)`;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      let query = admin
+        .from('messages')
+        .select(
+          'sender_type, created_at, conversations!inner(account_id, whatsapp_config_id, assigned_agent_id)'
+        )
+        .eq('conversations.account_id', ctx.accountId)
+        .gte('created_at', start)
+        .order('created_at', { ascending: false })
+        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
 
-    const { dailyRows, hourRows } = await withDb(async (db) => {
-      const [dailyRes, hourRes] = await Promise.all([
-        db.execute(sql`
-          with accessible_conversations as (
-            select c.id
-            from public.conversations c
-            where c.account_id = ${ctx.accountId}::uuid
-              ${lineCondition}
-              ${agentCondition}
-          )
-          select
-            to_char(timezone('Asia/Kolkata', m.created_at), 'YYYY-MM-DD') as day,
-            count(*) filter (where m.sender_type = 'customer')::integer as incoming,
-            count(*) filter (where m.sender_type <> 'customer')::integer as outgoing
-          from public.messages m
-          join accessible_conversations ac on ac.id = m.conversation_id
-          where m.created_at >= ${start}::timestamptz
-          group by 1
-        `),
-        db.execute(sql`
-          with accessible_conversations as (
-            select c.id
-            from public.conversations c
-            where c.account_id = ${ctx.accountId}::uuid
-              ${lineCondition}
-              ${agentCondition}
-          )
-          select
-            extract(hour from timezone('Asia/Kolkata', m.created_at))::integer as hour,
-            count(*) filter (where m.sender_type = 'customer')::integer as incoming,
-            count(*) filter (where m.sender_type <> 'customer')::integer as outgoing
-          from public.messages m
-          join accessible_conversations ac on ac.id = m.conversation_id
-          where m.created_at >= ${start}::timestamptz
-          group by 1
-        `),
-      ]);
-      return {
-        dailyRows: dailyRes as unknown as AggregateRow[],
-        hourRows: hourRes as unknown as HourRow[],
-      };
-    });
+      if (lineParam) {
+        query = query.eq('conversations.whatsapp_config_id', lineParam);
+      } else if (!isAdminTier) {
+        query = query.in('conversations.whatsapp_config_id', lineGrants);
+      }
 
-    const byDay = new Map(
-      dailyRows.map((row) => [
-        row.day,
-        { incoming: Number(row.incoming), outgoing: Number(row.outgoing) },
-      ])
-    );
-    const data = series.map((point) => ({
-      ...point,
-      incoming: byDay.get(point.day)?.incoming ?? 0,
-      outgoing: byDay.get(point.day)?.outgoing ?? 0,
-    }));
+      if (!canManageInbox) {
+        query = query.or(
+          `assigned_agent_id.is.null,assigned_agent_id.eq.${ctx.userId}`,
+          { referencedTable: 'conversations' }
+        );
+      }
 
-    const byHour = new Map(
-      hourRows.map((row) => [
-        Number(row.hour),
-        { incoming: Number(row.incoming), outgoing: Number(row.outgoing) },
-      ])
-    );
-    const peakHours = emptyHours.map((h) => {
-      const hit = byHour.get(h.hour);
-      const incoming = hit?.incoming ?? 0;
-      const outgoing = hit?.outgoing ?? 0;
-      return { hour: h.hour, incoming, outgoing, total: incoming + outgoing };
-    });
+      const { data: rows, error } = await query;
+      if (error) throw error;
+      if (!rows || rows.length === 0) break;
+
+      for (const row of rows as Array<{
+        sender_type: string;
+        created_at: string;
+      }>) {
+        const { day, hour } = toKolkataParts(row.created_at);
+        const point = byDay.get(day);
+        const hourBucket = hours[hour];
+        if (row.sender_type === 'customer') {
+          if (point) point.incoming += 1;
+          if (hourBucket) {
+            hourBucket.incoming += 1;
+            hourBucket.total += 1;
+          }
+        } else {
+          if (point) point.outgoing += 1;
+          if (hourBucket) {
+            hourBucket.outgoing += 1;
+            hourBucket.total += 1;
+          }
+        }
+      }
+
+      if (rows.length < PAGE_SIZE) break;
+    }
 
     return NextResponse.json(
-      { data, peakHours },
+      { data: series, peakHours: hours },
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {
