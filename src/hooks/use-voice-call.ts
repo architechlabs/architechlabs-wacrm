@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { toast } from 'sonner';
+import { createClient } from '@/lib/supabase/client';
 
 export type VoiceCallUiState =
   | 'idle'
@@ -112,11 +113,102 @@ export function useVoiceCall() {
       return;
     }
     const tick = () =>
-      setElapsedSeconds(Math.floor((Date.now() - answeredAt) / 1000));
+      setElapsedSeconds(
+        Math.max(0, Math.floor((Date.now() - answeredAt) / 1000))
+      );
 
+    tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [answeredAt, activeCall?.state]);
+
+  const applyOutboundState = useCallback(
+    (
+      runId: string,
+      state: VoiceCallUiState,
+      failureCode: string | null,
+      answeredAtIso?: string | null
+    ) => {
+      const parsedAnswered = answeredAtIso ? Date.parse(answeredAtIso) : NaN;
+      setActiveCall((prev) => {
+        if (!prev || (prev.runId && prev.runId !== runId)) return prev;
+        if (terminal.has(prev.state) && !terminal.has(state)) return prev;
+        return {
+          ...prev,
+          runId,
+          state,
+          failureCode,
+          answeredAt:
+            state === 'active'
+              ? (prev.answeredAt ??
+                (Number.isFinite(parsedAnswered) ? parsedAnswered : Date.now()))
+              : prev.answeredAt,
+        };
+      });
+    },
+    []
+  );
+
+  const activeOutboundRunId =
+    activeCall?.direction === 'outbound' &&
+    activeCall.runId &&
+    !terminal.has(activeCall.state)
+      ? activeCall.runId
+      : null;
+
+  useEffect(() => {
+    if (!activeOutboundRunId) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`voice-call-${activeOutboundRunId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'voice_calls',
+          filter: `id=eq.${activeOutboundRunId}`,
+        },
+        (payload) => {
+          const row = payload.new as {
+            id?: string;
+            state?: VoiceCallUiState;
+            failure_code?: string | null;
+            answered_at?: string | null;
+          };
+          if (!row?.id || !row.state) return;
+          const s = live.current;
+          if (s && s.id === row.id) {
+            if (terminal.has(row.state)) {
+              finish(s);
+              if (row.failure_code) {
+                toast.error(String(row.failure_code).replaceAll('_', ' '));
+              }
+            } else if (row.state === 'active' && !s.ready && !s.deadline) {
+              s.deadline = setTimeout(() => {
+                if (live.current === s) {
+                  finish(s, true);
+                  toast.error(
+                    'Audio connection lost. Check the network before redialing.'
+                  );
+                }
+              }, 5000);
+            }
+          }
+          applyOutboundState(
+            row.id,
+            row.state,
+            row.failure_code ?? null,
+            row.answered_at
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [activeOutboundRunId, applyOutboundState, finish]);
 
   const prepare = useCallback(
     async (call: ActiveVoiceCall, listener?: WebSocket) => {
@@ -265,26 +357,13 @@ export function useVoiceCall() {
           );
           return;
         }
-        const update = (
-          state: VoiceCallUiState,
-          failureCode: string | null
-        ) => {
-          setActiveCall((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  runId: s.id,
-                  state,
-                  failureCode,
-                  answeredAt:
-                    state === 'active'
-                      ? (prev.answeredAt ?? Date.now())
-                      : prev.answeredAt,
-                }
-              : null
-          );
-        };
-        update(d.call.state, d.call.failure_code);
+        applyOutboundState(
+          s.id,
+          d.call.state,
+          d.call.failure_code,
+          d.call.answered_at
+        );
+        let isActive = d.call.state === 'active';
         const url = new URL('/ws/agent-call', location.href);
         url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
         url.search = new URLSearchParams({
@@ -345,15 +424,11 @@ export function useVoiceCall() {
               .then((data) => {
                 if (live.current) return;
                 if (data?.call) {
-                  setActiveCall((prev) =>
-                    prev && prev.runId === s.id
-                      ? {
-                          ...prev,
-                          state: data.call.state || prev.state,
-                          failureCode:
-                            data.call.failure_code ?? prev.failureCode,
-                        }
-                      : prev
+                  applyOutboundState(
+                    s.id,
+                    data.call.state || 'ended',
+                    data.call.failure_code ?? null,
+                    data.call.answered_at
                   );
                 }
                 if (data?.call?.failure_code)
@@ -378,6 +453,7 @@ export function useVoiceCall() {
               return;
             }
             if (r.ok && call) {
+              isActive = call.state === 'active';
               if (terminal.has(call.state)) {
                 finish(s);
                 if (call.failure_code)
@@ -385,13 +461,18 @@ export function useVoiceCall() {
               } else if (call.state === 'active' && !s.ready) {
                 if (!s.deadline) s.deadline = setTimeout(() => fail(), 5000);
               }
-              update(call.state, call.failure_code);
+              applyOutboundState(
+                s.id,
+                call.state,
+                call.failure_code,
+                call.answered_at
+              );
             }
           } catch {
             /* transient status failure, media can continue */
           }
           if (live.current === s)
-            s.timer = setTimeout(poll, s.ready ? 5000 : 1800);
+            s.timer = setTimeout(poll, isActive ? 5000 : 1800);
         };
         s.timer = setTimeout(poll, 1300);
       } catch {
@@ -401,7 +482,7 @@ export function useVoiceCall() {
         }
       }
     },
-    [prepare, finish, play]
+    [prepare, finish, play, applyOutboundState]
   );
 
   const answerInboundOnSocket = useCallback(
