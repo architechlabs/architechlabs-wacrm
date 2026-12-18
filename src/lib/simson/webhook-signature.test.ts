@@ -33,6 +33,17 @@ describe('simson signatures', () => {
         nowSeconds: now + 301,
       }),
     ).toBe(false);
+
+    const rawStringSig = crypto
+      .createHmac('sha256', Buffer.from(b64Key, 'utf8'))
+      .update(`${ts}.${body}`)
+      .digest('hex');
+    expect(
+      verifySimsonWebhookSignature(body, ts, rawStringSig, {
+        signingKey: b64Key,
+        nowSeconds: now,
+      }),
+    ).toBe(true);
   });
 
   it('verifies valid media upgrade signature', () => {

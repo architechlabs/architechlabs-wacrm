@@ -42,7 +42,7 @@ describe('signed outbound media', () => {
         }),
       { headers: { Upgrade: 'websocket' } }
     );
-  const provider = (bindRun = true) => {
+  const provider = (bindRun = true, useRawKey = false) => {
     const ts = String(Math.floor(Date.now() / 1000)),
       app = crypto.randomUUID(),
       route = crypto.randomUUID(),
@@ -50,6 +50,9 @@ describe('signed outbound media', () => {
     const payload = [ts, app, route, session, ...(bindRun ? [run] : [])].join(
       '.'
     );
+    const key = useRawKey
+      ? Buffer.from(secret, 'utf8')
+      : Buffer.from(secret, 'base64url');
     return new Request('https://example.test/ws/simson-media', {
       headers: {
         Upgrade: 'websocket',
@@ -60,7 +63,7 @@ describe('signed outbound media', () => {
         'X-Simson-Media-Session': session,
         'X-Simson-Run': run,
         'X-Simson-Signature': crypto
-          .createHmac('sha256', Buffer.from(secret, 'base64url'))
+          .createHmac('sha256', key)
           .update(payload)
           .digest('hex'),
       },
@@ -116,4 +119,12 @@ describe('signed outbound media', () => {
       expect(simson.sent.at(-1)).toBe(JSON.stringify({ type: 'stop' }));
     }
   );
+
+  it('accepts outbound Simson upgrade signed with raw string key bytes', async () => {
+    const room = new CallAudioRoom({} as never, {
+      SIMSON_MEDIA_SIGNING_KEY: secret,
+    });
+    expect((await room.fetch(agent())).status).toBe(101);
+    expect((await room.fetch(provider(true, true))).status).toBe(101);
+  });
 });

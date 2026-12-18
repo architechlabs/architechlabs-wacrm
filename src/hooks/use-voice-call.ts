@@ -296,19 +296,31 @@ export function useVoiceCall() {
         const ws = new WebSocket(url);
         s.ws = ws;
         ws.binaryType = 'arraybuffer';
-        const fail = () => {
+        const fail = (message?: string) => {
           if (live.current !== s) return;
           finish(s, true);
           toast.error(
-            'Audio connection lost. Check the network before redialing.'
+            typeof message === 'string'
+              ? message
+              : 'Audio connection lost. Check the network before redialing.'
           );
         };
-        ws.onclose = fail;
-        ws.onerror = fail;
-        s.deadline = setTimeout(fail, 10000);
+        const onSocketFail = () => fail();
+        ws.onclose = onSocketFail;
+        ws.onerror = onSocketFail;
+        s.deadline = setTimeout(
+          () => fail('Could not connect to call audio room. Please try again.'),
+          10000
+        );
         ws.onopen = () => {
           clearTimeout(s.deadline);
-          s.deadline = setTimeout(fail, 45000);
+          s.deadline = setTimeout(
+            () =>
+              fail(
+                'Voice bridge did not connect in time. Check the Simson media bridge and try again.'
+              ),
+            15000
+          );
         };
         ws.onmessage = (e) => {
           if (live.current !== s) return;
@@ -331,7 +343,20 @@ export function useVoiceCall() {
             void fetch('/api/whatsapp/calls/' + s.id + '?refresh=1')
               .then((r) => (r.ok ? r.json() : null))
               .then((data) => {
-                if (!live.current && data?.call?.failure_code)
+                if (live.current) return;
+                if (data?.call) {
+                  setActiveCall((prev) =>
+                    prev && prev.runId === s.id
+                      ? {
+                          ...prev,
+                          state: data.call.state || prev.state,
+                          failureCode:
+                            data.call.failure_code ?? prev.failureCode,
+                        }
+                      : prev
+                  );
+                }
+                if (data?.call?.failure_code)
                   toast.error(
                     String(data.call.failure_code).replaceAll('_', ' ')
                   );
@@ -358,7 +383,7 @@ export function useVoiceCall() {
                 if (call.failure_code)
                   toast.error(String(call.failure_code).replaceAll('_', ' '));
               } else if (call.state === 'active' && !s.ready) {
-                if (!s.deadline) s.deadline = setTimeout(fail, 5000);
+                if (!s.deadline) s.deadline = setTimeout(() => fail(), 5000);
               }
               update(call.state, call.failure_code);
             }

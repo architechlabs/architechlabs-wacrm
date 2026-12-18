@@ -14,11 +14,31 @@ function decodeBase64UrlKey(key: string): Buffer {
   return Buffer.from(key.trim(), 'base64url');
 }
 
+function verifyDualKeyHmac(
+  signingKey: string,
+  payload: Buffer | string,
+  signatureHeader: string,
+): boolean {
+  const trimmed = signingKey.trim();
+  const decodedExpected = crypto
+    .createHmac('sha256', decodeBase64UrlKey(trimmed))
+    .update(payload)
+    .digest('hex');
+  if (timingSafeHexEqual(signatureHeader, decodedExpected)) {
+    return true;
+  }
+  const rawExpected = crypto
+    .createHmac('sha256', Buffer.from(trimmed, 'utf8'))
+    .update(payload)
+    .digest('hex');
+  return timingSafeHexEqual(signatureHeader, rawExpected);
+}
+
 /**
  * Verify Simson webhook HMAC-SHA256 signature.
  *
  * Signature is lowercase hex HMAC-SHA256 over `${timestamp}.${rawBody}`
- * keyed with the decoded unpadded base64url `SIMSON_WEBHOOK_SIGNING_KEY`.
+ * keyed with `SIMSON_WEBHOOK_SIGNING_KEY` (decoded base64url or raw UTF-8 bytes).
  */
 export function verifySimsonWebhookSignature(
   rawBody: string | Buffer,
@@ -37,19 +57,16 @@ export function verifySimsonWebhookSignature(
 
   if (!/^[a-f0-9]{64}$/.test(signatureHeader)) return false;
 
-  const keyBytes = decodeBase64UrlKey(signingKey);
   const bodyBuf = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody;
   const payload = Buffer.concat([Buffer.from(`${timestampHeader}.`, 'utf8'), bodyBuf]);
-  const expected = crypto.createHmac('sha256', keyBytes).update(payload).digest('hex');
-
-  return timingSafeHexEqual(signatureHeader, expected);
+  return verifyDualKeyHmac(signingKey, payload, signatureHeader);
 }
 
 /**
  * Verify Simson WebSocket media upgrade signature.
  *
  * Payload: `${Timestamp}.${App}.${Media-Route}.${Media-Session}.${Run}`
- * keyed with the decoded unpadded base64url `SIMSON_MEDIA_SIGNING_KEY`.
+ * keyed with `SIMSON_MEDIA_SIGNING_KEY` (decoded base64url or raw UTF-8 bytes).
  */
 export function verifySimsonMediaSignature(
   headers: {
@@ -83,7 +100,6 @@ export function verifySimsonMediaSignature(
 
   if (!/^[a-f0-9]{64}$/.test(headers.signature)) return false;
 
-  const keyBytes = decodeBase64UrlKey(signingKey);
   const payload = [
     headers.timestamp,
     headers.app,
@@ -91,9 +107,7 @@ export function verifySimsonMediaSignature(
     headers.mediaSession,
     headers.run,
   ].join('.');
-  const expected = crypto.createHmac('sha256', keyBytes).update(payload).digest('hex');
-
-  return timingSafeHexEqual(headers.signature, expected);
+  return verifyDualKeyHmac(signingKey, payload, headers.signature);
 }
 
 /**
@@ -132,16 +146,13 @@ export function verifySimsonInboundMediaSignature(
 
   if (!/^[a-f0-9]{64}$/.test(headers.signature)) return false;
 
-  const keyBytes = decodeBase64UrlKey(signingKey);
   const payload = [
     headers.timestamp,
     headers.app,
     headers.mediaRoute,
     headers.mediaSession,
   ].join('.');
-  const expected = crypto.createHmac('sha256', keyBytes).update(payload).digest('hex');
-
-  return timingSafeHexEqual(headers.signature, expected);
+  return verifyDualKeyHmac(signingKey, payload, headers.signature);
 }
 
 /**

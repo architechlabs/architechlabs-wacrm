@@ -147,15 +147,30 @@ async function verifySimsonUpgrade(
       mediaRoute: route,
       mediaSession: session,
     };
-  const keyBytes = base64UrlToBytes(signingKey);
-  const expected = await hmacSha256Hex(
-    keyBytes,
-    [ts, app, route, session, run].join('.')
+  const trimmedKey = signingKey.trim();
+  const payload = [ts, app, route, session, run].join('.');
+  const decodedExpected = await hmacSha256Hex(
+    base64UrlToBytes(trimmedKey),
+    payload
   );
-  const ok = constantTimeEqual(sig, expected);
+  if (constantTimeEqual(sig, decodedExpected)) {
+    return {
+      ok: true,
+      reason: 'ok_5part',
+      direction,
+      mediaRoute: route,
+      mediaSession: session,
+    };
+  }
+
+  const rawExpected = await hmacSha256Hex(
+    new TextEncoder().encode(trimmedKey),
+    payload
+  );
+  const ok = constantTimeEqual(sig, rawExpected);
   return {
     ok,
-    reason: ok ? 'ok_5part' : 'sig_mismatch',
+    reason: ok ? 'ok_5part_raw' : 'sig_mismatch',
     direction,
     mediaRoute: route,
     mediaSession: session,

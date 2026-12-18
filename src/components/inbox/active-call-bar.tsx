@@ -23,21 +23,27 @@ function formatDuration(seconds: number): string {
 function statusLabel(call: ActiveVoiceCall, elapsedSeconds: number): string {
   switch (call.state) {
     case 'connecting':
+      return 'Preparing audio…';
     case 'queued':
+      return 'Waiting for voice bridge…';
     case 'requesting':
-      return 'Connecting…';
+      return 'Dialing…';
     case 'ringing':
       return 'Ringing…';
     case 'active':
       return formatDuration(elapsedSeconds);
     case 'ended':
-      return 'Call ended';
+      return call.failureCode
+        ? `Ended (${call.failureCode.replace(/_/g, ' ')})`
+        : 'Call ended';
     case 'cancelled':
       return 'Call cancelled';
     case 'rejected':
       return call.failureCode
         ? `Failed (${call.failureCode.replace(/_/g, ' ')})`
         : 'Call rejected';
+    case 'uncertain':
+      return 'Call status uncertain';
     default:
       return call.state;
   }
