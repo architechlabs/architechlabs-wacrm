@@ -92,6 +92,21 @@ export function toE164(raw: string): string {
   return `+${digits}`;
 }
 
+// WhatsApp contacts may store a national mobile number. Never reinterpret
+// an explicit international address or guess a country on another line.
+export function callDestination(raw: string, sender: string): string {
+  const value = raw.trim().replace(/[ ().-]/g, '');
+  if (!/^\+?[0-9]+$/.test(value)) {
+    throw new SimsonApiError('Enter a phone number with its country code.', {
+      status: 400, code: 'invalid_phone_number',
+    });
+  }
+  if (value.startsWith('00')) return toE164(value.slice(2));
+  if (/^\+91[0-9]{10}$/.test(toE164(sender)) && /^0?[6-9][0-9]{9}$/.test(value))
+    return '+91' + value.slice(-10);
+  return toE164(value);
+}
+
 async function simsonFetch<T>(
   path: string,
   init: RequestInit = {}
@@ -167,6 +182,8 @@ async function simsonFetch<T>(
     const code =
       typeof parsed.code === 'string' ? parsed.code : `http_${response.status}`;
     const hints: Record<string, string> = {
+      destination_not_allowed:
+        'Check the contact country code and whether this line allows the destination.',
       source_busy:
         'Another call is using this browser audio route. Wait for it to finish or ask an administrator for another source.',
       gateway_busy:

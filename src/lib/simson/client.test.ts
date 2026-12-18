@@ -4,6 +4,7 @@ import {
   syncVoiceLine,
   startWhatsAppCall,
   toE164,
+  callDestination,
   SimsonApiError,
 } from './client';
 
@@ -189,4 +190,14 @@ describe('simson client', () => {
     expect(voiceLine('a', 'l', '12025550120', cfg).inbound).toBe(false);
     expect(voiceLine('a', 'l', '12025550120', 'bad').outbound).toBe(false);
   });
+});
+
+it('normalizes Indian mobile contacts only for Indian calling lines', () => {
+  const sender = '+91 81234 56789';
+  for (const n of ['98765 43210', '09876543210', '919876543210', '+919876543210', '00919876543210'])
+    expect(callDestination(n, sender)).toBe('+919876543210');
+  expect(callDestination('+442071234567', sender)).toBe('+442071234567');
+  expect(callDestination('+9876543210', sender)).toBe('+9876543210');
+  expect(callDestination('9876543210', '+12025550100')).toBe('+9876543210');
+  expect(() => callDestination('9876543210 ext 12', sender)).toThrow();
 });

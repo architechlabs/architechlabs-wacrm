@@ -12,7 +12,7 @@ import {
   listWhatsAppSenders,
   selectMediaSource,
   startWhatsAppCall,
-  toE164,
+  callDestination,
   SimsonApiError,
 } from '@/lib/simson/client';
 import { createAgentCallWsToken } from '@/lib/simson/webhook-signature';
@@ -128,7 +128,7 @@ export async function POST(request: Request) {
         { error: 'This line is not approved for outbound calls.' },
         { status: 403 }
       );
-    const toNumber = toE164(rawContactPhone);
+    const toNumber = callDestination(rawContactPhone, rawFrom);
     const senders = await inventory;
     if ('error' in senders) throw senders.error;
     const { from: fromNumber, mediaSource } = selectMediaSource(
