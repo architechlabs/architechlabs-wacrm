@@ -3,14 +3,19 @@
 import { useEffect, useState } from 'react';
 import { Mic, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { usePermission } from '@/hooks/use-permission';
 
 const DISMISS_KEY = 'wacrm_mic_preflight_dismissed';
 
 export function VoiceCallSetupBanner() {
+  const canMakeCalls = usePermission('calls.make');
+  const canReceiveCalls = usePermission('calls.receive');
+  const usesCalling = canMakeCalls || canReceiveCalls;
   const [visible, setVisible] = useState(false);
   const [requesting, setRequesting] = useState(false);
 
   useEffect(() => {
+    if (!usesCalling) return;
     if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
     if (sessionStorage.getItem(DISMISS_KEY) === '1') return;
 
@@ -37,7 +42,7 @@ export function VoiceCallSetupBanner() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [usesCalling]);
 
   if (!visible) return null;
 

@@ -10,6 +10,20 @@ const modules = {
     assign: ['Assign Conversations', 'Assign conversations on granted lines.'],
     manage: ['Manage Inbox', 'Manage conversation state on granted lines.'],
   },
+  calls: {
+    view: [
+      'View Voice Calls',
+      'Read call history and active call state on granted lines.',
+    ],
+    make: [
+      'Make Voice Calls',
+      'Start outbound WhatsApp voice calls on granted lines.',
+    ],
+    receive: [
+      'Receive Voice Calls',
+      'Answer incoming WhatsApp voice calls on granted lines.',
+    ],
+  },
   contacts: {
     view: [
       'View Contacts',
