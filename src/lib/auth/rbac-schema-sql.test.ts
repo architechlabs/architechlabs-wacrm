@@ -30,6 +30,11 @@ const migrations = [
   '061_rbac_org_status_audit.sql',
   '062_rbac_registry_roles.sql',
   '063_rbac_membership_grants.sql',
+  // Later registry-seeding migrations. 084 needs only the instagram stub
+  // tables created below; 093 needs only the 060-063 RBAC schema. Keeping
+  // them in this chain lets the exact-parity test cover every module.
+  '084_instagram_permissions.sql',
+  '093_calling_permissions.sql',
 ];
 
 describe('additive RBAC schema (060-063)', () => {
@@ -131,6 +136,12 @@ describe('additive RBAC schema (060-063)', () => {
       CREATE TABLE whatsapp_config (
         id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), phone_number_id text UNIQUE
       );
+      -- Minimal instagram stubs: migration 084 only creates RLS policies on
+      -- them, so the column shape beyond account_id is irrelevant here.
+      CREATE TABLE instagram_config (id uuid PRIMARY KEY, account_id uuid);
+      CREATE TABLE instagram_contacts (id uuid PRIMARY KEY, account_id uuid);
+      CREATE TABLE instagram_conversations (id uuid PRIMARY KEY, account_id uuid);
+      CREATE TABLE instagram_messages (id uuid PRIMARY KEY, account_id uuid);
       CREATE TABLE account_invitations (
         id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), token_hash text UNIQUE,
         role text NOT NULL CHECK (role IN ('admin', 'agent', 'viewer')),

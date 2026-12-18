@@ -7,7 +7,7 @@ const LISTENER_TOKEN_TTL_SECONDS = 3600;
 
 export async function GET() {
   try {
-    const ctx = await requirePermission('inbox.send');
+    const ctx = await requirePermission('calls.receive');
     const { supabase, accountId, userId } = ctx;
 
     const { data, error } = await supabase

@@ -180,3 +180,17 @@ export async function requirePermission(
     throw new ForbiddenError(`Missing permission: ${key}`);
   return ctx;
 }
+
+/**
+ * Passes when the caller holds at least one of `keys`. Used where several
+ * independent capabilities legitimately share a read path (e.g. polling
+ * voice call state is needed by viewers, callers and receivers alike).
+ */
+export async function requireAnyPermission(
+  keys: readonly PermissionKey[]
+): Promise<AccountContext> {
+  const ctx = await getCurrentAccount();
+  if (!keys.some((key) => hasSessionPermission(ctx.access, key)))
+    throw new ForbiddenError(`Missing permission: ${keys.join(' | ')}`);
+  return ctx;
+}

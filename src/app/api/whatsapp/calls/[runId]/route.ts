@@ -1,6 +1,10 @@
 import { acceptsVoiceState } from '@/lib/simson/voice-state';
 import { NextResponse } from 'next/server';
-import { requirePermission, toErrorResponse } from '@/lib/auth/account';
+import {
+  requireAnyPermission,
+  requirePermission,
+  toErrorResponse,
+} from '@/lib/auth/account';
 import {
   endWhatsAppCall,
   getWhatsAppCall,
@@ -14,7 +18,11 @@ export async function GET(
   context: { params: Promise<{ runId: string }> }
 ) {
   try {
-    const { supabase, accountId } = await requirePermission('inbox.view');
+    const { supabase, accountId } = await requireAnyPermission([
+      'calls.view',
+      'calls.make',
+      'calls.receive',
+    ]);
     const { runId } = await context.params;
 
     const { data: call, error } = await supabase
@@ -96,7 +104,7 @@ export async function DELETE(
 ) {
   try {
     const { supabase, accountId, userId } =
-      await requirePermission('inbox.send');
+      await requirePermission('calls.make');
     const { runId } = await context.params;
 
     const { data: call, error } = await supabase

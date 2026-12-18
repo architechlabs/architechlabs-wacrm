@@ -189,7 +189,7 @@ export function MessageThread({
   const { user } = useAuth();
   const canManageInbox = usePermission("inbox.manage");
   const canAssignInbox = usePermission("inbox.assign");
-  const canSendMessages = usePermission("inbox.send");
+  const canMakeCalls = usePermission("calls.make");
   const { getPresence, getRow, now } = usePresence();
   const { numbers: whatsappNumbers, selectedId: whatsappConfigId } = useWhatsAppNumber();
   // Templates are per-WABA on Meta's side: the picker may only offer what
@@ -1020,7 +1020,7 @@ export function MessageThread({
         </div>
 
         <div className="flex items-center gap-2">
-          {canSendMessages && !conversation.group_id && contact.phone && (
+          {canMakeCalls && !conversation.group_id && contact.phone && (
             <button
               type="button"
               onClick={() =>

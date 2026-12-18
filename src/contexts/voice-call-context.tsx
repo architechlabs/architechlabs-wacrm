@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useAuth } from '@/hooks/use-auth';
+import { usePermission } from '@/hooks/use-permission';
 import {
   useVoiceCall,
   type ActiveVoiceCall,
@@ -49,6 +50,10 @@ const TERMINAL_STATES = new Set(['ended', 'rejected', 'cancelled']);
 export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const { user, accountId } = useAuth();
   const userId = user?.id;
+  // Incoming-call listener sockets are only opened for members allowed to
+  // answer calls. Without this gate every signed-in user polled the
+  // listener-token endpoint and looped on 403 retries.
+  const canReceiveCalls = usePermission('calls.receive');
   const voiceCall = useVoiceCall();
   const [incomingCall, setIncomingCall] = useState<IncomingVoiceCall | null>(
     null
@@ -74,7 +79,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     handleInboundEnded,
   } = voiceCall;
   useEffect(() => {
-    if (!userId || !accountId) {
+    if (!userId || !accountId || !canReceiveCalls) {
       setIncomingCall(null);
       for (const ws of socketsRef.current.values()) {
         try {
@@ -342,6 +347,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   }, [
     userId,
     accountId,
+    canReceiveCalls,
     endCall,
     disconnect,
     handleInboundBinary,

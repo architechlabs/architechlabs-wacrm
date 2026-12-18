@@ -19,7 +19,7 @@ import { createAgentCallWsToken } from '@/lib/simson/webhook-signature';
 
 export async function POST(request: Request) {
   try {
-    const ctx = await requirePermission('inbox.send');
+    const ctx = await requirePermission('calls.make');
     const { supabase, accountId, userId } = ctx;
 
     const limit = checkRateLimit(`voice-call:${userId}`, RATE_LIMITS.send);

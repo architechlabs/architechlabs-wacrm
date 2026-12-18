@@ -54,6 +54,7 @@ export interface MemberPermissionState {
 const MODULE_ORDER = [
   'dashboard',
   'inbox',
+  'calls',
   'contacts',
   'deals',
   'campaigns',
@@ -70,6 +71,7 @@ const MODULE_ORDER = [
 const MODULE_LABELS: Record<string, string> = {
   dashboard: 'Dashboard',
   inbox: 'Shared Inbox',
+  calls: 'Voice Calling',
   contacts: 'Contacts',
   deals: 'Sales Pipelines',
   campaigns: 'Broadcasts',
@@ -92,6 +94,8 @@ const ACTION_ORDER = [
   'export',
   'send',
   'assign',
+  'make',
+  'receive',
   'submit',
   'configure',
   'manage',
