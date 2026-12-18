@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { acceptsVoiceState } from '@/lib/simson/voice-state';
 import { toast } from 'sonner';
 import { createClient } from '@/lib/supabase/client';
 
@@ -40,6 +41,7 @@ export interface IncomingVoiceCall {
   createdAt: string;
 }
 
+const workletURL = '/simson-audio-v1.js?v=2';
 const terminal = new Set(['ended', 'rejected', 'cancelled']);
 type Session = {
   ctx: AudioContext;
@@ -49,6 +51,7 @@ type Session = {
   id: string;
   inbound: boolean;
   ready: boolean;
+  releaseAudio?: () => void;
   timer?: ReturnType<typeof setTimeout>;
   deadline?: ReturnType<typeof setTimeout>;
 };
@@ -78,11 +81,24 @@ export function useVoiceCall() {
   const live = useRef<Session | null>(null);
   const silenced = useRef(false);
 
+  // Only prefetch the public processor. Microphone capture and AudioContext
+  // creation stay inside the user's Call or Answer gesture.
+  useEffect(() => {
+    const preload = document.createElement('link');
+    preload.rel = 'prefetch';
+    preload.as = 'script';
+    preload.crossOrigin = 'anonymous';
+    preload.href = workletURL;
+    document.head.appendChild(preload);
+    return () => { preload.remove(); };
+  }, []);
+
   const finish = useCallback((s: Session, cancel = false) => {
     if (live.current !== s) return;
     live.current = null;
     clearTimeout(s.timer);
     clearTimeout(s.deadline);
+    s.releaseAudio?.();
     if (s.node) {
       s.node.port.close();
       s.node.disconnect();
@@ -132,7 +148,8 @@ export function useVoiceCall() {
       const parsedAnswered = answeredAtIso ? Date.parse(answeredAtIso) : NaN;
       setActiveCall((prev) => {
         if (!prev || (prev.runId && prev.runId !== runId)) return prev;
-        if (terminal.has(prev.state) && !terminal.has(state)) return prev;
+        if (prev.direction !== 'outbound' || !acceptsVoiceState(prev.state, state))
+          return prev;
         return {
           ...prev,
           runId,
@@ -178,6 +195,7 @@ export function useVoiceCall() {
           };
           if (!row?.id || !row.state) return;
           const s = live.current;
+          if (!s || s.inbound || s.id !== row.id) return;
           if (s && s.id === row.id) {
             if (terminal.has(row.state)) {
               finish(s);
@@ -253,9 +271,43 @@ export function useVoiceCall() {
         await Promise.all([
           mic,
           ctx.resume(),
-          ctx.audioWorklet.addModule('/simson-audio-v1.js'),
+          ctx.audioWorklet.addModule(workletURL),
         ]);
         if (live.current !== s || !s.stream) return;
+        const track = s.stream.getAudioTracks()[0];
+        if (!track || track.readyState !== 'live' || ctx.state !== 'running')
+          throw new Error('Audio not ready');
+        const resume = () => {
+          if (live.current === s && ctx.state !== 'running' && ctx.state !== 'closed')
+            void ctx.resume().catch(() => {});
+        };
+        const interrupted = () => {
+          if (live.current !== s || ctx.state === 'running') return;
+          resume();
+          toast.warning('Call audio paused. Tap to resume.', {
+            id: 'simson-audio-paused',
+            action: { label: 'Resume audio', onClick: resume },
+          });
+        };
+        const micLost = () => {
+          if (live.current !== s) return;
+          finish(s, true);
+          toast.error('Microphone disconnected. Reconnect it before redialing.');
+        };
+        track.addEventListener('ended', micLost);
+        ctx.onstatechange = () => {
+          if (ctx.state === 'running') toast.dismiss('simson-audio-paused');
+          else interrupted();
+        };
+        document.addEventListener('visibilitychange', resume);
+        window.addEventListener('pointerdown', resume);
+        s.releaseAudio = () => {
+          ctx.onstatechange = null;
+          track.removeEventListener('ended', micLost);
+          document.removeEventListener('visibilitychange', resume);
+          window.removeEventListener('pointerdown', resume);
+          toast.dismiss('simson-audio-paused');
+        };
         const node = new AudioWorkletNode(ctx, 'simson-audio', {
           outputChannelCount: [1],
           channelCount: 1,
@@ -329,6 +381,9 @@ export function useVoiceCall() {
         answeredAt: null,
       });
       if (!s || live.current !== s) return;
+      setActiveCall((prev) =>
+        prev && live.current === s ? { ...prev, state: 'queued' } : prev
+      );
       try {
         const res = await fetch('/api/whatsapp/calls', {
           method: 'POST',
@@ -414,6 +469,7 @@ export function useVoiceCall() {
             return;
           }
           if (msg.type === 'simson_connected') {
+            if (s.ctx.state !== 'running') void s.ctx.resume().catch(() => {});
             s.ready = true;
             clearTimeout(s.deadline);
           }
@@ -439,6 +495,7 @@ export function useVoiceCall() {
               .catch(() => {});
           }
         };
+        let checks = 0;
         const poll = async () => {
           if (live.current !== s) return;
           try {
@@ -452,8 +509,8 @@ export function useVoiceCall() {
               fail();
               return;
             }
-            if (r.ok && call) {
-              isActive = call.state === 'active';
+            if (r.ok && call?.id === s.id) {
+              isActive ||= call.state === 'active';
               if (terminal.has(call.state)) {
                 finish(s);
                 if (call.failure_code)
@@ -471,10 +528,12 @@ export function useVoiceCall() {
           } catch {
             /* transient status failure, media can continue */
           }
-          if (live.current === s)
-            s.timer = setTimeout(poll, isActive ? 5000 : 1800);
+          if (live.current === s) {
+            checks++;
+            s.timer = setTimeout(poll, isActive ? 5000 : checks < 3 ? 600 : 1800);
+          }
         };
-        s.timer = setTimeout(poll, 1300);
+        s.timer = setTimeout(poll, 300);
       } catch {
         if (live.current === s) {
           finish(s, true);

@@ -89,10 +89,31 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
     const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const probes = new Map<WebSocket, ReturnType<typeof setTimeout>>();
+    const acknowledge = (ws: WebSocket) => {
+      clearTimeout(probes.get(ws));
+      probes.delete(ws);
+    };
+    const probe = (ws: WebSocket) => {
+      if (ws.readyState !== WebSocket.OPEN || probes.has(ws)) return;
+      try {
+        ws.send('ping');
+        probes.set(ws, setTimeout(() => {
+          probes.delete(ws);
+          // Any traffic, including call audio, counts as a response.
+          if (!cancelled && document.visibilityState === 'visible' &&
+              ws.readyState === WebSocket.OPEN)
+            ws.close(4000, 'Listener heartbeat expired');
+        }, 8000));
+      } catch {
+        ws.close();
+      }
+    };
     const pingTimers = new Map<string, ReturnType<typeof setInterval>>();
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
     const closeAllSockets = () => {
+      for (const ws of probes.keys()) acknowledge(ws);
       for (const t of reconnectTimers.values()) clearTimeout(t);
       reconnectTimers.clear();
       for (const t of pingTimers.values()) clearInterval(t);
@@ -127,21 +148,16 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
       ws.onopen = () => {
         attempt = 0;
+        clearTimeout(reconnectTimers.get(line.lineKey));
+        reconnectTimers.delete(line.lineKey);
         const oldPing = pingTimers.get(line.lineKey);
         if (oldPing) clearInterval(oldPing);
-        const pingId = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            try {
-              ws.send('ping');
-            } catch {
-              // ignore
-            }
-          }
-        }, 25000);
+        const pingId = setInterval(() => probe(ws), 25000);
         pingTimers.set(line.lineKey, pingId);
       };
 
       ws.onmessage = (event) => {
+        acknowledge(ws);
         if (cancelled || socketsRef.current.get(line.lineKey) !== ws) return;
         if (event.data instanceof ArrayBuffer) {
           handleInboundBinary(event.data, ws);
@@ -211,6 +227,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       };
 
       ws.onclose = () => {
+        acknowledge(ws);
         if (cancelled || socketsRef.current.get(line.lineKey) !== ws) return;
         disconnect(ws);
         setIncomingCall((prev) =>
@@ -225,7 +242,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           socketsRef.current.delete(line.lineKey);
         }
         if (cancelled) return;
-        const delay = Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
+        const delay = Math.min(30000, 350 * 2 ** Math.min(attempt, 7));
         const timer = setTimeout(() => {
           if (cancelled || socketsRef.current.has(line.lineKey)) return;
           if (Date.now() + 60000 >= line.expiresAt) {
@@ -238,10 +255,13 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       };
     };
 
+    let loading = false;
     const loadAndConnect = async () => {
-      if (cancelled) return;
+      if (cancelled || loading) return;
+      loading = true;
+      if (refreshTimer) clearTimeout(refreshTimer);
       try {
-        const res = await fetch('/api/whatsapp/calls/listener-tokens');
+        const res = await fetch('/api/whatsapp/calls/listener-tokens', { signal: AbortSignal.timeout(10000) });
         if (cancelled) return;
         if (!res.ok) {
           if (res.status === 401 || res.status === 403) closeAllSockets();
@@ -293,13 +313,27 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             void loadAndConnect();
           }, 10000);
         }
+      } finally {
+        loading = false;
       }
     };
 
+    const recover = () => {
+      if (document.visibilityState !== 'visible' || cancelled) return;
+      for (const ws of socketsRef.current.values()) {
+        acknowledge(ws);
+        probe(ws);
+      }
+      if (reconnectTimers.size || !socketsRef.current.size) void loadAndConnect();
+    };
+    window.addEventListener('online', recover);
+    document.addEventListener('visibilitychange', recover);
     void loadAndConnect();
 
     return () => {
       cancelled = true;
+      window.removeEventListener('online', recover);
+      document.removeEventListener('visibilitychange', recover);
       void endCall();
       setIncomingCall(null);
       if (refreshTimer) clearTimeout(refreshTimer);

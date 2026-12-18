@@ -7,6 +7,9 @@ class SimsonAudio extends AudioWorkletProcessor {
     this.index = this.sum = this.phase = 0;
     this.ring = new Float32Array(160 * 6);
     this.head = this.count = this.cursor = 0;
+    // Prime with 60 ms on startup to absorb the first uneven packets.
+    // Recover later gaps with only 40 ms of audio.
+    this.prime = 480;
     this.playing = false;
     this.catchUp = false;
     this.port.onmessage = ({ data }) => {
@@ -29,7 +32,10 @@ class SimsonAudio extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const input = inputs[0][0];
     const output = outputs[0][0];
-    if (!this.playing && this.count >= 320) this.playing = true;
+    if (!this.playing && this.count >= this.prime) {
+      this.playing = true;
+      this.prime = 320;
+    }
     // A burst can leave playback permanently behind even if the queue
     // never overflows. Gently drain excess lead, preserving the mic clock.
     if (this.count > 480) this.catchUp = true;

@@ -108,11 +108,13 @@ export async function POST(request: Request) {
       .update(updates)
       .is('ended_at', null);
     if (
+      nextState === 'uncertain' ||
       nextState === 'ringing' ||
       nextState === 'requesting' ||
       nextState === 'queued'
     ) {
       const allowed = {
+        uncertain: ['queued', 'uncertain'],
         queued: ['queued'],
         requesting: ['queued', 'requesting', 'uncertain'],
         ringing: ['queued', 'requesting', 'ringing', 'uncertain'],

@@ -9,7 +9,8 @@ import {
   RATE_LIMITS,
 } from '@/lib/rate-limit';
 import {
-  resolveMediaSourceForNumber,
+  listWhatsAppSenders,
+  selectMediaSource,
   startWhatsAppCall,
   toE164,
   SimsonApiError,
@@ -39,7 +40,12 @@ export async function POST(request: Request) {
       );
     }
 
-    // Read the conversation once through RLS, then verify line access before dialing.
+    // Overlap only the read-only app inventory with RLS checks. Never cache
+    // sender permissions across requests or dispatch before line validation.
+    const inventory = listWhatsAppSenders().then(
+      (items) => ({ items }),
+      (error: unknown) => ({ error })
+    );
 
     const { data: conversation, error: convErr } = await supabase
       .from('conversations')
@@ -123,7 +129,10 @@ export async function POST(request: Request) {
         { status: 403 }
       );
     const toNumber = toE164(rawContactPhone);
-    const { from: fromNumber, mediaSource } = await resolveMediaSourceForNumber(
+    const senders = await inventory;
+    if ('error' in senders) throw senders.error;
+    const { from: fromNumber, mediaSource } = selectMediaSource(
+      senders.items,
       rawFrom,
       policy.source,
       { phone: configRow.phone_number_id, business: configRow.waba_id }

@@ -229,8 +229,16 @@ export async function resolveMediaSourceForNumber(
   mediaSource?: string,
   identity?: { phone: string; business: string }
 ): Promise<{ from: string; mediaSource: string; routeId: string }> {
+  return selectMediaSource(await listWhatsAppSenders(), fromNumber, mediaSource, identity);
+}
+
+export function selectMediaSource(
+  senders: SimsonWhatsAppSender[],
+  fromNumber: string,
+  mediaSource?: string,
+  identity?: { phone: string; business: string }
+) {
   const normalizedFrom = toE164(fromNumber);
-  const senders = await listWhatsAppSenders();
   const sender = senders.find((s) => s.from === normalizedFrom);
   if (!sender) {
     throw new SimsonApiError(

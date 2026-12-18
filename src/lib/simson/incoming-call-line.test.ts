@@ -200,6 +200,17 @@ describe('IncomingCallLine', () => {
       await line.webSocketMessage(l2 as never, JSON.stringify({ type: 'answer', sessionId }));
       expect(simson.jsonMessages().filter((m) => m.type === 'ready')).toHaveLength(1);
 
+      // Audio flows only through the winning agent, in both directions.
+      const mic = new ArrayBuffer(320);
+      const speaker = new ArrayBuffer(320);
+      await line.webSocketMessage(l2 as never, mic);
+      expect(simson.sent).not.toContain(mic);
+      await line.webSocketMessage(l1 as never, mic);
+      expect(simson.sent.at(-1)).toBe(mic);
+      await line.webSocketMessage(simson as never, speaker);
+      expect(l1.sent.at(-1)).toBe(speaker);
+      expect(l2.sent).not.toContain(speaker);
+
       // Agent 1 hangs up -> Simson receives stop
       await line.webSocketMessage(l1 as never, JSON.stringify({ type: 'hangup', sessionId }));
       expect(simson.jsonMessages()).toContainEqual({ type: 'stop' });

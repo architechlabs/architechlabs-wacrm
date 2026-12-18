@@ -72,3 +72,17 @@ it('buffers jitter and discards old audio on burst delivery', () => {
   a.render(6000);
   expect(a.render(128)[0]).toBe(0);
 });
+
+it('absorbs an uneven startup and restarts with a shorter buffer', () => {
+  const a = audio(48000);
+  const frame = new Int16Array(160).fill(8192).buffer;
+  a.receive(frame);
+  a.receive(frame);
+  expect(a.render(960)[0]).toBe(0);
+  a.receive(frame);
+  expect(a.render(960)[0]).toBe(0.25);
+  a.render(2400);
+  a.receive(frame);
+  a.receive(frame);
+  expect(a.render(960)[0]).toBe(0.25);
+});

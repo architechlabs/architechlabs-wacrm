@@ -1,3 +1,4 @@
+import { acceptsVoiceState } from '@/lib/simson/voice-state';
 import { NextResponse } from 'next/server';
 import { requirePermission, toErrorResponse } from '@/lib/auth/account';
 import {
@@ -36,6 +37,16 @@ export async function GET(
     if (shouldRefresh) {
       try {
         const remote = await getWhatsAppCall(runId);
+        if (remote.id !== runId || !acceptsVoiceState(call.state, remote.state))
+          return NextResponse.json({ call });
+        // Progress polling must not trigger a fresh realtime broadcast on
+        // every unchanged read, especially while the destination rings.
+        if (
+          remote.state === call.state &&
+          (!remote.call_id || remote.call_id === call.simson_call_id) &&
+          (!remote.failure_code || remote.failure_code === call.failure_code) &&
+          (remote.state !== 'active' || call.answered_at)
+        ) return NextResponse.json({ call });
         const now = new Date().toISOString();
         const updates: Record<string, unknown> = {
           state: remote.state || call.state,
@@ -57,7 +68,17 @@ export async function GET(
           .eq('account_id', accountId)
           .select('*')
           .single();
-        return NextResponse.json({ call: updated ?? call });
+        if (updated) return NextResponse.json({ call: updated });
+        // A webhook may have won the compare-and-set. Never return a stale
+        // ringing row if the same authorized call has already advanced.
+        const { data: latest } = await supabase
+          .from('voice_calls')
+          .select('*')
+          .eq('id', runId)
+          .eq('account_id', accountId)
+          .eq('direction', 'outbound')
+          .maybeSingle();
+        return NextResponse.json({ call: latest ?? call });
       } catch {
         return NextResponse.json({ call });
       }
