@@ -1023,20 +1023,14 @@ export function MessageThread({
           {canSendMessages && !conversation.group_id && contact.phone && (
             <button
               type="button"
-              onClick={() => {
-                if (sessionInfo.expired) {
-                  toast.warning(
-                    "24-hour session expired. Outbound WhatsApp calls require an active session or customer call permission."
-                  );
-                }
-                void startCall({
+              onClick={() =>
+                startCall({
                   conversationId: conversation.id,
-                  whatsappConfigId:
-                    whatsappConfigId ?? conversation.whatsapp_config_id,
+                  whatsappConfigId: whatsappConfigId ?? conversation.whatsapp_config_id,
                   contactName: displayName,
                   toNumber: contact.phone,
-                });
-              }}
+                })
+              }
               disabled={
                 Boolean(
                   activeCall &&
@@ -1046,17 +1040,8 @@ export function MessageThread({
                 )
               }
               aria-label="Start WhatsApp voice call"
-              title={
-                sessionInfo.expired
-                  ? "24-hour session expired — requires an active session or call permission"
-                  : "Start WhatsApp voice call"
-              }
-              className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-muted disabled:opacity-50",
-                sessionInfo.expired
-                  ? "text-amber-500/80 hover:text-amber-500"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
+              title="Start WhatsApp voice call"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
               <Phone className="h-3.5 w-3.5" />
             </button>
