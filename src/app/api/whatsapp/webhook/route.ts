@@ -621,12 +621,20 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
 
       for (let i = 0; i < value.messages.length; i++) {
         const message = value.messages[i]
-        const contact =
-          value.contacts?.[i] ||
-          value.contacts?.[0] || {
-            profile: { name: message.from },
-            wa_id: message.from,
-          }
+        // Meta can send contact entries without `profile` (newer payloads
+        // carry user_id/parent_user_id instead), so a truthy entry alone
+        // is not enough — normalize profile.name with the phone fallback
+        // or `contact.profile.name` downstream throws and loses the
+        // message (production crash, 2026-12-19).
+        const rawContact = value.contacts?.[i] || value.contacts?.[0]
+        const contact = {
+          ...(rawContact ?? {}),
+          wa_id: rawContact?.wa_id || message.from,
+          profile: {
+            ...rawContact?.profile,
+            name: rawContact?.profile?.name || message.from,
+          },
+        }
 
         if (message.group_id) {
           await processGroupMessage(
@@ -1099,7 +1107,7 @@ async function processMessage(
   whatsappConfigId: string,
 ) {
   const senderPhone = normalizePhone(message.from)
-  const contactName = contact.profile.name
+  const contactName = contact.profile?.name || message.from
 
   // Find or create contact
   const contactOutcome = await findOrCreateContact(
