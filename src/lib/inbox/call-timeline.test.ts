@@ -101,11 +101,52 @@ describe("groupTimelineByDate", () => {
 });
 
 describe("callLogState", () => {
+  const NOW = new Date("2024-01-01T12:00:00Z").getTime();
+
   it("classifies live states", () => {
-    expect(callLogState(call("c", { state: "ringing" }))).toBe("ringing");
-    expect(callLogState(call("c", { state: "active" }))).toBe("ongoing");
-    expect(callLogState(call("c", { state: "queued" }))).toBe("connecting");
-    expect(callLogState(call("c", { state: "requesting" }))).toBe("connecting");
+    // Fresh rows (created one minute before NOW) — anything older would
+    // trip the zombie guard rather than classify as live.
+    const fresh = "2024-01-01T11:59:00Z";
+    expect(callLogState(call("c", { state: "ringing", created_at: fresh }), NOW)).toBe("ringing");
+    expect(callLogState(call("c", { state: "active", created_at: fresh }), NOW)).toBe("ongoing");
+    expect(callLogState(call("c", { state: "queued", created_at: fresh }), NOW)).toBe("connecting");
+    expect(callLogState(call("c", { state: "requesting", created_at: fresh }), NOW)).toBe("connecting");
+  });
+
+  it("renders zombie pre-answer rows as the unanswered outcome instead of ringing forever", () => {
+    // Created over ten minutes before `now` — no legitimate call rings or
+    // queues that long, so the browser/socket death that orphaned the row
+    // must not produce an eternally ticking "Ringing…" entry.
+    const created = "2024-01-01T11:45:00Z"; // 15 min before NOW
+    expect(
+      callLogState(call("c", { state: "ringing", created_at: created }), NOW),
+    ).toBe("no_answer");
+    expect(
+      callLogState(call("c", { state: "ringing", direction: "inbound", created_at: created }), NOW),
+    ).toBe("missed");
+    expect(
+      callLogState(call("c", { state: "queued", created_at: created }), NOW),
+    ).toBe("no_answer");
+    expect(
+      callLogState(call("c", { state: "uncertain", created_at: created }), NOW),
+    ).toBe("no_answer");
+  });
+
+  it("keeps fresh pre-answer rows live", () => {
+    const created = "2024-01-01T11:58:00Z"; // 2 min before NOW
+    expect(
+      callLogState(call("c", { state: "ringing", created_at: created }), NOW),
+    ).toBe("ringing");
+    expect(
+      callLogState(call("c", { state: "queued", created_at: created }), NOW),
+    ).toBe("connecting");
+  });
+
+  it("never zombies an active call by age — connected calls can last hours", () => {
+    const created = "2024-01-01T08:00:00Z"; // 4 h before NOW
+    expect(
+      callLogState(call("c", { state: "active", created_at: created }), NOW),
+    ).toBe("ongoing");
   });
 
   it("completed when ended after answer", () => {
@@ -138,15 +179,18 @@ describe("callLogState", () => {
 });
 
 describe("callStateLabelKey", () => {
+  const NOW = new Date("2024-01-01T12:00:00Z").getTime();
+
   it("labels completed calls by direction", () => {
     const base = { state: "ended" as const, answered_at: "2024-01-01T10:00:10Z" };
-    expect(callStateLabelKey(call("c", { ...base, direction: "inbound" }))).toBe("incomingCall");
-    expect(callStateLabelKey(call("c", { ...base, direction: "outbound" }))).toBe("outgoingCall");
+    expect(callStateLabelKey(call("c", { ...base, direction: "inbound" }), NOW)).toBe("incomingCall");
+    expect(callStateLabelKey(call("c", { ...base, direction: "outbound" }), NOW)).toBe("outgoingCall");
   });
 
   it("passes through non-completed states", () => {
-    expect(callStateLabelKey(call("c", { state: "ringing" }))).toBe("ringing");
-    expect(callStateLabelKey(call("c", { state: "rejected" }))).toBe("declined");
+    const fresh = "2024-01-01T11:59:00Z";
+    expect(callStateLabelKey(call("c", { state: "ringing", created_at: fresh }), NOW)).toBe("ringing");
+    expect(callStateLabelKey(call("c", { state: "rejected" }), NOW)).toBe("declined");
   });
 });
 
@@ -178,10 +222,13 @@ describe("callDurationSeconds / formatCallDuration", () => {
     ).toBeNull();
   });
 
-  it("formats m:ss", () => {
+  it("formats m:ss under an hour and h:mm:ss beyond it", () => {
     expect(formatCallDuration(222)).toBe("3:42");
     expect(formatCallDuration(5)).toBe("0:05");
     expect(formatCallDuration(600)).toBe("10:00");
+    expect(formatCallDuration(3599)).toBe("59:59");
+    expect(formatCallDuration(3600)).toBe("1:00:00");
+    expect(formatCallDuration(3661)).toBe("1:01:01");
   });
 });
 

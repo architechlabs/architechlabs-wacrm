@@ -223,7 +223,7 @@ export function GroupSidebar({
         </Badge>
       </div>
 
-      <ScrollArea className="flex-1">
+      <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-5 p-4">
           <form onSubmit={handleSaveSettings} className="space-y-3">
             <div className="space-y-1">

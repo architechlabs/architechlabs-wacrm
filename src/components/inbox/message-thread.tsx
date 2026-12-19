@@ -606,13 +606,14 @@ export function MessageThread({
       });
   }, [conversationId, hasUnread]);
 
-  // Auto-scroll to bottom on new messages
+  // Auto-scroll to bottom on new messages and new call-log entries —
+  // both feed the same timeline, so a call insert/update must scroll too.
   useEffect(() => {
     if (scrollRef.current) {
       const el = scrollRef.current;
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, voiceCalls]);
 
   const handleSend = useCallback(
     async (

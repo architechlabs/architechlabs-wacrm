@@ -70,6 +70,15 @@ export const TERMINAL_CALL_STATES = new Set([
   "cancelled",
 ]);
 
+/**
+ * Rows in pre-answer states are written by the client/DO as the call
+ * progresses — when the browser closes or a socket dies mid-attempt the
+ * terminal write never happens and the row zombies. No legitimate call
+ * rings or queues for ten minutes, so past that age the row is dead for
+ * display purposes even if the sweeper cron hasn't reaped it yet.
+ */
+export const PRE_ANSWER_STALE_MS = 10 * 60 * 1000;
+
 export type CallLogState =
   | "connecting"
   | "ringing"
@@ -81,6 +90,10 @@ export type CallLogState =
   | "cancelled"
   | "failed";
 
+function unansweredOutcome(direction: VoiceCall["direction"]): CallLogState {
+  return direction === "inbound" ? "missed" : "no_answer";
+}
+
 /**
  * Collapse the raw voice_calls row into one display state. Terminal rows
  * with a failure code and no answer are operational failures first and
@@ -88,9 +101,18 @@ export type CallLogState =
  * inbound call that ends unanswered is "missed", an outbound one is
  * "no answer".
  */
-export function callLogState(call: VoiceCall): CallLogState {
+export function callLogState(call: VoiceCall, nowMs = Date.now()): CallLogState {
   const answered = !!call.answered_at;
   if (!TERMINAL_CALL_STATES.has(call.state)) {
+    // 'active' can legitimately last for hours, but queued/requesting/
+    // ringing/uncertain cannot — render zombies as the unanswered outcome
+    // instead of an eternally ringing entry with a runaway timer.
+    if (call.state !== "active") {
+      const age = nowMs - new Date(call.created_at).getTime();
+      if (!answered && Number.isFinite(age) && age > PRE_ANSWER_STALE_MS) {
+        return unansweredOutcome(call.direction);
+      }
+    }
     if (call.state === "ringing") return "ringing";
     if (call.state === "active") return "ongoing";
     return "connecting";
@@ -120,8 +142,12 @@ export function callDurationSeconds(call: VoiceCall): number | null {
 }
 
 export function formatCallDuration(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
@@ -140,8 +166,8 @@ export function isNegativeCallState(state: CallLogState): boolean {
  * Completed calls are labelled by direction ("Incoming/Outgoing voice
  * call") — WhatsApp never says "completed" out loud.
  */
-export function callStateLabelKey(call: VoiceCall): string {
-  const state = callLogState(call);
+export function callStateLabelKey(call: VoiceCall, nowMs = Date.now()): string {
+  const state = callLogState(call, nowMs);
   if (state === "completed") {
     return call.direction === "inbound" ? "incomingCall" : "outgoingCall";
   }

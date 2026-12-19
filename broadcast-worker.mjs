@@ -1,5 +1,6 @@
 import openNextWorker from './.open-next/worker.js';
 import { processBroadcastQueue, sweepBroadcastQueue } from './src/lib/whatsapp/broadcast-queue-worker.ts';
+import { sweepVoiceCallZombies } from './src/lib/simson/sweep-voice-calls.ts';
 export { CallAudioRoom } from './src/lib/simson/call-audio-room.ts';
 export { IncomingCallLine } from './src/lib/simson/incoming-call-line.ts';
 export * from './.open-next/worker.js';
@@ -40,5 +41,14 @@ export default {
     return openNextWorker.fetch(request, env, ctx);
   },
   queue: processBroadcastQueue,
-  scheduled(_controller, env, ctx) { ctx.waitUntil(sweepBroadcastQueue(env)); },
+  scheduled(_controller, env, ctx) {
+    ctx.waitUntil(sweepBroadcastQueue(env));
+    // Independent of the broadcast sweep — a failure in one must not skip
+    // the other. Zombie reaping is best-effort; the cron runs every 2 min.
+    ctx.waitUntil(
+      sweepVoiceCallZombies(env).catch((err) =>
+        console.warn('[voice-call-sweep]', err)
+      )
+    );
+  },
 };

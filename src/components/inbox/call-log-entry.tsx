@@ -28,23 +28,23 @@ interface CallLogEntryProps {
  */
 export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
   const t = useTranslations("Inbox.callLog");
-  const state = callLogState(call);
-  const negative = isNegativeCallState(state);
-  const duration = callDurationSeconds(call);
-  const live = state === "ringing" || state === "ongoing" || state === "connecting";
-
   // Ticking clock for the live elapsed readout. The lazy initializer is
   // the one place Date.now() is allowed during render; after that only
   // the interval callback writes it. Terminal calls never tick because
   // their duration comes from answered_at/ended_at instead.
   const [now, setNow] = useState<number>(() => Date.now());
+  const state = callLogState(call, now);
+  const negative = isNegativeCallState(state);
+  const duration = callDurationSeconds(call);
+  const live = state === "ringing" || state === "ongoing" || state === "connecting";
+
   useEffect(() => {
     if (!live) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [live]);
 
-  const labelKey = callStateLabelKey(call);
+  const labelKey = callStateLabelKey(call, now);
 
   const Icon = negative
     ? PhoneMissed

@@ -553,9 +553,31 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       mediaRoute,
     } satisfies SocketAttachment);
 
+    // Caller identity: the architecture doc records that Simson's media
+    // bridge passes no caller metadata on this socket, but the bridge is
+    // Architech's own infrastructure and may gain it under any of these
+    // header names. Values land in voice_calls.from_number and drive the
+    // contact/conversation linking in registerInboundCall.
     const callerHint =
       request.headers.get('X-Simson-From') ||
-      request.headers.get('X-Simson-Caller');
+      request.headers.get('X-Simson-Caller') ||
+      request.headers.get('X-Simson-From-Number') ||
+      request.headers.get('X-Simson-Caller-Number') ||
+      request.headers.get('X-Simson-Caller-Id') ||
+      request.headers.get('X-Simson-Remote-Number') ||
+      request.headers.get('X-Simson-Ani');
+
+    // Diagnostic: log the inbound header NAME set once per session — never
+    // values, so no signing material, URLs or phone numbers reach the logs.
+    // One live test call is enough to reveal whether Simson carries caller
+    // identity at all and under which header. Safe to remove once the
+    // bridge contract is confirmed.
+    console.log(
+      '[inbound-call] media session headers:',
+      [...request.headers.keys()].sort().join(','),
+      '| session:',
+      check.mediaSession
+    );
 
     const availableListeners = this.ctx
       .getWebSockets('listener')
