@@ -845,3 +845,42 @@ describe('inbound webhook: unknown-number auto-provisioning', () => {
     expect(h.trySyncWabaNumbers).not.toHaveBeenCalled()
   })
 })
+
+describe('inbound webhook: contact entry without profile', () => {
+  // Production crash (2026-12-19): Meta delivered a message whose contacts
+  // entry had user_id/parent_user_id but no `profile` object. The contact
+  // fallback only fired when the whole entry was absent, so
+  // `contact.profile.name` threw "Cannot read properties of undefined
+  // (reading 'name')" before anything was persisted — the message was lost.
+  function profilelessContactRequest() {
+    const body = {
+      entry: [
+        {
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: 'pn-1' },
+                contacts: [
+                  { wa_id: '15551230000', user_id: 'BSUID-1', parent_user_id: 'BSUID-0' },
+                ],
+                messages: [TEXT_MESSAGE],
+              },
+            },
+          ],
+        },
+      ],
+    }
+    return {
+      text: async () => JSON.stringify(body),
+      headers: { get: () => 'sha256=stub' },
+    } as unknown as Request
+  }
+
+  it('persists the message instead of crashing on contact.profile.name', async () => {
+    await POST(profilelessContactRequest())
+    for (const cb of h.state.afterCallbacks) await cb()
+
+    expect(h.state.upsertCalls).toHaveLength(1)
+  })
+})
