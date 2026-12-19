@@ -46,6 +46,10 @@ export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
 
   const labelKey = callStateLabelKey(call, now);
 
+  // WhatsApp-style sides: outgoing calls sit on the right like outgoing
+  // message bubbles, incoming calls on the left like incoming ones.
+  const isOutbound = call.direction === "outbound";
+
   const Icon = negative
     ? PhoneMissed
     : call.direction === "inbound"
@@ -61,10 +65,14 @@ export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
   }
 
   return (
-    <div className="flex justify-center" data-call-id={call.id}>
+    <div
+      className={cn("flex w-full", isOutbound ? "justify-end" : "justify-start")}
+      data-call-id={call.id}
+    >
       <div
         className={cn(
-          "flex items-center gap-2.5 rounded-lg border bg-card/80 px-3 py-1.5 shadow-sm",
+          "flex items-center gap-2.5 rounded-xl border bg-card/80 px-3 py-1.5 shadow-sm",
+          isOutbound ? "rounded-br-md" : "rounded-bl-md",
           negative && "border-red-200 dark:border-red-900/50",
         )}
       >
