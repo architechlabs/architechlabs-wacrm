@@ -23,6 +23,10 @@ import {
   isGroupWebhookField,
 } from '@/lib/whatsapp/group-webhook'
 import { handleAccountUpdateChange } from '@/lib/whatsapp/account-update-webhook'
+import {
+  backfillInboundCallIdentity,
+  parseMetaCallEvents,
+} from '@/lib/whatsapp/inbound-call-identity'
 import { trySyncWabaNumbers } from '@/lib/whatsapp/waba-number-sync'
 import {
   extractFailureDetails,
@@ -536,6 +540,42 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
           change.value as unknown as Record<string, unknown>,
           config,
         )
+        continue
+      }
+
+      // Calling events (connect/terminate). Inbound rows are born with
+      // from_number='Unknown' because Simson's media socket carries no
+      // caller identity — these events are the one channel that does, so
+      // each USER_INITIATED event backfills the matching unidentified
+      // row (time-correlated; see inbound-call-identity.ts).
+      if (change.field === 'calls') {
+        const phoneNumberId = change.value?.metadata?.phone_number_id
+        const config = await resolveConfigForPhone(
+          entry.id,
+          phoneNumberId,
+          syncedWabas,
+        )
+        if (!config) continue
+        for (const call of parseMetaCallEvents(change.value)) {
+          // BUSINESS_INITIATED events are skipped — though harmless (their
+          // rows already carry a real from_number, so the Unknown-guard
+          // would no-op anyway). Direction is matched loosely because the
+          // exact casing Meta sends is only documented by example.
+          if (
+            call.direction &&
+            call.direction.toUpperCase() !== 'USER_INITIATED'
+          ) {
+            continue
+          }
+          const result = await backfillInboundCallIdentity(
+            supabaseAdmin(),
+            config,
+            call,
+          )
+          if (result !== 'no-caller') {
+            console.info(`[webhook] inbound call identity backfill: ${result}`)
+          }
+        }
         continue
       }
 
