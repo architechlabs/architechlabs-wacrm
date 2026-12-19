@@ -780,7 +780,10 @@ function InboxPageInner() {
                 }}
               />
             ) : (
-              <ContactSidebar contact={activeContact} />
+              <ContactSidebar
+                contact={activeContact}
+                conversation={activeConversation}
+              />
             )}
           </div>
         )}

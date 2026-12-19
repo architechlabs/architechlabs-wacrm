@@ -455,7 +455,10 @@
       "deals": "Deals",
       "noTags": "No tags",
       "noDeals": "No deals",
-      "addNotePlaceholder": "Add a note..."
+      "addNotePlaceholder": "Add a note...",
+      "calls": "Calls",
+      "noCalls": "No calls yet",
+      "redial": "Call back"
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -466,6 +469,20 @@
       "resumed": "AI resumed.",
       "updateError": "Couldn’t update the AI assistant.",
       "networkError": "Couldn’t reach the server."
+    },
+    "callLog": {
+      "incomingCall": "Incoming voice call",
+      "outgoingCall": "Outgoing voice call",
+      "connecting": "Connecting…",
+      "ringing": "Ringing…",
+      "ongoing": "Ongoing",
+      "completed": "Voice call",
+      "missed": "Missed call",
+      "no_answer": "No answer",
+      "declined": "Declined",
+      "cancelled": "Cancelled",
+      "failed": "Call failed",
+      "byAgent": "by {name}"
     }
   },
   "Contacts": {

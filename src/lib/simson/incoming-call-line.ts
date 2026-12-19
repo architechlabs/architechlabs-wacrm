@@ -1,4 +1,5 @@
 import { DurableObject, type DurableObjectState } from 'cloudflare:workers';
+import { normalizePhone, phonesMatch } from '../whatsapp/phone-utils';
 
 const INBOUND_MAX_DRIFT_SECONDS = 60;
 export const INBOUND_DECISION_TIMEOUT_MS = 6000;
@@ -290,6 +291,13 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       const cfg = configs[0];
       if (!cfg) return;
 
+      const link = await this.resolveInboundLink(
+        sb,
+        cfg.account_id,
+        cfg.id,
+        callerHint
+      );
+
       const nowIso = new Date().toISOString();
       await fetch(`${sb.supabaseUrl}/rest/v1/voice_calls`, {
         method: 'POST',
@@ -298,6 +306,8 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
           id: sessionId,
           account_id: cfg.account_id,
           whatsapp_config_id: cfg.id,
+          contact_id: link?.contactId ?? null,
+          conversation_id: link?.conversationId ?? null,
           direction: 'inbound',
           from_number: callerHint?.trim() || 'Unknown',
           to_number: cfg.display_phone_number?.trim() || 'WhatsApp',
@@ -311,6 +321,71 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       });
     } catch {
       // best-effort history
+    }
+  }
+
+  /**
+   * Link an inbound call to the caller's contact + conversation so it can
+   * surface in the inbox thread. Mirrors the webhook's contact matching:
+   * SQL pre-filter on the last-8-digit phone_normalized suffix, then a
+   * strict phonesMatch in JS. Unknown callers stay unlinked (nulls), and
+   * a contact without any conversation links only the contact. All
+   * best-effort — failures resolve to null rather than blocking the call.
+   */
+  private async resolveInboundLink(
+    sb: NonNullable<ReturnType<IncomingCallLine['getSupabaseHeaders']>>,
+    accountId: string,
+    lineConfigId: string,
+    callerHint: string | null
+  ): Promise<{ contactId: string; conversationId: string | null } | null> {
+    try {
+      const normalized = normalizePhone(callerHint ?? '');
+      if (!normalized) return null;
+      const suffix =
+        normalized.length >= 8 ? normalized.slice(-8) : normalized;
+
+      const contactsRes = await fetch(
+        `${sb.supabaseUrl}/rest/v1/contacts?select=id,phone&account_id=eq.${encodeURIComponent(accountId)}&phone_normalized=like.*${encodeURIComponent(suffix)}&limit=20`,
+        { headers: sb.headers }
+      );
+      if (!contactsRes.ok) return null;
+      const candidates = (await contactsRes.json()) as Array<{
+        id: string;
+        phone: string;
+      }>;
+
+      const exact = candidates.find(
+        (c) => normalizePhone(c.phone) === normalized
+      );
+      let contact = exact ?? null;
+      if (!contact) {
+        const fuzzy = candidates.filter((c) =>
+          phonesMatch(c.phone, normalized)
+        );
+        if (fuzzy.length === 1) contact = fuzzy[0];
+      }
+      if (!contact) return null;
+
+      const convRes = await fetch(
+        `${sb.supabaseUrl}/rest/v1/conversations?select=id,whatsapp_config_id,group_id,last_message_at,created_at&contact_id=eq.${encodeURIComponent(contact.id)}&account_id=eq.${encodeURIComponent(accountId)}&order=last_message_at.desc.nullslast,created_at.desc&limit=10`,
+        { headers: sb.headers }
+      );
+      if (!convRes.ok) return { contactId: contact.id, conversationId: null };
+      const conversations = (
+        (await convRes.json()) as Array<{
+          id: string;
+          whatsapp_config_id: string | null;
+          group_id: string | null;
+        }>
+      ).filter((c) => !c.group_id);
+
+      const onLine =
+        conversations.find((c) => c.whatsapp_config_id === lineConfigId) ??
+        null;
+      const conversationId = (onLine ?? conversations[0])?.id ?? null;
+      return { contactId: contact.id, conversationId };
+    } catch {
+      return null;
     }
   }
 

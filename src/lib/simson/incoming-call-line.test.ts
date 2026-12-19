@@ -322,4 +322,268 @@ describe('IncomingCallLine', () => {
       (globalThis as Record<string, unknown>).Response = originalResponse;
     }
   });
+
+  describe('inbound call linking', () => {
+    const sbEnv: IncomingCallLineEnv = {
+      SIMSON_MEDIA_SIGNING_KEY: b64Key,
+      NEXT_PUBLIC_SUPABASE_URL: 'https://sb.test',
+      SUPABASE_SERVICE_ROLE_KEY: 'service-key',
+    };
+
+    function makeCtx() {
+      const socketsByTag = new Map<string, FakeWebSocket[]>();
+      const pending: Promise<unknown>[] = [];
+      const ctx = {
+        acceptWebSocket(ws: FakeWebSocket, tags: string[] = []) {
+          for (const tag of tags) {
+            const list = socketsByTag.get(tag) ?? [];
+            list.push(ws);
+            socketsByTag.set(tag, list);
+          }
+        },
+        getWebSockets(tag?: string) {
+          return tag ? (socketsByTag.get(tag) ?? []) : [];
+        },
+        setWebSocketAutoResponse() {},
+        waitUntil(p: Promise<unknown>) {
+          pending.push(p);
+        },
+      };
+      return { ctx, pending };
+    }
+
+    function installUpgradeStubs(simson: FakeWebSocket) {
+      const originalPair = (globalThis as Record<string, unknown>).WebSocketPair;
+      const originalResponse = globalThis.Response;
+      (globalThis as Record<string, unknown>).WebSocketPair = class {
+        0 = new FakeWebSocket();
+        1 = simson;
+      };
+      const ResponseStub = class {
+        status: number;
+        constructor(_body: unknown, init?: { status?: number }) {
+          this.status = init?.status ?? 200;
+        }
+      };
+      (globalThis as Record<string, unknown>).Response = ResponseStub;
+      return () => {
+        (globalThis as Record<string, unknown>).WebSocketPair = originalPair;
+        (globalThis as Record<string, unknown>).Response = originalResponse;
+      };
+    }
+
+    function signedSimsonRequest(sessionId: string, caller: string) {
+      const now = Math.floor(Date.now() / 1000);
+      const sig = crypto
+        .createHmac('sha256', rawKey)
+        .update(`${now}.${appId}.${routeId}.${sessionId}`)
+        .digest('hex');
+      return new Request('https://example.com/ws/simson-media', {
+        headers: {
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Protocol': 'simson.pcm.v1',
+          'X-Simson-Timestamp': String(now),
+          'X-Simson-App': appId,
+          'X-Simson-Media-Route': routeId,
+          'X-Simson-Media-Session': sessionId,
+          'X-Simson-Signature': sig,
+          'X-Simson-From': caller,
+        },
+      });
+    }
+
+    async function flush(pending: Promise<unknown>[]) {
+      // History registration is a chain of mocked fetch microtasks; drain
+      // everything the DO handed to waitUntil.
+      for (let i = 0; i < 20 && pending.length; i++) {
+        await Promise.allSettled(pending.splice(0));
+      }
+    }
+
+    const sbOk = (data: unknown) => ({ ok: true, json: async () => data }) as Response;
+
+    function mockSupabaseFetch(handlers: {
+      contacts?: unknown[];
+      conversations?: unknown[];
+      postBodies: unknown[];
+    }) {
+      const fetchMock = vi.fn(async (input: unknown, init?: { method?: string; body?: string }) => {
+        const url = typeof input === 'string' ? input : (input as Request).url;
+        if (url.includes('/rest/v1/whatsapp_config')) {
+          return sbOk([
+            { id: 'cfg-1', account_id: 'acc-1', display_phone_number: '911111111111' },
+          ]);
+        }
+        if (url.includes('/rest/v1/contacts')) return sbOk(handlers.contacts ?? []);
+        if (url.includes('/rest/v1/conversations')) return sbOk(handlers.conversations ?? []);
+        if (url.includes('/rest/v1/voice_calls') && init?.method === 'POST') {
+          handlers.postBodies.push(JSON.parse(init.body as string));
+          return sbOk([]);
+        }
+        return sbOk([]);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      return fetchMock;
+    }
+
+    it('links a known caller to their contact and the conversation on the ringing line', async () => {
+      const { ctx, pending } = makeCtx();
+      const line = new IncomingCallLine(ctx as never, sbEnv);
+      const simson = new FakeWebSocket();
+      const restore = installUpgradeStubs(simson);
+      const postBodies: unknown[] = [];
+      mockSupabaseFetch({
+        contacts: [{ id: 'ct-1', phone: '+91 98765 43210' }],
+        conversations: [
+          // Most-recent conversation is on a DIFFERENT line; the ringing
+          // line's conversation must win anyway.
+          { id: 'conv-other', whatsapp_config_id: 'cfg-2', group_id: null },
+          { id: 'conv-line', whatsapp_config_id: 'cfg-1', group_id: null },
+        ],
+        postBodies,
+      });
+
+      try {
+        const sessionId = '44444444-4444-4444-8444-444444444444';
+        await line.fetch(signedSimsonRequest(sessionId, '+919876543210'));
+        await flush(pending);
+
+        expect(postBodies).toHaveLength(1);
+        const body = postBodies[0] as Record<string, unknown>;
+        expect(body.contact_id).toBe('ct-1');
+        expect(body.conversation_id).toBe('conv-line');
+        expect(body.direction).toBe('inbound');
+        expect(body.account_id).toBe('acc-1');
+      } finally {
+        restore();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('matches a trunk-prefix variant via last-8 digits, but never an ambiguous match', async () => {
+      // Contact stored WITH the trunk 0 ("370063949836"), caller hints the
+      // international form ("37063949836") — same last 8 digits, one
+      // candidate, so the call links.
+      const run1 = makeCtx();
+      const line1 = new IncomingCallLine(run1.ctx as never, sbEnv);
+      const simson1 = new FakeWebSocket();
+      const restore1 = installUpgradeStubs(simson1);
+      const postBodies1: unknown[] = [];
+      mockSupabaseFetch({
+        contacts: [{ id: 'ct-trunk', phone: '370063949836' }],
+        conversations: [{ id: 'conv-1', whatsapp_config_id: 'cfg-1', group_id: null }],
+        postBodies: postBodies1,
+      });
+
+      try {
+        const s1 = '55555555-5555-4555-8555-555555555555';
+        await line1.fetch(signedSimsonRequest(s1, '+370 63949836'));
+        await flush(run1.pending);
+        const body = postBodies1[0] as Record<string, unknown>;
+        expect(body.contact_id).toBe('ct-trunk');
+        expect(body.conversation_id).toBe('conv-1');
+      } finally {
+        restore1();
+        vi.unstubAllGlobals();
+      }
+
+      // Two different contacts share the same last-8 suffix — ambiguous,
+      // so nothing links rather than guessing wrong.
+      const run2 = makeCtx();
+      const line2 = new IncomingCallLine(run2.ctx as never, sbEnv);
+      const simson2 = new FakeWebSocket();
+      const restore2 = installUpgradeStubs(simson2);
+      const postBodies2: unknown[] = [];
+      mockSupabaseFetch({
+        contacts: [
+          { id: 'ct-a', phone: '370063949836' },
+          { id: 'ct-b', phone: '91163949836' },
+        ],
+        conversations: [{ id: 'conv-2', whatsapp_config_id: 'cfg-1', group_id: null }],
+        postBodies: postBodies2,
+      });
+
+      try {
+        const s2 = '66666666-6666-4666-8666-666666666666';
+        await line2.fetch(signedSimsonRequest(s2, '+370 63949836'));
+        await flush(run2.pending);
+        const body = postBodies2[0] as Record<string, unknown>;
+        expect(body.contact_id).toBeNull();
+        expect(body.conversation_id).toBeNull();
+      } finally {
+        restore2();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('leaves unknown callers unlinked and skips group conversations', async () => {
+      const { ctx, pending } = makeCtx();
+      const line = new IncomingCallLine(ctx as never, sbEnv);
+      const simson = new FakeWebSocket();
+      const restore = installUpgradeStubs(simson);
+      const postBodies: unknown[] = [];
+      mockSupabaseFetch({
+        contacts: [{ id: 'ct-1', phone: '+91 98765 43210' }],
+        conversations: [{ id: 'conv-group', whatsapp_config_id: 'cfg-1', group_id: 'grp-1' }],
+        postBodies,
+      });
+
+      try {
+        // Contact matches but its only conversation is a group.
+        const s1 = '77777777-7777-4777-8777-777777777777';
+        await line.fetch(signedSimsonRequest(s1, '+919876543210'));
+        await flush(pending);
+        const linked = postBodies[0] as Record<string, unknown>;
+        expect(linked.contact_id).toBe('ct-1');
+        expect(linked.conversation_id).toBeNull();
+
+        // Totally unknown caller: no contact, no conversation.
+        postBodies.length = 0;
+        const run2 = makeCtx();
+        const line2 = new IncomingCallLine(run2.ctx as never, sbEnv);
+        const simson2 = new FakeWebSocket();
+        const restore2 = installUpgradeStubs(simson2);
+        mockSupabaseFetch({ contacts: [], postBodies });
+        try {
+          const s2 = '88888888-8888-4888-8888-888888888888';
+          await line2.fetch(signedSimsonRequest(s2, '+1555000111'));
+          await flush(run2.pending);
+          const unlinked = postBodies[0] as Record<string, unknown>;
+          expect(unlinked.contact_id).toBeNull();
+          expect(unlinked.conversation_id).toBeNull();
+        } finally {
+          restore2();
+        }
+      } finally {
+        restore();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('a missing contact still leaves conversation_id null but never blocks registration', async () => {
+      const { ctx, pending } = makeCtx();
+      const line = new IncomingCallLine(ctx as never, sbEnv);
+      const simson = new FakeWebSocket();
+      const restore = installUpgradeStubs(simson);
+      const postBodies: unknown[] = [];
+      mockSupabaseFetch({
+        contacts: [{ id: 'ct-1', phone: '+91 98765 43210' }],
+        conversations: [],
+        postBodies,
+      });
+
+      try {
+        const sessionId = '99999999-9999-4999-8999-999999999999';
+        await line.fetch(signedSimsonRequest(sessionId, '+919876543210'));
+        await flush(pending);
+        expect(postBodies).toHaveLength(1);
+        const body = postBodies[0] as Record<string, unknown>;
+        expect(body.contact_id).toBe('ct-1');
+        expect(body.conversation_id).toBeNull();
+      } finally {
+        restore();
+        vi.unstubAllGlobals();
+      }
+    });
+  });
 });

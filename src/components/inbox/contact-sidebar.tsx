@@ -3,10 +3,15 @@
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
+import { usePermission } from "@/hooks/use-permission";
+import { useVoiceCallContext } from "@/contexts/voice-call-context";
 import { cn } from "@/lib/utils";
-import type { Contact, Deal, ContactNote, Tag } from "@/types";
+import type { Contact, Conversation, Deal, ContactNote, Tag, VoiceCall } from "@/types";
 import {
   Phone,
+  PhoneIncoming,
+  PhoneOutgoing,
+  PhoneMissed,
   Mail,
   Copy,
   Check,
@@ -20,9 +25,19 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { format } from "date-fns";
 import { useTranslations } from "next-intl";
+import {
+  callLogState,
+  callStateLabelKey,
+  callDurationSeconds,
+  formatCallDuration,
+  isNegativeCallState,
+} from "@/lib/inbox/call-timeline";
 
 interface ContactSidebarProps {
   contact: Contact | null;
+  /** Active conversation — needed so the redial button can dial on the
+      correct line. Redial is hidden when absent. */
+  conversation?: Conversation | null;
 }
 
 type SidebarDeal = Pick<Deal, "id" | "title" | "value" | "currency"> & {
@@ -33,15 +48,19 @@ type SidebarTag = Pick<Tag, "id" | "name" | "color"> & {
   contact_tag_id: string;
 };
 
-export function ContactSidebar({ contact }: ContactSidebarProps) {
+export function ContactSidebar({ contact, conversation }: ContactSidebarProps) {
   const tSidebar = useTranslations("Inbox.sidebar");
   const tThread = useTranslations("Inbox.messageThread");
+  const tCalls = useTranslations("Inbox.callLog");
 
   const { accountId } = useAuth();
+  const canMakeCalls = usePermission("calls.make");
+  const { activeCall, startCall } = useVoiceCallContext();
   const [copied, setCopied] = useState(false);
   const [deals, setDeals] = useState<SidebarDeal[]>([]);
   const [notes, setNotes] = useState<SidebarNote[]>([]);
   const [tags, setTags] = useState<SidebarTag[]>([]);
+  const [calls, setCalls] = useState<VoiceCall[]>([]);
   const [newNote, setNewNote] = useState("");
   const [addingNote, setAddingNote] = useState(false);
 
@@ -50,8 +69,8 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
     const supabase = createClient();
 
-    // Fetch deals, notes, and tags in parallel
-    const [dealsRes, notesRes, tagsRes] = await Promise.all([
+    // Fetch deals, notes, tags and recent calls in parallel
+    const [dealsRes, notesRes, tagsRes, callsRes] = await Promise.all([
       supabase
         .from("deals")
         .select("id, title, value, currency, stage:pipeline_stages(name, color)")
@@ -66,7 +85,15 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
         .from("contact_tags")
         .select("id, tags(id, name, color)")
         .eq("contact_id", contact.id),
+      supabase
+        .from("voice_calls")
+        .select("*")
+        .eq("contact_id", contact.id)
+        .order("created_at", { ascending: false })
+        .limit(10),
     ]);
+
+    if (callsRes.data) setCalls(callsRes.data as VoiceCall[]);
 
     if (dealsRes.data) {
       setDeals(
@@ -135,6 +162,28 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
     }
     setAddingNote(false);
   }, [contact, newNote, accountId]);
+
+  const callInProgress =
+    activeCall &&
+    activeCall.state !== "ended" &&
+    activeCall.state !== "rejected" &&
+    activeCall.state !== "cancelled";
+  const canRedial =
+    canMakeCalls &&
+    !!contact?.phone &&
+    !!conversation &&
+    !conversation.group_id &&
+    !callInProgress;
+
+  const handleRedial = useCallback(() => {
+    if (!contact?.phone || !conversation) return;
+    void startCall({
+      conversationId: conversation.id,
+      whatsappConfigId: conversation.whatsapp_config_id,
+      contactName: contact.name || contact.phone,
+      toNumber: contact.phone,
+    });
+  }, [contact, conversation, startCall]);
 
   if (!contact) {
     return (
@@ -311,6 +360,73 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* Divider */}
+          <div className="my-4 border-t border-border" />
+
+          {/* Calls */}
+          <div>
+            <div className="flex items-center gap-2 px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              <Phone className="h-3 w-3" />
+              {tSidebar("calls")}
+            </div>
+            <div className="mt-2 space-y-1.5">
+              {calls.length === 0 ? (
+                <p className="px-1 text-xs text-muted-foreground">{tSidebar("noCalls")}</p>
+              ) : (
+                calls.map((call) => {
+                  const state = callLogState(call);
+                  const negative = isNegativeCallState(state);
+                  const duration = callDurationSeconds(call);
+                  const Icon = negative
+                    ? PhoneMissed
+                    : call.direction === "inbound"
+                      ? PhoneIncoming
+                      : PhoneOutgoing;
+                  return (
+                    <div
+                      key={call.id}
+                      className="flex items-center gap-2 rounded-lg bg-muted px-2.5 py-1.5"
+                    >
+                      <Icon
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0",
+                          negative
+                            ? "text-red-500"
+                            : "text-emerald-600 dark:text-emerald-400",
+                        )}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={cn(
+                            "text-xs font-medium",
+                            negative && "text-red-600 dark:text-red-400",
+                          )}
+                        >
+                          {tCalls(callStateLabelKey(call))}
+                          {duration !== null && ` · ${formatCallDuration(duration)}`}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground">
+                          {format(new Date(call.created_at), "MMM d, HH:mm")}
+                        </p>
+                      </div>
+                      {canRedial && (
+                        <button
+                          type="button"
+                          onClick={handleRedial}
+                          aria-label={tSidebar("redial")}
+                          title={tSidebar("redial")}
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                        >
+                          <PhoneOutgoing className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

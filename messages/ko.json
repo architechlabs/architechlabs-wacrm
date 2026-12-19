@@ -455,7 +455,10 @@
       "deals": "딜",
       "noTags": "태그 없음",
       "noDeals": "딜 없음",
-      "addNotePlaceholder": "메모 추가..."
+      "addNotePlaceholder": "메모 추가...",
+      "calls": "통화",
+      "noCalls": "통화 기록 없음",
+      "redial": "다시 걸기"
     },
     "aiBanner": {
       "pausedTitle": "이 대화에서 AI 어시스턴트가 일시 중지됨",
@@ -466,6 +469,20 @@
       "resumed": "AI가 재개되었습니다.",
       "updateError": "AI 어시스턴트를 업데이트하지 못했습니다.",
       "networkError": "서버에 연결할 수 없습니다."
+    },
+    "callLog": {
+      "incomingCall": "수신 음성 통화",
+      "outgoingCall": "발신 음성 통화",
+      "connecting": "연결 중…",
+      "ringing": "벨 울리는 중…",
+      "ongoing": "통화 중",
+      "completed": "음성 통화",
+      "missed": "부재중 전화",
+      "no_answer": "응답 없음",
+      "declined": "거절됨",
+      "cancelled": "취소됨",
+      "failed": "통화 실패",
+      "byAgent": "{name}"
     }
   },
   "Contacts": {
