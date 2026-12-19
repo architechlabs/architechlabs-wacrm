@@ -61,11 +61,15 @@ export function ContactSidebar({ contact, conversation }: ContactSidebarProps) {
   const [notes, setNotes] = useState<SidebarNote[]>([]);
   const [tags, setTags] = useState<SidebarTag[]>([]);
   const [calls, setCalls] = useState<VoiceCall[]>([]);
+  // Render-time snapshot for zombie detection in callLogState —
+  // lazy useState is the render-safe way to read Date.now().
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [newNote, setNewNote] = useState("");
   const [addingNote, setAddingNote] = useState(false);
 
   const fetchContactData = useCallback(async () => {
     if (!contact) return;
+    setNowMs(Date.now());
 
     const supabase = createClient();
 
@@ -198,7 +202,7 @@ export function ContactSidebar({ contact, conversation }: ContactSidebarProps) {
 
   return (
     <div className="flex h-full w-70 flex-col border-l border-border bg-card">
-      <ScrollArea className="flex-1">
+      <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">
           {/* Contact Info */}
           <div className="flex flex-col items-center text-center">
@@ -377,7 +381,7 @@ export function ContactSidebar({ contact, conversation }: ContactSidebarProps) {
                 <p className="px-1 text-xs text-muted-foreground">{tSidebar("noCalls")}</p>
               ) : (
                 calls.map((call) => {
-                  const state = callLogState(call);
+                  const state = callLogState(call, nowMs);
                   const negative = isNegativeCallState(state);
                   const duration = callDurationSeconds(call);
                   const Icon = negative
@@ -405,7 +409,7 @@ export function ContactSidebar({ contact, conversation }: ContactSidebarProps) {
                             negative && "text-red-600 dark:text-red-400",
                           )}
                         >
-                          {tCalls(callStateLabelKey(call))}
+                          {tCalls(callStateLabelKey(call, nowMs))}
                           {duration !== null && ` · ${formatCallDuration(duration)}`}
                         </p>
                         <p className="text-[10px] text-muted-foreground">
