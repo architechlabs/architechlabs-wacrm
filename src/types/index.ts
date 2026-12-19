@@ -326,6 +326,38 @@ export interface Message {
 
 export type ReactionActor = 'customer' | 'agent';
 
+export type VoiceCallDirection = 'outbound' | 'inbound';
+
+export type VoiceCallState =
+  | 'queued'
+  | 'requesting'
+  | 'ringing'
+  | 'active'
+  | 'ended'
+  | 'rejected'
+  | 'cancelled'
+  | 'uncertain';
+
+/** Row shape of public.voice_calls as read by the inbox call-log timeline. */
+export interface VoiceCall {
+  id: string;
+  account_id?: string;
+  whatsapp_config_id?: string;
+  conversation_id?: string | null;
+  contact_id?: string | null;
+  direction: VoiceCallDirection;
+  state: VoiceCallState;
+  failure_code?: string | null;
+  from_number: string;
+  to_number: string;
+  initiated_by_user_id?: string | null;
+  answered_by_user_id?: string | null;
+  started_at: string;
+  answered_at?: string | null;
+  ended_at?: string | null;
+  created_at: string;
+}
+
 export interface MessageReaction {
   id: string;
   message_id: string;

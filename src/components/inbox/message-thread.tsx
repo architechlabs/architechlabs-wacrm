@@ -19,7 +19,13 @@ import type {
   MessageTemplate,
   Profile,
   InteractiveMessagePayload,
+  VoiceCall,
 } from "@/types";
+import {
+  mergeCallTimeline,
+  groupTimelineByDate,
+} from "@/lib/inbox/call-timeline";
+import { CallLogEntry } from "./call-log-entry";
 import {
   MessageSquare,
   ChevronDown,
@@ -132,22 +138,6 @@ function formatDateSeparator(dateStr: string, t: ReturnType<typeof useTranslatio
   return format(date, "MMMM d, yyyy");
 }
 
-function groupMessagesByDate(messages: Message[]) {
-  const groups: { date: string; messages: Message[] }[] = [];
-  let currentDate = "";
-
-  for (const msg of messages) {
-    const day = format(new Date(msg.created_at), "yyyy-MM-dd");
-    if (day !== currentDate) {
-      currentDate = day;
-      groups.push({ date: msg.created_at, messages: [msg] });
-    } else {
-      groups[groups.length - 1].messages.push(msg);
-    }
-  }
-
-  return groups;
-}
 
 const STATUS_OPTIONS: { label: string; value: ConversationStatus; color: string }[] = [
   { label: "Open", value: "open", color: "text-primary" },
@@ -207,6 +197,10 @@ export function MessageThread({
   const templateRequestIdRef = useRef<string | null>(null);
   const [profiles, setProfiles] = useState<AssigneeProfile[]>([]);
   const [reactions, setReactions] = useState<MessageReaction[]>([]);
+  // Voice-call rows for this conversation, merged into the timeline with
+  // messages at render time. RLS on voice_calls scopes reads to agents
+  // with line access, so anyone who can read the thread sees the log.
+  const [voiceCalls, setVoiceCalls] = useState<VoiceCall[]>([]);
   // Purely visual spin state for the manual-refresh button. The actual
   // refetch is fire-and-forget through `onRefresh` (which bumps the
   // parent's resyncToken); the 700ms spin is just feedback so the click
@@ -422,6 +416,95 @@ export function MessageThread({
       cancelled = true;
     };
   }, [conversationId, resyncToken]);
+
+  // Voice-call log fetch — same lifecycle as the reactions fetch. Failures
+  // only drop the call entries, never the messages, so they are swallowed
+  // here with a console error like the other secondary reads.
+  useEffect(() => {
+    if (!conversationId) {
+      setVoiceCalls([]);
+      return;
+    }
+    const supabase = createClient();
+    let cancelled = false;
+
+    (async () => {
+      const { data, error } = await supabase
+        .from("voice_calls")
+        .select("*")
+        .eq("conversation_id", conversationId)
+        .order("created_at", { ascending: true });
+      if (cancelled) return;
+      if (error) {
+        console.error("Failed to fetch voice calls:", error);
+        return;
+      }
+      setVoiceCalls((data as VoiceCall[]) ?? []);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, resyncToken]);
+
+  // Voice-call realtime subscription — ringing → answered → ended
+  // transitions land in the open thread without a refresh, including
+  // calls placed by another agent on the same line.
+  useEffect(() => {
+    if (!conversationId) return;
+    const supabase = createClient();
+
+    const channel = supabase
+      .channel(`voice-calls:${conversationId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "voice_calls",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const row = payload.new as VoiceCall;
+          setVoiceCalls((prev) =>
+            prev.some((call) => call.id === row.id)
+              ? prev
+              : [...prev, row].sort(
+                  (a, b) =>
+                    new Date(a.created_at).getTime() -
+                    new Date(b.created_at).getTime(),
+                ),
+          );
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "voice_calls",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const row = payload.new as VoiceCall;
+          setVoiceCalls((prev) =>
+            prev.some((call) => call.id === row.id)
+              ? prev.map((call) => (call.id === row.id ? row : call))
+              : // INSERT was missed (realtime gaps happen) — still land it.
+                [...prev, row].sort(
+                  (a, b) =>
+                    new Date(a.created_at).getTime() -
+                    new Date(b.created_at).getTime(),
+                ),
+          );
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [conversationId]);
 
   // Reactions realtime subscription per conversation. Subscribing here
   // (not at the page level) keeps the channel scoped to the visible
@@ -831,6 +914,16 @@ export function MessageThread({
     return map;
   }, [reactions]);
 
+  // Agent display names keyed by auth user id — used for call-log
+  // attribution ("by Adarsh") on entries another agent placed or answered.
+  const agentNameByUserId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of profiles) {
+      if (p.user_id && p.full_name) map.set(p.user_id, p.full_name);
+    }
+    return map;
+  }, [profiles]);
+
   const contactDisplayName = conversation?.group
     ? conversation.group.subject
     : contact?.name || contact?.phone || "Customer";
@@ -962,7 +1055,10 @@ export function MessageThread({
   }
 
   const displayName = contact.name || contact.phone;
-  const messageGroups = groupMessagesByDate(messages);
+  const messageGroups = groupTimelineByDate(
+    mergeCallTimeline(messages, voiceCalls),
+    (date) => format(date, "yyyy-MM-dd"),
+  );
   const currentStatus = STATUS_OPTIONS.find(
     (s) => s.value === conversation.status
   );
@@ -1228,7 +1324,7 @@ export function MessageThread({
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
-        ) : messages.length === 0 && !loadError ? (
+        ) : messages.length === 0 && voiceCalls.length === 0 && !loadError ? (
           <div className="flex flex-col items-center justify-center py-12">
             <p className="text-sm text-muted-foreground">{t("noMessagesYet")}</p>
             <p className="text-xs text-muted-foreground">
@@ -1245,9 +1341,28 @@ export function MessageThread({
                     {formatDateSeparator(group.date, t)}
                   </span>
                 </div>
-                {/* Messages */}
+                {/* Messages and call-log entries in chronological order */}
                 <div className="space-y-2">
-                  {group.messages.map((msg) => {
+                  {group.items.map((item) => {
+                    if (item.kind === "call") {
+                      const call = item.call;
+                      const agentUserId =
+                        call.direction === "inbound"
+                          ? call.answered_by_user_id
+                          : call.initiated_by_user_id;
+                      return (
+                        <CallLogEntry
+                          key={`call-${call.id}`}
+                          call={call}
+                          agentName={
+                            agentUserId
+                              ? (agentNameByUserId.get(agentUserId) ?? null)
+                              : null
+                          }
+                        />
+                      );
+                    }
+                    const msg = item.message;
                     const parent = msg.reply_to_message_id
                       ? messagesById.get(msg.reply_to_message_id)
                       : null;
