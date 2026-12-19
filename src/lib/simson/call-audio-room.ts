@@ -19,6 +19,21 @@ const INBOUND_MAX_DRIFT_SECONDS = 60;
 
 const SIMSON_SUBPROTOCOL = 'simson.pcm.v1';
 
+/**
+ * Remote-hangup detection by media silence.
+ *
+ * Simson's outbound bridge does not reliably signal the end of a call:
+ * when the callee hangs up, the media WebSocket stays open and the run
+ * state can lag, so the browser keeps "Ongoing" until the agent clicks
+ * hang up. The PCM stream itself is the reliable signal — 320-byte
+ * frames arrive every 20 ms for the whole call and simply stop when the
+ * far end goes away. Once media has flowed, a gap this long means the
+ * call is dead; we tear down and notify the browser exactly like a
+ * remote hangup.
+ */
+export const SIMSON_SILENCE_TIMEOUT_MS = 6000;
+export const SIMSON_SILENCE_CHECK_MS = 2000;
+
 interface Env {
   SIMSON_MEDIA_SIGNING_KEY?: string;
   ENCRYPTION_KEY?: string;
@@ -206,6 +221,9 @@ export class CallAudioRoom extends DurableObject<Env> {
   private joinTimer?: ReturnType<typeof setTimeout>;
   private ready = false;
   private acceptedSession = false;
+  private runId: string | null = null;
+  private lastSimsonFrameAt = 0;
+  private silenceTimer?: ReturnType<typeof setInterval>;
   private connectAudio() {
     if (!this.simsonSocket || !this.agentSocket) return;
     clearTimeout(this.joinTimer);
@@ -214,6 +232,85 @@ export class CallAudioRoom extends DurableObject<Env> {
       this.ready = true;
     }
     this.agentSocket.send(JSON.stringify({ type: 'simson_connected' }));
+    this.startSilenceWatchdog();
+  }
+
+  private startSilenceWatchdog() {
+    if (this.silenceTimer) return;
+    this.silenceTimer = setInterval(() => {
+      if (!this.simsonSocket || !this.agentSocket) return;
+      // Armed only once media has actually flowed: Simson may not stream
+      // while the destination is still ringing, and "never started" must
+      // not look like silence.
+      if (!this.lastSimsonFrameAt) return;
+      if (Date.now() - this.lastSimsonFrameAt < SIMSON_SILENCE_TIMEOUT_MS)
+        return;
+      const task = this.handleRemoteHangup();
+      const ctx = this.ctx as { waitUntil?: (p: Promise<unknown>) => void };
+      if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(task);
+    }, SIMSON_SILENCE_CHECK_MS);
+  }
+
+  private stopSilenceWatchdog() {
+    if (this.silenceTimer) clearInterval(this.silenceTimer);
+    this.silenceTimer = undefined;
+  }
+
+  /** Media went silent mid-call — treat it as the far end hanging up. */
+  private async handleRemoteHangup() {
+    if (!this.simsonSocket || !this.agentSocket) return;
+    console.log('[CallAudioRoom] remote media silent — ending call', {
+      runId: this.runId,
+    });
+    this.stopSilenceWatchdog();
+    const simson = this.simsonSocket;
+    const agent = this.agentSocket;
+    this.simsonSocket = null;
+    this.agentSocket = null;
+    this.ready = false;
+    try {
+      simson.send(JSON.stringify({ type: 'stop' }));
+      simson.close(1000, 'Remote media ended');
+    } catch {
+      // ignore close errors
+    }
+    try {
+      // Same signal a provider-side socket close produces — the browser
+      // finishes the call and refreshes state from the API.
+      agent.send(JSON.stringify({ type: 'simson_disconnected' }));
+      agent.close(1000, 'Remote media ended');
+    } catch {
+      // ignore close errors
+    }
+    await this.markCallEnded();
+  }
+
+  /** Persist the end of an active call (guarded so it never reopens). */
+  private async markCallEnded() {
+    const url = this.env.NEXT_PUBLIC_SUPABASE_URL;
+    const key = this.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !key || !this.runId) return;
+    try {
+      const nowIso = new Date().toISOString();
+      await fetch(
+        `${url}/rest/v1/voice_calls?id=eq.${encodeURIComponent(this.runId)}&state=eq.active`,
+        {
+          method: 'PATCH',
+          headers: {
+            apikey: key,
+            Authorization: `Bearer ${key}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            state: 'ended',
+            ended_at: nowIso,
+            updated_at: nowIso,
+          }),
+        }
+      );
+    } catch {
+      // best-effort — the browser refresh also reconciles state
+    }
   }
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -266,6 +363,9 @@ export class CallAudioRoom extends DurableObject<Env> {
     server.accept();
     this.acceptedSession = true;
     this.simsonSocket = server;
+    this.runId =
+      request.headers.get('x-simson-run') || this.runId;
+    this.lastSimsonFrameAt = 0;
 
     // Simson dials the customer after ready. Never signal readiness for an
     // absent agent, even if the provider reaches the room first.
@@ -283,6 +383,7 @@ export class CallAudioRoom extends DurableObject<Env> {
         event.data?.byteLength !== 320
       )
         return;
+      this.lastSimsonFrameAt = Date.now();
       try {
         this.agentSocket.send(event.data);
       } catch {
@@ -293,6 +394,7 @@ export class CallAudioRoom extends DurableObject<Env> {
     const cleanup = (ev?: Event) => {
       if (this.simsonSocket !== server) return;
       clearTimeout(this.joinTimer);
+      this.stopSilenceWatchdog();
       this.ready = false;
       const closeEv = ev as CloseEvent | undefined;
       console.log('[CallAudioRoom] simson close/error', {
@@ -367,6 +469,7 @@ export class CallAudioRoom extends DurableObject<Env> {
     server.binaryType = 'arraybuffer';
     server.accept();
     this.agentSocket = server;
+    this.runId = runId;
 
     this.connectAudio();
 
@@ -390,6 +493,7 @@ export class CallAudioRoom extends DurableObject<Env> {
       if (this.agentSocket !== server) return;
       this.agentSocket = null;
       this.ready = false;
+      this.stopSilenceWatchdog();
       if (this.simsonSocket) {
         try {
           this.simsonSocket.send(JSON.stringify({ type: 'stop' }));

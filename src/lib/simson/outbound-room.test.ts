@@ -12,7 +12,11 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
-import { CallAudioRoom } from './call-audio-room';
+import {
+  CallAudioRoom,
+  SIMSON_SILENCE_TIMEOUT_MS,
+  SIMSON_SILENCE_CHECK_MS,
+} from './call-audio-room';
 import { createAgentCallWsToken } from './webhook-signature';
 
 class Socket extends EventTarget {
@@ -126,5 +130,82 @@ describe('signed outbound media', () => {
     });
     expect((await room.fetch(agent())).status).toBe(101);
     expect((await room.fetch(provider(true, true))).status).toBe(101);
+  });
+
+  describe('remote hangup via media silence', () => {
+    const sbEnv = {
+      SIMSON_MEDIA_SIGNING_KEY: secret,
+      NEXT_PUBLIC_SUPABASE_URL: 'https://sb.test',
+      SUPABASE_SERVICE_ROLE_KEY: 'key',
+    };
+    const disconnected = JSON.stringify({ type: 'simson_disconnected' });
+
+    async function connect(env: Record<string, string> = sbEnv) {
+      const room = new CallAudioRoom({} as never, env);
+      expect((await room.fetch(agent())).status).toBe(101);
+      expect((await room.fetch(provider())).status).toBe(101);
+      return { room, browser: sockets[0], simson: sockets[1] };
+    }
+
+    it('ends the call when Simson media goes silent after flowing', async () => {
+      vi.useFakeTimers();
+      try {
+        const fetchMock = vi.fn(async () => ({ ok: true }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { browser, simson } = await connect();
+
+        simson.message(new ArrayBuffer(320)); // media is flowing
+        vi.advanceTimersByTime(SIMSON_SILENCE_TIMEOUT_MS - 1000);
+        expect(browser.sent).not.toContain(disconnected);
+
+        // Silence past the timeout → treated as a remote hangup.
+        vi.advanceTimersByTime(1000 + SIMSON_SILENCE_CHECK_MS);
+        expect(browser.sent).toContain(disconnected);
+        expect(fetchMock).toHaveBeenCalled();
+        const [url, init] = fetchMock.mock.calls[0] as unknown as [
+          string,
+          RequestInit,
+        ];
+        expect(url).toContain(`/rest/v1/voice_calls?id=eq.${run}`);
+        expect(url).toContain('state=eq.active');
+        expect(JSON.parse(String(init.body)).state).toBe('ended');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not fire before any media has arrived (ringing phase)', async () => {
+      vi.useFakeTimers();
+      try {
+        const fetchMock = vi.fn(async () => ({ ok: true }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { browser } = await connect();
+
+        // No frames ever sent — e.g. destination still ringing.
+        vi.advanceTimersByTime(30_000);
+        expect(browser.sent).not.toContain(disconnected);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the call alive while frames keep arriving', async () => {
+      vi.useFakeTimers();
+      try {
+        const fetchMock = vi.fn(async () => ({ ok: true }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { browser, simson } = await connect();
+
+        for (let i = 0; i < 12; i++) {
+          simson.message(new ArrayBuffer(320));
+          vi.advanceTimersByTime(1000);
+        }
+        expect(browser.sent).not.toContain(disconnected);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
