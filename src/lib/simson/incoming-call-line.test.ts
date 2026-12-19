@@ -433,7 +433,7 @@ describe('IncomingCallLine', () => {
       const restore = installUpgradeStubs(simson);
       const postBodies: unknown[] = [];
       mockSupabaseFetch({
-        contacts: [{ id: 'ct-1', phone: '+91 98765 43210' }],
+        contacts: [{ id: 'ct-1', phone: '+91 98765 43210', name: 'Ada Lovelace' }],
         conversations: [
           // Most-recent conversation is on a DIFFERENT line; the ringing
           // line's conversation must win anyway.
@@ -454,6 +454,104 @@ describe('IncomingCallLine', () => {
         expect(body.conversation_id).toBe('conv-line');
         expect(body.direction).toBe('inbound');
         expect(body.account_id).toBe('acc-1');
+      } finally {
+        restore();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('sends the contact name to ringing listeners once the lookup resolves', async () => {
+      const { ctx, pending } = makeCtx();
+      const listener = new FakeWebSocket();
+      ctx.acceptWebSocket(listener, ['listener']);
+      listener.serializeAttachment({ role: 'listener', userId: 'u1', lineKey: routeId });
+      const line = new IncomingCallLine(ctx as never, sbEnv);
+      const simson = new FakeWebSocket();
+      const restore = installUpgradeStubs(simson);
+      mockSupabaseFetch({
+        contacts: [{ id: 'ct-1', phone: '+91 98765 43210', name: 'Ada Lovelace' }],
+        conversations: [{ id: 'conv-1', whatsapp_config_id: 'cfg-1', group_id: null }],
+        postBodies: [],
+      });
+
+      try {
+        const sessionId = 'aaaa1111-1111-4111-8111-111111111111';
+        await line.fetch(signedSimsonRequest(sessionId, '+919876543210'));
+
+        // Ring goes out immediately with the raw number…
+        expect(listener.jsonMessages()).toContainEqual(
+          expect.objectContaining({ type: 'ringing', sessionId, fromNumber: '+919876543210' }),
+        );
+        // …and the resolved name follows once the contact lookup finishes.
+        await flush(pending);
+        expect(listener.jsonMessages()).toContainEqual({
+          type: 'caller_contact',
+          sessionId,
+          contactName: 'Ada Lovelace',
+        });
+      } finally {
+        restore();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('sends no caller_contact message for an unknown caller', async () => {
+      const { ctx, pending } = makeCtx();
+      const listener = new FakeWebSocket();
+      ctx.acceptWebSocket(listener, ['listener']);
+      listener.serializeAttachment({ role: 'listener', userId: 'u1', lineKey: routeId });
+      const line = new IncomingCallLine(ctx as never, sbEnv);
+      const simson = new FakeWebSocket();
+      const restore = installUpgradeStubs(simson);
+      mockSupabaseFetch({ contacts: [], postBodies: [] });
+
+      try {
+        const sessionId = 'bbbb2222-2222-4222-8222-222222222222';
+        await line.fetch(signedSimsonRequest(sessionId, '+911555000111'));
+        await flush(pending);
+
+        expect(listener.jsonMessages()).toContainEqual(
+          expect.objectContaining({ type: 'ringing', sessionId }),
+        );
+        expect(
+          listener.jsonMessages().some((m) => m.type === 'caller_contact'),
+        ).toBe(false);
+      } finally {
+        restore();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('delivers the name to the winner socket when the agent answered before the lookup resolved', async () => {
+      const { ctx, pending } = makeCtx();
+      const listener = new FakeWebSocket();
+      ctx.acceptWebSocket(listener, ['listener']);
+      listener.serializeAttachment({ role: 'listener', userId: 'u1', lineKey: routeId });
+      const line = new IncomingCallLine(ctx as never, sbEnv);
+      const simson = new FakeWebSocket();
+      const restore = installUpgradeStubs(simson);
+      mockSupabaseFetch({
+        contacts: [{ id: 'ct-1', phone: '+91 98765 43210', name: 'Ada Lovelace' }],
+        conversations: [{ id: 'conv-1', whatsapp_config_id: 'cfg-1', group_id: null }],
+        postBodies: [],
+      });
+
+      try {
+        const sessionId = 'cccc3333-3333-4333-8333-333333333333';
+        await line.fetch(signedSimsonRequest(sessionId, '+919876543210'));
+        // Agent answers immediately — before the async contact lookup lands.
+        await line.webSocketMessage(
+          listener as never,
+          JSON.stringify({ type: 'answer', sessionId }),
+        );
+        await flush(pending);
+
+        expect(listener.jsonMessages()).toContainEqual({ type: 'connected', sessionId });
+        expect(listener.jsonMessages()).toContainEqual({
+          type: 'caller_contact',
+          sessionId,
+          contactName: 'Ada Lovelace',
+        });
       } finally {
         restore();
         vi.unstubAllGlobals();

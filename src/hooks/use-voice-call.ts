@@ -166,6 +166,22 @@ export function useVoiceCall() {
     []
   );
 
+  // Late contact-name resolution for inbound calls: the caller lookup in
+  // the DO can finish after the agent already answered, so the name has
+  // to patch the active call card directly.
+  const setInboundContactName = useCallback(
+    (sessionId: string, contactName: string) => {
+      setActiveCall((prev) =>
+        prev &&
+        prev.direction === 'inbound' &&
+        prev.runId === sessionId
+          ? { ...prev, contactName }
+          : prev
+      );
+    },
+    []
+  );
+
   const activeOutboundRunId =
     activeCall?.direction === 'outbound' &&
     activeCall.runId &&
@@ -623,6 +639,7 @@ export function useVoiceCall() {
     disconnect,
     endCall,
     toggleMute,
+    setInboundContactName,
     dismissCall: endCall,
   };
 }

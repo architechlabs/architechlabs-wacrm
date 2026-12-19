@@ -28,7 +28,14 @@ interface InboundCallSession {
   winnerUserId: string | null;
   done: boolean;
   timer: ReturnType<typeof setTimeout> | null;
-  history: Promise<void>;
+  history: Promise<InboundLink | null>;
+}
+
+/** Contact/conversation resolved for an inbound caller, if any. */
+interface InboundLink {
+  contactId: string;
+  conversationId: string | null;
+  contactName: string | null;
 }
 
 function base64UrlToBytes(b64url: string): Uint8Array {
@@ -274,22 +281,22 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     sessionId: string,
     callerHint: string | null,
     initialState: 'ringing' | 'ended'
-  ) {
+  ): Promise<InboundLink | null> {
     const sb = this.getSupabaseHeaders();
-    if (!sb) return;
+    if (!sb) return null;
     try {
       const cfgRes = await fetch(
         `${sb.supabaseUrl}/rest/v1/whatsapp_config?select=id,account_id,display_phone_number&simson_inbound_media_route_id=eq.${encodeURIComponent(mediaRoute)}&limit=1`,
         { headers: sb.headers }
       );
-      if (!cfgRes.ok) return;
+      if (!cfgRes.ok) return null;
       const configs = (await cfgRes.json()) as Array<{
         id: string;
         account_id: string;
         display_phone_number: string | null;
       }>;
       const cfg = configs[0];
-      if (!cfg) return;
+      if (!cfg) return null;
 
       const link = await this.resolveInboundLink(
         sb,
@@ -319,8 +326,10 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
           updated_at: nowIso,
         }),
       });
+      return link;
     } catch {
       // best-effort history
+      return null;
     }
   }
 
@@ -337,7 +346,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     accountId: string,
     lineConfigId: string,
     callerHint: string | null
-  ): Promise<{ contactId: string; conversationId: string | null } | null> {
+  ): Promise<InboundLink | null> {
     try {
       const normalized = normalizePhone(callerHint ?? '');
       if (!normalized) return null;
@@ -345,13 +354,14 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
         normalized.length >= 8 ? normalized.slice(-8) : normalized;
 
       const contactsRes = await fetch(
-        `${sb.supabaseUrl}/rest/v1/contacts?select=id,phone&account_id=eq.${encodeURIComponent(accountId)}&phone_normalized=like.*${encodeURIComponent(suffix)}&limit=20`,
+        `${sb.supabaseUrl}/rest/v1/contacts?select=id,phone,name&account_id=eq.${encodeURIComponent(accountId)}&phone_normalized=like.*${encodeURIComponent(suffix)}&limit=20`,
         { headers: sb.headers }
       );
       if (!contactsRes.ok) return null;
       const candidates = (await contactsRes.json()) as Array<{
         id: string;
         phone: string;
+        name?: string | null;
       }>;
 
       const exact = candidates.find(
@@ -366,11 +376,13 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       }
       if (!contact) return null;
 
+      const contactName = contact.name?.trim() || null;
       const convRes = await fetch(
         `${sb.supabaseUrl}/rest/v1/conversations?select=id,whatsapp_config_id,group_id,last_message_at,created_at&contact_id=eq.${encodeURIComponent(contact.id)}&account_id=eq.${encodeURIComponent(accountId)}&order=last_message_at.desc.nullslast,created_at.desc&limit=10`,
         { headers: sb.headers }
       );
-      if (!convRes.ok) return { contactId: contact.id, conversationId: null };
+      if (!convRes.ok)
+        return { contactId: contact.id, conversationId: null, contactName };
       const conversations = (
         (await convRes.json()) as Array<{
           id: string;
@@ -383,7 +395,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
         conversations.find((c) => c.whatsapp_config_id === lineConfigId) ??
         null;
       const conversationId = (onLine ?? conversations[0])?.id ?? null;
-      return { contactId: contact.id, conversationId };
+      return { contactId: contact.id, conversationId, contactName };
     } catch {
       return null;
     }
@@ -631,6 +643,23 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
 
     this.ctx.waitUntil(session.history);
 
+    // The caller lookup is async — the ring above goes out immediately so
+    // the browser shows the number without delay. Once the contact is
+    // resolved, tell whoever is still ringing (or the winner, if the agent
+    // already answered) the contact's name so the call card can show it.
+    this.ctx.waitUntil(
+      session.history.then((link) => {
+        const contactName = link?.contactName?.trim();
+        if (!contactName) return;
+        const live = this.sessions.get(sessionId);
+        if (!live || live.done) return;
+        const targets = live.winner ? [live.winner] : [...live.offers];
+        for (const target of targets) {
+          safeSendJson(target, { type: 'caller_contact', sessionId, contactName });
+        }
+      })
+    );
+
     return new Response(null, {
       status: 101,
       webSocket: client,
@@ -732,9 +761,10 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
 
       safeSendJson(session.simsonWs, { type: 'ready' });
       safeSendJson(ws, { type: 'connected', sessionId });
-      session.history = session.history.then(() =>
-        this.markInboundCallActive(sessionId, attachment.userId)
-      );
+      session.history = session.history.then(async (link) => {
+        await this.markInboundCallActive(sessionId, attachment.userId);
+        return link;
+      });
       this.ctx.waitUntil(session.history);
     }
   }
