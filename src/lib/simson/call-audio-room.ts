@@ -30,9 +30,13 @@ const SIMSON_SUBPROTOCOL = 'simson.pcm.v1';
  * far end goes away. Once media has flowed, a gap this long means the
  * call is dead; we tear down and notify the browser exactly like a
  * remote hangup.
+ *
+ * Tuned to end the call within ~3 s of the far-end hangup (2.5 s of
+ * silence detected on a 0.5 s tick): a multi-second gap in a 20 ms
+ * frame stream is a hangup, not jitter.
  */
-export const SIMSON_SILENCE_TIMEOUT_MS = 6000;
-export const SIMSON_SILENCE_CHECK_MS = 2000;
+export const SIMSON_SILENCE_TIMEOUT_MS = 2500;
+export const SIMSON_SILENCE_CHECK_MS = 500;
 
 interface Env {
   SIMSON_MEDIA_SIGNING_KEY?: string;
