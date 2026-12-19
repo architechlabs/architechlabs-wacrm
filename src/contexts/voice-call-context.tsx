@@ -77,6 +77,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     handleInboundBinary,
     handleInboundConnected,
     handleInboundEnded,
+    setInboundContactName,
   } = voiceCall;
   useEffect(() => {
     if (!userId || !accountId || !canReceiveCalls) {
@@ -175,11 +176,29 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           sessionId?: string;
           lineKey?: string;
           fromNumber?: string;
+          contactName?: string;
           reason?: string;
         };
         try {
           msg = JSON.parse(event.data);
         } catch {
+          return;
+        }
+
+        // The DO resolves the caller's contact right after the ring goes
+        // out; the name arrives as a follow-up and replaces the number on
+        // the ringing card (or on the active call card if already answered).
+        if (msg.type === 'caller_contact' && msg.sessionId && msg.contactName) {
+          if (incomingCallRef.current?.id === msg.sessionId) {
+            const next = {
+              ...incomingCallRef.current,
+              contactName: msg.contactName,
+            };
+            incomingCallRef.current = next;
+            setIncomingCall(next);
+          } else if (activeCallRef.current?.runId === msg.sessionId) {
+            setInboundContactName(msg.sessionId, msg.contactName);
+          }
           return;
         }
 
@@ -353,6 +372,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     handleInboundBinary,
     handleInboundConnected,
     handleInboundEnded,
+    setInboundContactName,
   ]);
 
   const answerCall = useCallback(
