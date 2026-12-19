@@ -183,6 +183,39 @@ RPCs or the service role.
   inspect or remediate; the impersonation context deliberately overrides the
   suspension gate for the owner only.
 
+## Audit trail
+
+The Platform Console's **Governance → Audit trail** tab is a plain-language
+activity feed backed by `platform_audit_read` (migration 094).
+
+- **Human-readable rows.** `src/lib/platform/audit-presentation.ts` turns every
+  action code into a sentence with the actor's name, organization, resolved
+  target (user, invitation, role, WhatsApp line, WABA request), and a
+  before/after "What changed" list. Raw action codes, UUIDs and `details` JSON
+  stay behind a collapsible **Technical details** section.
+- **Filters.** Search (names, emails, organizations, targets, permission names,
+  line labels and action synonyms), category chips with counts (All activity,
+  People & access, Organizations, WhatsApp, Workspace activity, Platform
+  settings, Page views), person, date range, and the existing organization
+  scope.
+- **Page views are hidden from All activity.** Routine `platform.read` rows are
+  still written to `audit_log` and appear under the **Page views** category.
+- **Workspace sessions are grouped.** Consecutive
+  `platform.workspace_enter` / `platform.workspace_write` /
+  `platform.workspace_exit` rows for the same actor and organization (within
+  30 minutes) collapse into a session card with expandable child events.
+- **Richer future details.** Migration 094 also extends `platform_manage`'s
+  audit details for status changes, global settings (including previous value),
+  the permission registry, organization creation/invitation, and WABA requests.
+  Historical rows without those keys fall back to generic wording.
+- **Read model.** `GET /api/platform/audit` is Platform Owner only and calls
+  `platform_audit_read` (SECURITY DEFINER, owner-gated). Enrichment only exposes
+  metadata already visible to the Platform Owner; line access/verify tokens are
+  never selected. Each audit read is itself logged as `platform.read` with
+  `resource = 'audit'`.
+- **Deployment order:** apply migration `094_platform_audit_activity.sql` before
+  deploying the console change; the Audit trail tab calls the new RPC.
+
 ## Deployment and rollout ordering
 
 1. These migrations are additive. Apply `075` then `076` after the `060–074`
@@ -203,12 +236,22 @@ RPCs or the service role.
 ## Verification
 
 - `src/lib/auth/platform-workspace-sql.test.ts` — PGlite behavioral suite,
-  11 tests covering: blocked before entry, reads after entry, impersonating
+  20 tests covering: blocked before entry, reads after entry, impersonating
   context shape, full permissions, write auditing, `has_permission` owner
   branch, member isolation, blocked after exit, bootstrap invitation
-  redemption, member invitation regression.
+  redemption, member invitation regression, and the migration-094
+  `platform_audit_read` enrichment/filters/pagination/read-logging plus richer
+  `platform_manage` audit details.
 - `src/lib/auth/rbac-migration-chain.test.ts` — full-chain replay including
-  075/076.
+  075/076/090/094.
+- `src/lib/platform/audit-presentation.test.ts` — plain-language copy,
+  permission/line/role diffs, workspace grouping, search synonyms and date
+  ranges.
+- `src/app/api/platform/audit/route.test.ts` — route validation, owner gating,
+  category/search mapping and error mapping.
+- `src/components/rbac/platform-audit-trail.test.tsx` — static-render checks
+  that cards show readable copy and keep raw identifiers behind Technical
+  details, plus grouped workspace session rendering.
 
 ## Failure modes and recovery
 

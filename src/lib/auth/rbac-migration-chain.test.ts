@@ -17,6 +17,7 @@ describe('complete SQL migration chain with RBAC backfill', () => {
         raw_app_meta_data jsonb DEFAULT '{}', raw_user_meta_data jsonb DEFAULT '{}',
         created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now()
       );
+      CREATE TABLE public.users(id uuid PRIMARY KEY);
       CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
         SELECT COALESCE(NULLIF(current_setting('request.jwt.claim.sub',true),''),
           NULLIF(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid

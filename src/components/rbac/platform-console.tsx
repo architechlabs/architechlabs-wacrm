@@ -55,6 +55,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { createClient } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
+import { PlatformAuditTrail } from './platform-audit-trail';
 
 type Resource =
   | 'organizations'
@@ -121,7 +122,8 @@ const RESOURCE_META: Record<
   audit: {
     icon: ScrollText,
     title: 'Audit trail',
-    blurb: 'Append-only platform and tenant activity',
+    blurb:
+      'Plain-language history of changes across organizations and the platform',
   },
 };
 
@@ -597,6 +599,11 @@ export function PlatformConsole() {
   }, [revision]);
 
   useEffect(() => {
+    if (resource === 'audit') {
+      setTableBusy(false);
+      setRows([]);
+      return;
+    }
     const controller = new AbortController();
     setTableBusy(true);
     setError('');
@@ -1338,7 +1345,9 @@ export function PlatformConsole() {
                     <Button
                       type="submit"
                       className="self-end"
-                      disabled={actionBusy || !wabaOrg || !wabaBusinessId.trim()}
+                      disabled={
+                        actionBusy || !wabaOrg || !wabaBusinessId.trim()
+                      }
                     >
                       {actionBusy ? <Loader2 className="animate-spin" /> : null}
                       Record request
@@ -1348,309 +1357,323 @@ export function PlatformConsole() {
               </Card>
             ) : null}
 
-            <Card className="gap-0 overflow-hidden py-0">
-              <div className="border-border flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
-                <div>
-                  <h3 className="text-foreground text-sm font-semibold">
-                    Audited records
-                  </h3>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    {tableBusy ? (
-                      <span className="inline-flex items-center gap-1.5">
-                        <Loader2 className="size-3 animate-spin" /> Loading{' '}
-                        {meta.title.toLowerCase()}…
-                      </span>
-                    ) : (
-                      `${rows.length} record${rows.length === 1 ? '' : 's'} on this page`
-                    )}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="capitalize">
-                    {resource} · audited read
-                  </Badge>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={tableBusy}
-                    onClick={() => setRevision((value) => value + 1)}
-                  >
-                    <RefreshCw
-                      className={tableBusy ? 'animate-spin' : undefined}
-                    />
-                    Refresh
-                  </Button>
-                </div>
-              </div>
+            {resource === 'audit' ? (
+              <PlatformAuditTrail
+                key={effectiveAccount || 'all'}
+                account={effectiveAccount}
+              />
+            ) : null}
 
-              {tableBusy && rows.length === 0 ? (
-                <TableSkeleton />
-              ) : rows.length === 0 ? (
-                <EmptyState resource={resource} filtered={Boolean(account)} />
-              ) : (
-                <Table
-                  className="min-w-full"
-                  style={{
-                    minWidth: Math.max(
-                      760,
-                      columns.length * 155 + (hasActions ? 190 : 0)
-                    ),
-                  }}
-                >
-                  <TableHeader>
-                    <TableRow className="bg-muted/50 hover:bg-muted/50">
-                      {columns.map((column) => (
-                        <TableHead
-                          className="font-medium whitespace-nowrap"
-                          key={column}
-                        >
-                          {column.replaceAll('_', ' ')}
-                        </TableHead>
-                      ))}
-                      {hasActions ? (
-                        <TableHead className="bg-muted sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
-                          Actions
-                        </TableHead>
-                      ) : null}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map((row, index) => (
-                      <TableRow
-                        key={
-                          text(row.id) ||
-                          text(row.user_id) ||
-                          text(row.key) ||
-                          index
-                        }
-                      >
+            {resource !== 'audit' ? (
+              <Card className="gap-0 overflow-hidden py-0">
+                <div className="border-border flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+                  <div>
+                    <h3 className="text-foreground text-sm font-semibold">
+                      Audited records
+                    </h3>
+                    <p className="text-muted-foreground mt-0.5 text-xs">
+                      {tableBusy ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <Loader2 className="size-3 animate-spin" /> Loading{' '}
+                          {meta.title.toLowerCase()}…
+                        </span>
+                      ) : (
+                        `${rows.length} record${rows.length === 1 ? '' : 's'} on this page`
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="capitalize">
+                      {resource} · audited read
+                    </Badge>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={tableBusy}
+                      onClick={() => setRevision((value) => value + 1)}
+                    >
+                      <RefreshCw
+                        className={tableBusy ? 'animate-spin' : undefined}
+                      />
+                      Refresh
+                    </Button>
+                  </div>
+                </div>
+
+                {tableBusy && rows.length === 0 ? (
+                  <TableSkeleton />
+                ) : rows.length === 0 ? (
+                  <EmptyState resource={resource} filtered={Boolean(account)} />
+                ) : (
+                  <Table
+                    className="min-w-full"
+                    style={{
+                      minWidth: Math.max(
+                        760,
+                        columns.length * 155 + (hasActions ? 190 : 0)
+                      ),
+                    }}
+                  >
+                    <TableHeader>
+                      <TableRow className="bg-muted/50 hover:bg-muted/50">
                         {columns.map((column) => (
-                          <TableCell className="max-w-md" key={column}>
-                            <Cell
-                              column={column}
-                              value={row[column]}
-                              row={row}
-                              orgNameById={orgNameById}
-                            />
-                          </TableCell>
+                          <TableHead
+                            className="font-medium whitespace-nowrap"
+                            key={column}
+                          >
+                            {column.replaceAll('_', ' ')}
+                          </TableHead>
                         ))}
-                        {resource === 'organizations' ? (
-                          <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
-                            <div className="flex flex-wrap justify-end gap-1.5">
-                              <Button
-                                size="sm"
-                                disabled={actionBusy}
-                                onClick={() =>
-                                  void enterWorkspace(text(row.id))
-                                }
-                              >
-                                <LogIn />
-                                Enter workspace
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={actionBusy}
-                                onClick={() => {
-                                  const nextStatus =
-                                    text(row.status) === 'active'
-                                      ? 'suspended'
-                                      : 'active';
-                                  if (
-                                    window.confirm(
-                                      `${text(row.status) === 'active' ? 'Suspend' : 'Reactivate'} ${text(row.name)}?`
-                                    )
-                                  ) {
-                                    void mutate('status', text(row.id), null, {
-                                      status: nextStatus,
-                                    }).then((result) => {
-                                      if (result) {
-                                        setSuccess(
-                                          `Organization ${nextStatus === 'active' ? 'reactivated' : 'suspended'}.`
-                                        );
-                                      }
-                                    });
-                                  }
-                                }}
-                              >
-                                {text(row.status) === 'active' ? (
-                                  <>
-                                    <PauseCircle /> Suspend
-                                  </>
-                                ) : (
-                                  <>
-                                    <PlayCircle /> Reactivate
-                                  </>
-                                )}
-                              </Button>
-                            </div>
-                          </TableCell>
-                        ) : null}
-                        {resource === 'lines' ? (
-                          <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
-                            {text(row.status) === 'disconnected' ? (
-                              <span className="text-muted-foreground text-xs">
-                                Disconnected
-                              </span>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={actionBusy}
-                                onClick={async () => {
-                                  if (
-                                    !window.confirm(
-                                      `Disconnect ${text(row.display_phone_number) || text(row.phone_number_id)} from this organization? In-use lines are marked disconnected; unused lines are removed.`
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  await disconnectLine(
-                                    text(row.account_id),
-                                    text(row.id)
-                                  );
-                                }}
-                              >
-                                <Unplug />
-                                Disconnect
-                              </Button>
-                            )}
-                          </TableCell>
-                        ) : null}
-                        {resource === 'members' ? (
-                          <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
-                            {text(row.membership_role) === 'admin' ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={actionBusy}
-                                onClick={() => {
-                                  if (
-                                    window.confirm(
-                                      'Change this Admin status? The last active Admin is protected.'
-                                    )
-                                  ) {
-                                    const nextStatus =
-                                      text(row.status) === 'active'
-                                        ? 'deactivated'
-                                        : 'active';
-                                    void mutate(
-                                      'admin_status',
-                                      text(row.account_id),
-                                      text(row.user_id),
-                                      {
-                                        status: nextStatus,
-                                      }
-                                    ).then((result) => {
-                                      if (result) {
-                                        setSuccess(
-                                          `Admin ${nextStatus === 'active' ? 'reactivated' : 'deactivated'}.`
-                                        );
-                                      }
-                                    });
-                                  }
-                                }}
-                              >
-                                {text(row.status) === 'active'
-                                  ? 'Deactivate Admin'
-                                  : 'Reactivate Admin'}
-                              </Button>
-                            ) : (
-                              <span className="text-muted-foreground text-xs">
-                                Read only
-                              </span>
-                            )}
-                          </TableCell>
-                        ) : null}
-                        {resource === 'invitations' ? (
-                          <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
-                            {isPendingInvitation(row) ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={actionBusy}
-                                onClick={() => {
-                                  if (
-                                    !window.confirm(
-                                      `Revoke the invitation for ${text(row.email)}?`
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  void mutate(
-                                    'revoke_invitation',
-                                    text(row.account_id),
-                                    text(row.id)
-                                  ).then((result) => {
-                                    if (result)
-                                      setSuccess('Invitation revoked.');
-                                  });
-                                }}
-                              >
-                                Revoke
-                              </Button>
-                            ) : (
-                              <span className="text-muted-foreground text-xs">
-                                Closed
-                              </span>
-                            )}
-                          </TableCell>
-                        ) : null}
-                        {resource === 'waba_onboarding' ? (
-                          <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
-                            <WabaOnboardingActions
-                              row={row}
-                              orgOptions={orgOptions}
-                              busy={actionBusy}
-                              onAssign={(requestId, accountId) =>
-                                void assignWaba(requestId, accountId)
-                              }
-                              onProvision={(requestId) =>
-                                void provisionWaba(requestId)
-                              }
-                              onCancel={(requestId) =>
-                                void mutate(
-                                  'cancel_waba_onboarding',
-                                  null,
-                                  requestId
-                                ).then((result) => {
-                                  if (result) {
-                                    setSuccess(
-                                      'WABA onboarding request cancelled.'
-                                    );
-                                  }
-                                })
-                              }
-                            />
-                          </TableCell>
+                        {hasActions ? (
+                          <TableHead className="bg-muted sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
+                            Actions
+                          </TableHead>
                         ) : null}
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
+                    </TableHeader>
+                    <TableBody>
+                      {rows.map((row, index) => (
+                        <TableRow
+                          key={
+                            text(row.id) ||
+                            text(row.user_id) ||
+                            text(row.key) ||
+                            index
+                          }
+                        >
+                          {columns.map((column) => (
+                            <TableCell className="max-w-md" key={column}>
+                              <Cell
+                                column={column}
+                                value={row[column]}
+                                row={row}
+                                orgNameById={orgNameById}
+                              />
+                            </TableCell>
+                          ))}
+                          {resource === 'organizations' ? (
+                            <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
+                              <div className="flex flex-wrap justify-end gap-1.5">
+                                <Button
+                                  size="sm"
+                                  disabled={actionBusy}
+                                  onClick={() =>
+                                    void enterWorkspace(text(row.id))
+                                  }
+                                >
+                                  <LogIn />
+                                  Enter workspace
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={actionBusy}
+                                  onClick={() => {
+                                    const nextStatus =
+                                      text(row.status) === 'active'
+                                        ? 'suspended'
+                                        : 'active';
+                                    if (
+                                      window.confirm(
+                                        `${text(row.status) === 'active' ? 'Suspend' : 'Reactivate'} ${text(row.name)}?`
+                                      )
+                                    ) {
+                                      void mutate(
+                                        'status',
+                                        text(row.id),
+                                        null,
+                                        {
+                                          status: nextStatus,
+                                        }
+                                      ).then((result) => {
+                                        if (result) {
+                                          setSuccess(
+                                            `Organization ${nextStatus === 'active' ? 'reactivated' : 'suspended'}.`
+                                          );
+                                        }
+                                      });
+                                    }
+                                  }}
+                                >
+                                  {text(row.status) === 'active' ? (
+                                    <>
+                                      <PauseCircle /> Suspend
+                                    </>
+                                  ) : (
+                                    <>
+                                      <PlayCircle /> Reactivate
+                                    </>
+                                  )}
+                                </Button>
+                              </div>
+                            </TableCell>
+                          ) : null}
+                          {resource === 'lines' ? (
+                            <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
+                              {text(row.status) === 'disconnected' ? (
+                                <span className="text-muted-foreground text-xs">
+                                  Disconnected
+                                </span>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={actionBusy}
+                                  onClick={async () => {
+                                    if (
+                                      !window.confirm(
+                                        `Disconnect ${text(row.display_phone_number) || text(row.phone_number_id)} from this organization? In-use lines are marked disconnected; unused lines are removed.`
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    await disconnectLine(
+                                      text(row.account_id),
+                                      text(row.id)
+                                    );
+                                  }}
+                                >
+                                  <Unplug />
+                                  Disconnect
+                                </Button>
+                              )}
+                            </TableCell>
+                          ) : null}
+                          {resource === 'members' ? (
+                            <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
+                              {text(row.membership_role) === 'admin' ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={actionBusy}
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        'Change this Admin status? The last active Admin is protected.'
+                                      )
+                                    ) {
+                                      const nextStatus =
+                                        text(row.status) === 'active'
+                                          ? 'deactivated'
+                                          : 'active';
+                                      void mutate(
+                                        'admin_status',
+                                        text(row.account_id),
+                                        text(row.user_id),
+                                        {
+                                          status: nextStatus,
+                                        }
+                                      ).then((result) => {
+                                        if (result) {
+                                          setSuccess(
+                                            `Admin ${nextStatus === 'active' ? 'reactivated' : 'deactivated'}.`
+                                          );
+                                        }
+                                      });
+                                    }
+                                  }}
+                                >
+                                  {text(row.status) === 'active'
+                                    ? 'Deactivate Admin'
+                                    : 'Reactivate Admin'}
+                                </Button>
+                              ) : (
+                                <span className="text-muted-foreground text-xs">
+                                  Read only
+                                </span>
+                              )}
+                            </TableCell>
+                          ) : null}
+                          {resource === 'invitations' ? (
+                            <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
+                              {isPendingInvitation(row) ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={actionBusy}
+                                  onClick={() => {
+                                    if (
+                                      !window.confirm(
+                                        `Revoke the invitation for ${text(row.email)}?`
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    void mutate(
+                                      'revoke_invitation',
+                                      text(row.account_id),
+                                      text(row.id)
+                                    ).then((result) => {
+                                      if (result)
+                                        setSuccess('Invitation revoked.');
+                                    });
+                                  }}
+                                >
+                                  Revoke
+                                </Button>
+                              ) : (
+                                <span className="text-muted-foreground text-xs">
+                                  Closed
+                                </span>
+                              )}
+                            </TableCell>
+                          ) : null}
+                          {resource === 'waba_onboarding' ? (
+                            <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
+                              <WabaOnboardingActions
+                                row={row}
+                                orgOptions={orgOptions}
+                                busy={actionBusy}
+                                onAssign={(requestId, accountId) =>
+                                  void assignWaba(requestId, accountId)
+                                }
+                                onProvision={(requestId) =>
+                                  void provisionWaba(requestId)
+                                }
+                                onCancel={(requestId) =>
+                                  void mutate(
+                                    'cancel_waba_onboarding',
+                                    null,
+                                    requestId
+                                  ).then((result) => {
+                                    if (result) {
+                                      setSuccess(
+                                        'WABA onboarding request cancelled.'
+                                      );
+                                    }
+                                  })
+                                }
+                              />
+                            </TableCell>
+                          ) : null}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
 
-              <CardFooter className="flex flex-wrap items-center justify-between gap-3">
-                <Button
-                  variant="outline"
-                  disabled={offset === 0 || tableBusy}
-                  onClick={() => setOffset(Math.max(0, offset - 100))}
-                >
-                  Previous
-                </Button>
-                <span className="text-muted-foreground text-sm">
-                  Page {Math.floor(offset / 100) + 1} · {rows.length} records
-                </span>
-                <Button
-                  variant="outline"
-                  disabled={rows.length < 100 || tableBusy}
-                  onClick={() => setOffset(offset + 100)}
-                >
-                  Next
-                </Button>
-              </CardFooter>
-            </Card>
+                <CardFooter className="flex flex-wrap items-center justify-between gap-3">
+                  <Button
+                    variant="outline"
+                    disabled={offset === 0 || tableBusy}
+                    onClick={() => setOffset(Math.max(0, offset - 100))}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-muted-foreground text-sm">
+                    Page {Math.floor(offset / 100) + 1} · {rows.length} records
+                  </span>
+                  <Button
+                    variant="outline"
+                    disabled={rows.length < 100 || tableBusy}
+                    onClick={() => setOffset(offset + 100)}
+                  >
+                    Next
+                  </Button>
+                </CardFooter>
+              </Card>
+            ) : null}
           </div>
         </div>
       </div>
@@ -1707,7 +1730,11 @@ function WabaOnboardingActions({
           variant="outline"
           disabled={busy || !targetOrg}
           onClick={() => {
-            if (window.confirm('Assign this WABA to the selected organization and provision its numbers now?')) {
+            if (
+              window.confirm(
+                'Assign this WABA to the selected organization and provision its numbers now?'
+              )
+            ) {
               onAssign(requestId, targetOrg);
             }
           }}
@@ -1730,7 +1757,8 @@ function WabaOnboardingActions({
     );
   }
 
-  const canProvision = Boolean(wabaId) && status !== 'cancelled' && status !== 'failed';
+  const canProvision =
+    Boolean(wabaId) && status !== 'cancelled' && status !== 'failed';
   const provisionLabel =
     status === 'provisioned' ? 'Re-sync numbers' : 'Provision now';
 

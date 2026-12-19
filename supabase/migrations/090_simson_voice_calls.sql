@@ -38,10 +38,10 @@ ALTER TABLE public.voice_calls ENABLE ROW LEVEL SECURITY;
 SELECT rbac_private.install(
   'inbox',
   'voice_calls',
-  'inbox.view',
-  'inbox.send',
-  'inbox.send',
-  'inbox.send'
+  'public.has_permission(account_id, ''inbox.view'')',
+  'public.has_permission(account_id, ''inbox.send'')',
+  'public.has_permission(account_id, ''inbox.send'')',
+  'public.has_permission(account_id, ''inbox.send'')'
 );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.voice_calls TO authenticated;
