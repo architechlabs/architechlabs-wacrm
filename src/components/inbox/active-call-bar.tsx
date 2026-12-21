@@ -1,6 +1,6 @@
 'use client';
 
-import { PhoneOff, Mic, MicOff, X, Phone, Circle, Square } from 'lucide-react';
+import { Mic, MicOff, X, Phone, Square } from 'lucide-react';
 import type { ActiveVoiceCall } from '@/hooks/use-voice-call';
 import { usePermission } from '@/hooks/use-permission';
 import { cn } from '@/lib/utils';
@@ -108,13 +108,14 @@ export function ActiveCallBar({
               aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
               title={muted ? 'Unmute' : 'Mute'}
               className={cn(
-                'inline-flex h-9 w-11 items-center justify-center rounded-full transition-colors',
+                'inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors',
                 muted
                   ? 'bg-white text-[#1f2428] hover:bg-zinc-200'
                   : 'bg-white/10 text-white hover:bg-white/20',
               )}
             >
               {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              <span>{muted ? 'Unmute' : 'Mute'}</span>
             </button>
             {canRecord && (
               <button
@@ -130,27 +131,32 @@ export function ActiveCallBar({
                       : 'Recording starts once the call is connected'
                 }
                 className={cn(
-                  'inline-flex h-9 w-11 items-center justify-center rounded-full transition-colors disabled:opacity-40',
+                  'inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors disabled:opacity-40',
                   recording
                     ? 'bg-[#e51937] text-white hover:bg-[#cc1530]'
                     : 'bg-white/10 text-white hover:bg-white/20',
                 )}
               >
                 {recording ? (
-                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <Square className="h-3 w-3 fill-current" />
                 ) : (
-                  <Circle className="h-4 w-4" />
+                  <span
+                    className="h-2.5 w-2.5 rounded-full bg-[#e51937] ring-2 ring-[#e51937]/30"
+                    aria-hidden="true"
+                  />
                 )}
+                <span>{recording ? 'Stop' : 'Record'}</span>
               </button>
             )}
             <button
               type="button"
               onClick={onEndCall}
-              aria-label="Hang up call"
-              title="Hang up"
-              className="inline-flex h-9 items-center justify-center rounded-full bg-[#e51937] px-5 text-white transition-colors hover:bg-[#cc1530]"
+              aria-label="End call"
+              title="End call"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#e51937] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#cc1530]"
             >
-              <PhoneOff className="h-4 w-4" />
+              <Phone className="h-4 w-4 rotate-[135deg]" />
+              <span>End</span>
             </button>
           </>
         ) : (
