@@ -23,6 +23,10 @@ const modules = {
       'Receive Voice Calls',
       'Answer incoming WhatsApp voice calls on granted lines.',
     ],
+    recordings: [
+      'Listen to Call Recordings',
+      'Record, listen to and download recorded WhatsApp voice calls.',
+    ],
   },
   contacts: {
     view: [

@@ -96,6 +96,7 @@ const ACTION_ORDER = [
   'assign',
   'make',
   'receive',
+  'recordings',
   'submit',
   'configure',
   'manage',

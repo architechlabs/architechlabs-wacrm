@@ -1,12 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { CallLogEntry } from "./call-log-entry";
-import type { VoiceCall } from "@/types";
+const permission = vi.hoisted(() => ({ canListen: true }));
 
 vi.mock("next-intl", () => ({
   useTranslations: () => (key: string) => key,
 }));
+
+vi.mock("@/hooks/use-permission", () => ({
+  usePermission: () => permission.canListen,
+}));
+
+import { CallLogEntry } from "./call-log-entry";
+import type { VoiceCall } from "@/types";
 
 function voiceCall(overrides: Partial<VoiceCall> = {}): VoiceCall {
   return {
@@ -46,5 +52,34 @@ describe("call log entry alignment", () => {
     );
     expect(html).toContain("missed");
     expect(html).toContain("border-red-200");
+  });
+});
+
+describe("call log entry recording player", () => {
+  it("renders the audio player when the call has a recording", () => {
+    permission.canListen = true;
+    const html = renderToStaticMarkup(
+      <CallLogEntry
+        call={voiceCall({ recording_path: "account-a/call-1.webm" })}
+      />,
+    );
+    expect(html).toContain("<audio");
+    expect(html).toContain("/api/whatsapp/calls/call-1/recording");
+  });
+
+  it("hides the player without the calls.recordings permission", () => {
+    permission.canListen = false;
+    const html = renderToStaticMarkup(
+      <CallLogEntry
+        call={voiceCall({ recording_path: "account-a/call-1.webm" })}
+      />,
+    );
+    expect(html).not.toContain("<audio");
+  });
+
+  it("hides the player when the call has no recording", () => {
+    permission.canListen = true;
+    const html = renderToStaticMarkup(<CallLogEntry call={voiceCall()} />);
+    expect(html).not.toContain("<audio");
   });
 });

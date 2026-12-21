@@ -356,6 +356,12 @@ export interface VoiceCall {
   answered_at?: string | null;
   ended_at?: string | null;
   created_at: string;
+  recording_path?: string | null;
+  recording_mime?: string | null;
+  recording_size_bytes?: number | null;
+  recording_duration_seconds?: number | null;
+  recorded_by_user_id?: string | null;
+  recorded_at?: string | null;
 }
 
 export interface MessageReaction {

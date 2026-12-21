@@ -1,4 +1,4 @@
-import { pgTable, index, uniqueIndex, foreignKey, pgPolicy, check, uuid, text, timestamp, integer, boolean, jsonb, unique, vector, numeric, date, primaryKey, pgEnum } from "drizzle-orm/pg-core"
+import { pgTable, index, uniqueIndex, foreignKey, pgPolicy, check, uuid, text, timestamp, integer, bigint, boolean, jsonb, unique, vector, numeric, date, primaryKey, pgEnum } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
 import { authUsers as users } from "drizzle-orm/supabase"
 export { users as usersInAuth }
@@ -1183,6 +1183,12 @@ export const voice_calls = pgTable("voice_calls", {
 	ended_at: timestamp({ withTimezone: true, mode: 'string' }),
 	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	recording_path: text(),
+	recording_mime: text(),
+	recording_size_bytes: bigint({ mode: 'number' }),
+	recording_duration_seconds: integer(),
+	recorded_by_user_id: uuid(),
+	recorded_at: timestamp({ withTimezone: true, mode: 'string' }),
 }, (table) => [
 	index("idx_voice_calls_account_state").using("btree", table.account_id.asc().nullsLast().op("text_ops"), table.state.asc().nullsLast().op("uuid_ops")),
 	index("idx_voice_calls_conversation_created").using("btree", table.conversation_id.asc().nullsLast().op("uuid_ops"), table.created_at.desc().nullsFirst().op("uuid_ops")),

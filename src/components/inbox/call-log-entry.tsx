@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { PhoneIncoming, PhoneOutgoing, PhoneMissed } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { usePermission } from "@/hooks/use-permission";
 import type { VoiceCall } from "@/types";
 import {
   callLogState,
@@ -28,6 +29,8 @@ interface CallLogEntryProps {
  */
 export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
   const t = useTranslations("Inbox.callLog");
+  const canListenRecordings = usePermission("calls.recordings");
+  const hasRecording = canListenRecordings && Boolean(call.recording_path);
   // Ticking clock for the live elapsed readout. The lazy initializer is
   // the one place Date.now() is allowed during render; after that only
   // the interval callback writes it. Terminal calls never tick because
@@ -71,44 +74,56 @@ export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
     >
       <div
         className={cn(
-          "flex items-center gap-2.5 rounded-xl border bg-card/80 px-3 py-1.5 shadow-sm",
+          "flex flex-col gap-1.5 rounded-xl border bg-card/80 px-3 py-1.5 shadow-sm",
           isOutbound ? "rounded-br-md" : "rounded-bl-md",
           negative && "border-red-200 dark:border-red-900/50",
         )}
       >
-        <span
-          className={cn(
-            "flex h-7 w-7 items-center justify-center rounded-full",
-            negative
-              ? "bg-red-100 text-red-600 dark:bg-red-950/60 dark:text-red-400"
-              : "bg-emerald-100 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400",
-          )}
-        >
-          <Icon className="h-3.5 w-3.5" />
-        </span>
-        <div className="flex flex-col">
+        <div className="flex items-center gap-2.5">
           <span
             className={cn(
-              "text-xs font-medium",
-              negative && "text-red-600 dark:text-red-400",
+              "flex h-7 w-7 items-center justify-center rounded-full",
+              negative
+                ? "bg-red-100 text-red-600 dark:bg-red-950/60 dark:text-red-400"
+                : "bg-emerald-100 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400",
             )}
           >
-            {t(labelKey)}
+            <Icon className="h-3.5 w-3.5" />
           </span>
-          <span className="text-[10px] text-muted-foreground">
-            {[
-              liveElapsed !== null
-                ? formatCallDuration(liveElapsed)
-                : duration !== null
-                  ? formatCallDuration(duration)
-                  : null,
-              agentName ? t("byAgent", { name: agentName }) : null,
-              format(new Date(call.created_at), "HH:mm"),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
+          <div className="flex flex-col">
+            <span
+              className={cn(
+                "text-xs font-medium",
+                negative && "text-red-600 dark:text-red-400",
+              )}
+            >
+              {t(labelKey)}
+            </span>
+            <span className="text-[10px] text-muted-foreground">
+              {[
+                liveElapsed !== null
+                  ? formatCallDuration(liveElapsed)
+                  : duration !== null
+                    ? formatCallDuration(duration)
+                    : null,
+                agentName ? t("byAgent", { name: agentName }) : null,
+                format(new Date(call.created_at), "HH:mm"),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </div>
         </div>
+        {hasRecording && (
+          <audio
+            controls
+            preload="none"
+            src={`/api/whatsapp/calls/${call.id}/recording`}
+            aria-label={t("recording")}
+            title={t("recording")}
+            className="h-8 w-56 max-w-full"
+          />
+        )}
       </div>
     </div>
   );

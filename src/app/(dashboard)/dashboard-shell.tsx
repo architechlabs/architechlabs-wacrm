@@ -32,10 +32,13 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
     incomingCall,
     muted: callMuted,
     elapsedSeconds: callElapsedSeconds,
+    recording: callRecording,
     answerCall,
     declineCall,
     endCall,
     toggleMute,
+    startRecording,
+    stopRecording,
     dismissCall,
   } = useVoiceCallContext();
   const router = useRouter();
@@ -121,7 +124,9 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
             call={activeCall}
             muted={callMuted}
             elapsedSeconds={callElapsedSeconds}
+            recording={callRecording}
             onToggleMute={toggleMute}
+            onToggleRecording={callRecording ? stopRecording : startRecording}
             onEndCall={endCall}
             onDismiss={dismissCall}
           />
