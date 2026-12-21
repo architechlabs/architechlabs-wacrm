@@ -6,6 +6,7 @@ import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { useAuth } from '@/hooks/use-auth';
 import { useWhatsAppNumber } from '@/hooks/use-whatsapp-number';
 import { usePermission } from '@/hooks/use-permission';
+import { useVoiceCallContext } from '@/contexts/voice-call-context';
 import { formatCurrency } from '@/lib/currency';
 import { toast } from 'sonner';
 import type { Contact, Tag, ContactTag, ContactNote, CustomField, ContactCustomValue, Deal, MessageTemplate } from '@/types';
@@ -68,6 +69,8 @@ export function ContactDetailView({
   const { numbers: whatsappNumbers, selectedId: selectedWhatsappConfigId } = useWhatsAppNumber();
   const canEditContacts = usePermission('contacts.edit');
   const canSendMessages = usePermission('inbox.send');
+  const canMakeCalls = usePermission('calls.make');
+  const { activeCall, startCall } = useVoiceCallContext();
 
   const [contact, setContact] = useState<Contact | null>(null);
   const targetWhatsappConfigId =
@@ -88,6 +91,33 @@ export function ContactDetailView({
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [sendingTemplate, setSendingTemplate] = useState(false);
   const templateRequestIdRef = useRef<string | null>(null);
+  const [callStarting, setCallStarting] = useState(false);
+  const callInProgress = Boolean(
+    activeCall &&
+      activeCall.state !== 'ended' &&
+      activeCall.state !== 'rejected' &&
+      activeCall.state !== 'cancelled'
+  );
+
+  async function callContact() {
+    if (!contact || callStarting) return;
+    setCallStarting(true);
+    try {
+      // startCall runs before any await so prepare() creates the
+      // AudioContext inside the click gesture (Chrome autoplay policy).
+      await startCall({
+        conversationId: null,
+        phone: contact.phone,
+        name: contact.name ?? undefined,
+        contactId: contact.id,
+        whatsappConfigId: targetWhatsappConfigId ?? undefined,
+        contactName: contact.name || contact.phone,
+        toNumber: contact.phone,
+      });
+    } finally {
+      setCallStarting(false);
+    }
+  }
 
   // Details tab
   const [editName, setEditName] = useState('');
@@ -465,7 +495,7 @@ export function ContactDetailView({
                   </div>
                 </div>
               </div>
-              <div className="mt-3">
+              <div className="mt-3 flex gap-2">
                 <Button
                   size="sm"
                   onClick={() => setTemplatePickerOpen(true)}
@@ -479,6 +509,20 @@ export function ContactDetailView({
                     <LayoutTemplate className="size-4" />
                   )}
                   {t('sendTemplateBtn')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void callContact()}
+                  disabled={callStarting || callInProgress || !canMakeCalls}
+                  title={canMakeCalls ? undefined : 'You do not have permission to make calls'}
+                >
+                  {callStarting ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Phone className="size-4" />
+                  )}
+                  {t('callBtn')}
                 </Button>
               </div>
             </SheetHeader>

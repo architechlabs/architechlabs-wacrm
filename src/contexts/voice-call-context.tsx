@@ -35,6 +35,7 @@ interface VoiceCallContextValue {
     conversationId?: string | null;
     phone?: string;
     name?: string;
+    contactId?: string;
     whatsappConfigId?: string | null;
     contactName: string;
     toNumber: string;

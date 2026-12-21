@@ -217,6 +217,7 @@ export function NewConversationDialog({
 
     let contactPhone: string;
     let contactName: string | undefined;
+    let contactId: string | undefined;
     if (resolvedTarget.contactId) {
       const contact = contacts.find(
         (item) => item.id === resolvedTarget.contactId
@@ -227,6 +228,7 @@ export function NewConversationDialog({
       }
       contactPhone = contact.phone;
       contactName = contact.name || undefined;
+      contactId = contact.id;
     } else if (resolvedTarget.phone) {
       contactPhone = resolvedTarget.phone;
       contactName = resolvedTarget.name;
@@ -242,6 +244,7 @@ export function NewConversationDialog({
         conversationId: null,
         phone: contactPhone,
         name: contactName,
+        contactId,
         whatsappConfigId: whatsappConfigId ?? undefined,
         contactName: contactName?.trim() || contactPhone,
         toNumber: contactPhone,
