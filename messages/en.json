@@ -446,7 +446,8 @@
       "invalidPhone": "Enter a valid WhatsApp number with country code.",
       "targetMissing": "Choose the customer again before sending.",
       "networkError": "The server could not be reached. Retry to safely resume this send.",
-      "sendFailed": "The template could not be sent."
+      "sendFailed": "The template could not be sent.",
+      "call": "Call"
     },
     "sidebar": {
       "contactInfo": "Contact info",
