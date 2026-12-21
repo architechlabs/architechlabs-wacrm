@@ -16,6 +16,8 @@ import {
   SimsonApiError,
 } from '@/lib/simson/client';
 import { createAgentCallWsToken } from '@/lib/simson/webhook-signature';
+import { SendMessageError } from '@/lib/whatsapp/send-message';
+import { resolveCallConversation } from '@/lib/whatsapp/resolve-call-conversation';
 
 export async function POST(request: Request) {
   try {
@@ -29,15 +31,78 @@ export async function POST(request: Request) {
 
     const body = (await request.json()) as {
       conversation_id?: string;
+      phone?: string;
+      name?: string;
+      contact_id?: string;
       whatsapp_config_id?: string;
     };
 
-    const conversationId = body.conversation_id?.trim();
+    let conversationId = body.conversation_id?.trim();
+    let directConfigId: string | null = null;
+
     if (!conversationId) {
-      return NextResponse.json(
-        { error: 'conversation_id is required' },
-        { status: 400 }
-      );
+      // Direct-number call (New Message dialog): resolve or create the
+      // contact + conversation for the typed phone / chosen contact.
+      if (!body.phone?.trim() && !body.contact_id?.trim()) {
+        return NextResponse.json(
+          { error: 'conversation_id or phone is required' },
+          { status: 400 }
+        );
+      }
+
+      const requestedLine = body.whatsapp_config_id?.trim();
+      let requestedLineId: string | null = null;
+      if (requestedLine) {
+        const { data: line } = await supabase
+          .from('whatsapp_config')
+          .select('id')
+          .eq('id', requestedLine)
+          .eq('account_id', accountId)
+          .maybeSingle();
+        if (!line) {
+          return NextResponse.json(
+            { error: 'Unknown whatsapp_config_id' },
+            { status: 400 }
+          );
+        }
+        requestedLineId = line.id as string;
+      } else {
+        const { data: defaultLine } = await supabase
+          .from('whatsapp_config')
+          .select('id')
+          .eq('account_id', accountId)
+          .eq('is_default', true)
+          .maybeSingle();
+        requestedLineId = (defaultLine?.id as string | undefined) ?? null;
+      }
+      if (!requestedLineId) {
+        return NextResponse.json(
+          { error: 'No WhatsApp line selected for this call' },
+          { status: 400 }
+        );
+      }
+      await requireLine(ctx, requestedLineId);
+
+      try {
+        const target = await resolveCallConversation(supabase, {
+          accountId,
+          userId,
+          phone: body.phone,
+          name: body.name,
+          contactId: body.contact_id,
+          requestedConfigId: requestedLineId,
+        });
+        conversationId = target.conversationId;
+        directConfigId = target.configId;
+      } catch (err) {
+        if (err instanceof SendMessageError) {
+          return NextResponse.json(
+            { error: err.message },
+            { status: err.status }
+          );
+        }
+        throw err;
+      }
     }
 
     // Overlap only the read-only app inventory with RLS checks. Never cache
@@ -80,7 +145,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const configId = body.whatsapp_config_id || conversation.whatsapp_config_id;
+    const configId =
+      directConfigId || body.whatsapp_config_id || conversation.whatsapp_config_id;
     if (!configId) {
       return NextResponse.json(
         { error: 'No WhatsApp line selected for this conversation' },
@@ -89,6 +155,7 @@ export async function POST(request: Request) {
     }
 
     if (
+      !directConfigId &&
       conversation.whatsapp_config_id &&
       configId !== conversation.whatsapp_config_id
     ) {

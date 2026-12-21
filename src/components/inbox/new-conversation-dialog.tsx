@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Loader2, Search, Send, UserRoundPlus, Zap } from 'lucide-react';
+import { Check, Loader2, Phone, Search, Send, UserRoundPlus, Zap } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
@@ -22,6 +22,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { createClient } from '@/lib/supabase/client';
 import { useWhatsAppNumber } from '@/hooks/use-whatsapp-number';
+import { usePermission } from '@/hooks/use-permission';
+import { useVoiceCallContext } from '@/contexts/voice-call-context';
 import { cn } from '@/lib/utils';
 import {
   isPhonePlaceholderName,
@@ -55,6 +57,8 @@ export function NewConversationDialog({
 }: NewConversationDialogProps) {
   const t = useTranslations('Inbox.newConversation');
   const { selectedId: whatsappConfigId, numbers } = useWhatsAppNumber();
+  const canMakeCalls = usePermission('calls.make');
+  const { activeCall, startCall } = useVoiceCallContext();
   // Initiation sends on the currently selected line (falling back to the
   // account's default line if none is selected) — filter templates to that
   // line's WABA so the picker only offers templates it can actually send.
@@ -83,6 +87,7 @@ export function NewConversationDialog({
   const [directSendTemplateName, setDirectSendTemplateName] = useState('');
   const [directSendError, setDirectSendError] = useState<string | null>(null);
   const [directSendSubmitting, setDirectSendSubmitting] = useState(false);
+  const [callStarting, setCallStarting] = useState(false);
   const clientRequestIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -138,6 +143,12 @@ export function NewConversationDialog({
   const validNewTarget = isValidE164(normalizedPhone);
   const canContinue =
     mode === 'existing' ? selectedContactId !== null : validNewTarget;
+  const callInProgress = Boolean(
+    activeCall &&
+      activeCall.state !== 'ended' &&
+      activeCall.state !== 'rejected' &&
+      activeCall.state !== 'cancelled'
+  );
 
   function reset() {
     setMode('existing');
@@ -197,6 +208,51 @@ export function NewConversationDialog({
     clientRequestIdRef.current = crypto.randomUUID();
     onOpenChange(false);
     setDirectSendOpen(true);
+  }
+
+  async function callNow() {
+    if (callStarting) return;
+    const resolvedTarget = resolveSelectedTarget();
+    if (!resolvedTarget) return;
+
+    let contactPhone: string;
+    let contactName: string | undefined;
+    if (resolvedTarget.contactId) {
+      const contact = contacts.find(
+        (item) => item.id === resolvedTarget.contactId
+      );
+      if (!contact) {
+        setTargetError(t('selectContactError'));
+        return;
+      }
+      contactPhone = contact.phone;
+      contactName = contact.name || undefined;
+    } else if (resolvedTarget.phone) {
+      contactPhone = resolvedTarget.phone;
+      contactName = resolvedTarget.name;
+    } else {
+      return;
+    }
+
+    setCallStarting(true);
+    try {
+      // startCall runs before any await so prepare() creates the
+      // AudioContext inside the click gesture (Chrome autoplay policy).
+      const started = startCall({
+        conversationId: null,
+        phone: contactPhone,
+        name: contactName,
+        whatsappConfigId: whatsappConfigId ?? undefined,
+        contactName: contactName?.trim() || contactPhone,
+        toNumber: contactPhone,
+      });
+      const conversationId = await started;
+      if (!conversationId) return;
+      handleOpenChange(false);
+      await onConversationReady(conversationId);
+    } finally {
+      setCallStarting(false);
+    }
   }
 
   async function sendDirectUtility() {
@@ -459,6 +515,20 @@ export function NewConversationDialog({
             <Button variant="outline" onClick={() => handleOpenChange(false)}>
               {t('cancel')}
             </Button>
+            {canMakeCalls && (
+              <Button
+                variant="secondary"
+                disabled={!canContinue || callStarting || callInProgress}
+                onClick={() => void callNow()}
+              >
+                {callStarting ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Phone className="mr-1.5 h-4 w-4" />
+                )}
+                {t('call')}
+              </Button>
+            )}
             <Button
               variant="secondary"
               disabled={!canContinue}

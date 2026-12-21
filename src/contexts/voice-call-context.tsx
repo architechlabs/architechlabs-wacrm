@@ -32,11 +32,13 @@ interface VoiceCallContextValue {
   muted: boolean;
   elapsedSeconds: number;
   startCall: (params: {
-    conversationId: string;
+    conversationId?: string | null;
+    phone?: string;
+    name?: string;
     whatsappConfigId?: string | null;
     contactName: string;
     toNumber: string;
-  }) => Promise<void>;
+  }) => Promise<string | null>;
   answerCall: (incoming: IncomingVoiceCall) => Promise<void>;
   declineCall: (incoming: IncomingVoiceCall) => Promise<void>;
   endCall: () => Promise<void>;

@@ -380,14 +380,16 @@ export function useVoiceCall() {
 
   const startCall = useCallback(
     async (params: {
-      conversationId: string;
+      conversationId?: string | null;
+      phone?: string;
+      name?: string;
       whatsappConfigId?: string | null;
       contactName: string;
       toNumber: string;
-    }) => {
+    }): Promise<string | null> => {
       const s = await prepare({
         runId: '',
-        conversationId: params.conversationId,
+        conversationId: params.conversationId ?? null,
         contactName: params.contactName,
         toNumber: params.toNumber,
         direction: 'outbound',
@@ -396,7 +398,7 @@ export function useVoiceCall() {
         startedAt: Date.now(),
         answeredAt: null,
       });
-      if (!s || live.current !== s) return;
+      if (!s || live.current !== s) return null;
       setActiveCall((prev) =>
         prev && live.current === s ? { ...prev, state: 'queued' } : prev
       );
@@ -405,15 +407,19 @@ export function useVoiceCall() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            conversation_id: params.conversationId,
+            conversation_id: params.conversationId ?? undefined,
+            phone: params.phone,
+            name: params.name,
             whatsapp_config_id: params.whatsappConfigId ?? undefined,
           }),
         });
         const d = await res.json();
         s.id = d.call?.id || '';
+        const resolvedConversationId: string | null =
+          d.call?.conversation_id ?? null;
         if (live.current !== s) {
           if (s.id) void cancelRun(s.id);
-          return;
+          return null;
         }
         if (
           !res.ok ||
@@ -426,7 +432,7 @@ export function useVoiceCall() {
           toast.error(
             d.error || d.call?.failure_code || 'Could not start the call.'
           );
-          return;
+          return null;
         }
         applyOutboundState(
           s.id,
@@ -550,11 +556,13 @@ export function useVoiceCall() {
           }
         };
         s.timer = setTimeout(poll, 300);
+        return resolvedConversationId;
       } catch {
         if (live.current === s) {
           finish(s, true);
           toast.error('Could not start the call.');
         }
+        return null;
       }
     },
     [prepare, finish, play, applyOutboundState]
