@@ -244,6 +244,21 @@ describe('syncWabaNumbers', () => {
     delete process.env.META_SYSTEM_USER_TOKEN
   })
 
+  it('never syncs a WABA after its account changes', async () => {
+    const db = makeDb({configByWaba: [SIBLING]})
+    const result = await syncWabaNumbers(db.client, 'waba-cfg', 'another')
+    expect(result.status).toBe('error')
+    expect(h.listWabaPhoneNumbers).not.toHaveBeenCalled()
+  })
+
+  it('uses the working sibling grant after the default grant expires', async () => {
+    const db = makeDb({configByWaba: [SIBLING, {...SIBLING, id:'second', access_token:'enc:tok-2'}]})
+    h.listWabaPhoneNumbers.mockRejectedValueOnce({code:190})
+    const result = await syncWabaNumbers(db.client, 'waba-cfg')
+    expect(result.status).toBe('synced')
+    expect(h.registerPhoneNumber).toHaveBeenCalledWith(expect.objectContaining({accessToken:'tok-2'}))
+  })
+
   it('returns unknown_waba when no config row or onboarding request claims the WABA', async () => {
     const db = makeDb({})
     const result = await syncWabaNumbers(db.client, 'waba-unknown')

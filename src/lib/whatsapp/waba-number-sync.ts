@@ -54,6 +54,7 @@ export interface WabaSyncResult {
   }>
   /** Existing rows whose Meta metadata drifted and was refreshed. */
   refreshed: number
+  failed?: number
   error?: string
 }
 
@@ -127,6 +128,10 @@ interface ConfigSibling {
   is_default: boolean | null
 }
 
+function decryptSafely(value: string) {
+  try { return decrypt(value) } catch { return undefined }
+}
+
 async function resolveFromConfigRows(
   db: SupabaseClient,
   wabaId: string,
@@ -167,9 +172,10 @@ async function resolveFromConfigRows(
     siblings[0]
 
   const tokens: string[] = []
-  for (const row of siblings) {
+  for (const row of [donor, ...siblings.filter(row => row !== donor)]) {
     try {
-      const token = decrypt(row.access_token)
+      const token = decrypt(row.access_token).trim()
+      if (!token) continue
       if (!tokens.includes(token)) tokens.push(token)
     } catch {
       // Undecryptable row (key rotation) — skip it; other siblings may work.
@@ -293,6 +299,7 @@ async function resolveFromOnboardingRequest(
 export async function syncWabaNumbers(
   db: SupabaseClient,
   wabaId: string,
+  expectedAccount?: string,
 ): Promise<WabaSyncResult> {
   try {
     const fromConfig = await resolveFromConfigRows(db, wabaId)
@@ -301,6 +308,9 @@ export async function syncWabaNumbers(
     }
 
     let ctx = fromConfig.kind === 'context' ? fromConfig.ctx : null
+    if (expectedAccount && ctx?.accountId !== expectedAccount) {
+      return { status: 'error', provisioned: [], refreshed: 0, error: 'Account ownership changed. Reload settings.' }
+    }
     if (!ctx) {
       const fromRequest = await resolveFromOnboardingRequest(db, wabaId)
       if (fromRequest.kind === 'error') {
@@ -337,18 +347,24 @@ export async function syncWabaNumbers(
     let lastError: unknown = null
     for (const token of ctx.tokens) {
       try {
-        phones = await listWabaPhoneNumbers({ wabaId, accessToken: token })
+        const discovered = await listWabaPhoneNumbers({ wabaId, accessToken: token })
+        // Registration, storage and voice sync must use the grant that succeeded.
+        ctx = { ...ctx, tokens: [token], accessTokenCiphertext:
+          token === decryptSafely(ctx.accessTokenCiphertext) ? ctx.accessTokenCiphertext : encrypt(token) }
         verifiedToken = token
+        phones = discovered
         break
       } catch (err) {
         lastError = err
       }
     }
     if (!phones) {
-      const message =
-        lastError instanceof Error ? lastError.message : String(lastError)
-      console.warn(`[waba-sync] could not list phones for WABA ${wabaId}:`, message)
-      return { status: 'error', provisioned: [], refreshed: 0, error: message }
+      const code = Number((lastError as {code?: number} | null)?.code)
+      const error = code === 190 ? 'Meta login expired. Reconnect WhatsApp.'
+        : [10, 200, 100].includes(code) ? 'Check the business account ID and WhatsApp management access in Meta.'
+        : [4, 17, 32, 613].includes(code) ? 'Meta rate limit. Retry later.'
+        : 'Meta number lookup did not finish. Retry sync.'
+      return { status: 'error', provisioned: [], refreshed: 0, error: error + (Number.isInteger(code) && code > 0 ? ' (Meta ' + code + ')' : '') }
     }
 
     const result: WabaSyncResult = {
@@ -359,7 +375,10 @@ export async function syncWabaNumbers(
 
     for (const phone of phones) {
       if (!phone.id) continue
-      const outcome = await reconcilePhoneNumber(db, ctx, wabaId, phone)
+      let outcome: ReconcileOutcome
+      try { outcome = await reconcilePhoneNumber(db, ctx, wabaId, phone) }
+      catch { outcome = 'failed' }
+      if (outcome === 'failed') result.failed = (result.failed ?? 0) + 1
       if (process.env.SIMSON_LINE_SYNC === 'yes' && outcome !== 'failed') {
         const status = ctx.systemToken ? 'customer_grant_required'
           : await syncCrmVoice(db, ctx.accountId, wabaId, phone.id, verifiedToken)
@@ -376,8 +395,8 @@ export async function syncWabaNumbers(
     }
 
     return result
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
+  } catch {
+    const message = 'Account sync interrupted. Retry sync.'
     console.error('[waba-sync] unexpected failure:', message)
     return { status: 'error', provisioned: [], refreshed: 0, error: message }
   }
@@ -412,7 +431,7 @@ async function reconcilePhoneNumber(
       console.error(
         `[waba-sync] phone ${phone.id} already belongs to another account — skipped`,
       )
-      return 'skipped'
+      return 'failed'
     }
     return refreshExistingRow(db, existing, phone)
   }

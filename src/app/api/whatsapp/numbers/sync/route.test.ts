@@ -89,12 +89,23 @@ describe('POST /api/whatsapp/numbers/sync', () => {
 
     expect(response.status).toBe(200);
     expect(h.syncWabaNumbers).toHaveBeenCalledTimes(2);
-    expect(h.syncWabaNumbers).toHaveBeenCalledWith(expect.anything(), 'waba-1');
-    expect(h.syncWabaNumbers).toHaveBeenCalledWith(expect.anything(), 'waba-2');
+    expect(h.syncWabaNumbers).toHaveBeenCalledWith(expect.anything(), 'waba-1', 'acct-1');
+    expect(h.syncWabaNumbers).toHaveBeenCalledWith(expect.anything(), 'waba-2', 'acct-1');
     expect(body.results).toEqual([
       expect.objectContaining({ waba_id: 'waba-1', status: 'synced' }),
       expect.objectContaining({ waba_id: 'waba-2', status: 'unknown_waba' }),
     ]);
+  });
+
+  it('isolates a failed business and does not return upstream exception details', async () => {
+    h.wabaRows = [{waba_id:'waba-1'}, {waba_id:'waba-2'}];
+    h.syncWabaNumbers.mockRejectedValueOnce(new Error('private diagnostic'));
+    const body = await readJson(await POST());
+    expect(body.results).toEqual([
+      expect.objectContaining({status:'error'}),
+      expect.objectContaining({status:'synced'}),
+    ]);
+    expect(JSON.stringify(body)).not.toContain('private diagnostic');
   });
 
   it('returns 500 when the config lookup fails', async () => {

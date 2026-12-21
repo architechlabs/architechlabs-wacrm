@@ -63,11 +63,20 @@ export async function POST() {
 
     const results = [];
     for (const wabaId of wabaIds) {
-      const result = await syncWabaNumbers(admin(), wabaId);
-      results.push({ waba_id: wabaId, ...result });
+      try {
+        const result = await syncWabaNumbers(admin(), wabaId, accountId);
+        const detail = result.error || '';
+        const error = detail.startsWith('no decryptable') ? 'Reconnect WhatsApp to renew account access.'
+          : detail.startsWith('config lookup') ? 'Could not read saved numbers. Retry later.'
+          : detail.includes('linked to') ? 'This business is linked to multiple CRM accounts. Contact support.'
+          : detail;
+        results.push({ waba_id: wabaId, ...result, error: error || undefined });
+      } catch {
+        results.push({ waba_id: wabaId, status: 'error', error: 'Account sync interrupted. Retry later.', provisioned: [], refreshed: 0 });
+      }
     }
 
-    return NextResponse.json({ success: true, results });
+    return NextResponse.json({ success: true, voiceEnabled: process.env.SIMSON_LINE_SYNC === 'yes', results });
   } catch (error) {
     if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
       return toErrorResponse(error);

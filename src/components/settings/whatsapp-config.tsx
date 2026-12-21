@@ -119,6 +119,7 @@ export function WhatsAppConfig() {
   const [numbers, setNumbers] = useState<SavedWhatsAppConfig[]>([]);
   const [onBizApp, setOnBizApp] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [syncReport, setSyncReport] = useState<{account: string; lines: string[]} | null>(null);
   const [syncingNumbers, setSyncingNumbers] = useState(false);
   const sessionInfoRef = useRef<{ waba_id?: string; phone_number_id?: string } | null>(null);
   const [phoneNumberId, setPhoneNumberId] = useState('');
@@ -579,8 +580,12 @@ export function WhatsAppConfig() {
         toast.error(data.error || 'Sync failed');
         return;
       }
-      const voice = (data.results ?? []).flatMap((r: { voice?: {number: string; status: string}[] }) => r.voice ?? []);
       const tips: Record<string,string> = {
+        activation_pending: 'Calling activation pending. Retry sync shortly.',
+        pool_exhausted: 'No free voice connection. Ask the operator for capacity.',
+        review_meta_settings: 'Check calling and SIP settings in WhatsApp Manager.',
+        check_line: 'Check the connected phone number and business ID.',
+        retry_sync: 'Calling setup did not finish. Retry later.',
         configured: 'Calling routes linked',
         needs_meta_calling: 'Enable calling and SIP in Meta',
         needs_gateway: 'Approve a matching gateway in Simson',
@@ -593,25 +598,28 @@ export function WhatsAppConfig() {
         customer_grant_required: 'Reconnect with a customer WhatsApp grant',
         check_policy: 'Review calling permissions for this line',
       };
-      if (voice.length) toast.info('Voice setup', {duration: 10000, description:
-        voice.map((line: {number:string; status:string}) => line.number + ' - ' + (tips[line.status] || 'Check this line and sync again')).join(' | ')});
-      const provisioned = (data.results ?? []).reduce(
-        (sum: number, r: { provisioned?: unknown[] }) =>
-          sum + (r.provisioned?.length ?? 0),
-        0,
-      );
-      const failed = (data.results ?? []).filter(
-        (r: { status?: string }) => r.status === 'error',
-      ).length;
-      if (provisioned > 0) {
-        toast.success(
-          `${provisioned} new number${provisioned === 1 ? '' : 's'} detected and connected`,
-        );
-      } else if (failed > 0) {
-        toast.error('Sync finished but Meta could not be reached for some accounts');
-      } else {
-        toast.success('All numbers are already up to date');
+      const lines: string[] = [];
+      let review = 0;
+      for (const result of data.results ?? []) {
+        const prefix = 'Business ' + result.waba_id + ' · ';
+        if (result.status !== 'synced') {
+          review++;
+          lines.push(prefix + (result.error || 'Check the saved business account and reconnect.'));
+          continue;
+        }
+        lines.push(prefix + result.provisioned.length + ' added, ' + result.refreshed + ' updated' +
+          (result.failed ? ', ' + result.failed + ' could not be saved. Check account ownership.' : ''));
+        if (result.failed) review++;
+        for (const line of result.voice ?? []) {
+          if (line.status !== 'configured') review++;
+          lines.push(line.number + ' · ' + (tips[line.status] || 'Calling setup needs attention. Retry sync.'));
+        }
       }
+      if (!lines.length) lines.push('No WhatsApp business accounts linked. Connect a number first.');
+      else if (!data.voiceEnabled) lines.push('Calling sync is disabled on the CRM server.');
+      setSyncReport({account: accountId, lines});
+      if (review || !data.voiceEnabled) toast.info('Check the number sync report below');
+      else toast.success('Number sync complete');
       await fetchConfig(accountId);
     } catch {
       toast.error('Sync failed. Check your connection and try again.');
@@ -723,6 +731,16 @@ export function WhatsAppConfig() {
               {connecting ? t('connecting') : t('connectWhatsapp')}
             </Button>
           </div>
+          {syncReport && syncReport.account === accountId && canManageWhatsapp && (
+            <section role="status" className="mt-3 rounded-lg border p-4 text-sm">
+              <div className="flex items-center justify-between">
+                <strong>Number sync report</strong>
+                <Button size="sm" variant="ghost" onClick={() => setSyncReport(null)}>Dismiss</Button>
+              </div>
+              <ul className="divide-y">{syncReport.lines.map((line,i) =>
+                <li className="py-2 break-words" key={i}>{line}</li>)}</ul>
+            </section>
+          )}
         </CardContent>
       </Card>
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">

@@ -1161,15 +1161,38 @@ async function fetchWabaPhones(
   accessToken: string,
   fields: string,
 ): Promise<WabaPhoneNumber[]> {
-  const url = `${graphApiBase()}/${wabaId}/phone_numbers?fields=${fields}`
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  })
-  if (!response.ok) {
-    await throwMetaError(response, `Meta API error: ${response.status}`)
+  if (!/^[0-9]+$/.test(wabaId)) throw new MetaApiError('Invalid WhatsApp account ID', 100)
+  const phones = new Map<string, WabaPhoneNumber>()
+  const seen = new Set<string>()
+  let cursor = ''
+  for (let page = 0; page < 30; page++) {
+    const url = new URL(graphApiBase() + '/' + wabaId + '/phone_numbers')
+    url.searchParams.set('fields', fields)
+    url.searchParams.set('limit', '100')
+    if (cursor) url.searchParams.set('after', cursor)
+    // Never forward an access token to a URL from the response.
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetch(url.toString(), {
+        headers: { Authorization: 'Bearer ' + accessToken },
+        signal: AbortSignal.timeout(10000), redirect: 'error', cache: 'no-store',
+      })
+      if (!attempt && response.status >= 500) {
+        await response.body?.cancel()
+        await new Promise(resolve => setTimeout(resolve, 300))
+        continue
+      }
+      if (!response.ok) await throwMetaError(response, 'Meta number lookup failed')
+      const data = await response.json() as {data?: WabaPhoneNumber[]; paging?: {next?: string; cursors?: {after?: string}}}
+      if (!Array.isArray(data.data)) throw new Error('Incomplete Meta response')
+      for (const phone of data.data) if (phone.id) phones.set(phone.id, phone)
+      if (!data.paging?.next) return Array.from(phones.values())
+      cursor = data.paging.cursors?.after || ''
+      if (!cursor || seen.has(cursor)) throw new Error('Incomplete Meta pagination')
+      seen.add(cursor)
+      break
+    }
   }
-  const data = (await response.json()) as { data?: WabaPhoneNumber[] }
-  return data.data ?? []
+  throw new Error('Too many Meta pages')
 }
 
 /** Phone numbers on a WABA. Retries without coexistence fields on older Graph versions. */
@@ -1184,7 +1207,8 @@ export async function listWabaPhoneNumbers(args: {
       accessToken,
       'id,display_phone_number,verified_name,is_on_biz_app',
     )
-  } catch {
+  } catch (err) {
+    if (!(err instanceof MetaApiError && err.code === 100)) throw err
     return fetchWabaPhones(
       wabaId,
       accessToken,

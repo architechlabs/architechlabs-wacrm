@@ -267,3 +267,19 @@ describe("sendInteractiveList — validation", () => {
     });
   });
 });
+
+describe('number discovery pages', () => {
+  it('follows only Meta cursors on the original Graph endpoint', async () => {
+    const { listWabaPhoneNumbers } = await import('./meta-api')
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({data:[{id:'1'}],paging:{next:'https://untrusted.invalid/',cursors:{after:'abc'}}}))
+      .mockResolvedValueOnce(Response.json({data:[{id:'1'},{id:'2'}]}))
+    vi.stubGlobal('fetch', request)
+    try {
+      const lines = await listWabaPhoneNumbers({wabaId:'1234',accessToken:'fixture'})
+      expect(lines.map(x=>x.id)).toEqual(['1','2'])
+      expect(new URL(request.mock.calls[1][0]).hostname).toBe('graph.facebook.com')
+      expect(new URL(request.mock.calls[1][0]).searchParams.get('after')).toBe('abc')
+    } finally { vi.unstubAllGlobals() }
+  })
+})
