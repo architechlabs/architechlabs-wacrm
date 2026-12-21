@@ -81,8 +81,6 @@ export async function POST() {
     if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
       return toErrorResponse(error);
     }
-    const message = error instanceof Error ? error.message : 'Sync failed';
-    console.error('[whatsapp/numbers/sync]', message);
-    return NextResponse.json({ error: message }, { status: 400 });
+    return NextResponse.json({ error: 'Number sync unavailable. Retry later.' }, { status: 503 });
   }
 }
