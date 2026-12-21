@@ -79,7 +79,7 @@ beforeEach(() => {
 });
 
 describe('resolveCallConversation', () => {
-  it('returns the existing conversation and its own line even when another line was requested', async () => {
+  it('keeps the existing conversation but calls on the requested line', async () => {
     const db = makeDb({
       contactCandidates: [{ id: 'ct-1', phone: '+919876543210', name: 'Ada' }],
       conversation: { id: 'conv-old', whatsapp_config_id: 'line-other' },
@@ -95,7 +95,7 @@ describe('resolveCallConversation', () => {
     expect(target).toEqual({
       conversationId: 'conv-old',
       contactId: 'ct-1',
-      configId: 'line-other',
+      configId: REQUESTED_LINE,
     });
     expect(mocks.resolve).not.toHaveBeenCalled();
   });
@@ -156,7 +156,7 @@ describe('resolveCallConversation', () => {
     });
   });
 
-  it('resolves a contact by id and calls the conversation line when present', async () => {
+  it('resolves a contact by id and calls on the requested line', async () => {
     const db = makeDb({
       contactById: { id: 'ct-9', phone: '+919999999999', name: 'Vik' },
       conversation: { id: 'conv-9', whatsapp_config_id: null },

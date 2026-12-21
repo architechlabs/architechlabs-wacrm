@@ -1,13 +1,18 @@
 // ============================================================
 // Resolve (or create) the conversation a direct voice call needs.
 //
-// Calling a typed number from the New Message dialog has no
-// `conversation_id` yet — this helper finds the contact (by id or by
-// phone dedupe) and its conversation, creating both on the selected
-// line when the number is new. Same conventions as every other
-// write path: one conversation per (account, contact), contact phone
-// dedupe via `findExistingContact`, and `resolveConversationByPhone`
-// for the create side.
+// Calling a typed number from the New Message dialog or a contact
+// from the Contacts panel has no `conversation_id` yet — this helper
+// finds the contact (by id or by phone dedupe) and its conversation,
+// creating both on the selected line when the number is new. Same
+// conventions as every other write path: one conversation per
+// (account, contact), contact phone dedupe via `findExistingContact`,
+// and `resolveConversationByPhone` for the create side.
+//
+// The call itself always goes out on the SELECTED line: the
+// conversation's original line may be an old default that cannot
+// place calls (e.g. not an approved Simson sender), and the user
+// expects the line they have picked in the header to be used.
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -23,14 +28,14 @@ export interface ResolveCallConversationParams {
   phone?: string;
   name?: string;
   contactId?: string;
-  /** Account-owned line to create the conversation on (requested or default). */
+  /** Account-owned line the call runs on (the selected line or the default). */
   requestedConfigId: string;
 }
 
 export interface ResolvedCallConversation {
   conversationId: string;
   contactId: string;
-  /** Line the call must run on — the conversation's own line when it has one. */
+  /** Line the call runs on — always the requested (selected) line. */
   configId: string;
 }
 
@@ -75,22 +80,23 @@ export async function resolveCallConversation(
     }
   }
 
-  // An existing conversation (on any line) wins — the call must run on
-  // the line that owns the thread.
+  // An existing conversation (on any line) links the call entry to the
+  // contact's thread — but the call goes out on the selected line, not
+  // the conversation's original one (which may be a stale default that
+  // cannot place calls).
   if (contact) {
     const { data: conversation } = await db
       .from('conversations')
-      .select('id, whatsapp_config_id')
+      .select('id')
       .eq('account_id', params.accountId)
       .eq('contact_id', contact.id)
       .limit(1)
       .maybeSingle();
     if (conversation) {
-      const row = conversation as { id: string; whatsapp_config_id: string | null };
       return {
-        conversationId: row.id,
+        conversationId: (conversation as { id: string }).id,
         contactId: contact.id,
-        configId: row.whatsapp_config_id || params.requestedConfigId,
+        configId: params.requestedConfigId,
       };
     }
   }
