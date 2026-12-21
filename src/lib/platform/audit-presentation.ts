@@ -872,6 +872,12 @@ export function describeAuditEvent(
     case 'platform.admin_status': {
       const target = targetDisplay(row, 'an Admin');
       const status = asText(details.status);
+      if (status === 'member') {
+        headline = `converted Admin ${target} to a User`;
+        tone = 'warning';
+        changes.push({ kind: 'changed', text: 'Role: Admin → User' });
+        break;
+      }
       if (status === 'deactivated') {
         headline = `deactivated Admin ${target}`;
         tone = 'warning';

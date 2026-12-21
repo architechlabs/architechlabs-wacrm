@@ -1030,13 +1030,63 @@ describe('platform workspace access and bootstrap invitations', () => {
           [ALPHA, ADMIN_USER]
         );
         await db.query(
-          `SELECT public.platform_manage('admin_status', $1, $2, '{"status":"deactivated"}'::jsonb)`,
+          `SELECT public.platform_manage('admin_status', $1, $2, '{"status":"member"}'::jsonb)`,
           [ALPHA, ADMIN_USER]
         );
       });
       expect(
         (await latestDetails('platform.admin_status'))?.details
-      ).toMatchObject({ status: 'deactivated' });
+      ).toMatchObject({ status: 'member' });
+      // Deactivating an Admin converts them to a regular User: member
+      // membership with the organization's baseline "User" role, active.
+      const demoted = (
+        await db.query<{
+          membership_role: string;
+          status: string;
+          role_id: string | null;
+        }>(
+          `SELECT membership_role, status, role_id FROM public.account_members
+           WHERE account_id = $1 AND user_id = $2`,
+          [ALPHA, ADMIN_USER]
+        )
+      ).rows[0];
+      const userRole = (
+        await db.query<{ id: string }>(
+          `SELECT id FROM public.organization_roles
+           WHERE account_id = $1 AND lower(name) = 'user'`,
+          [ALPHA]
+        )
+      ).rows[0];
+      expect(userRole?.id).toBeTruthy();
+      expect(demoted).toEqual({
+        membership_role: 'member',
+        status: 'active',
+        role_id: userRole.id,
+      });
+
+      // The last active Admin still cannot be converted away.
+      const SOLO_ORG = 'bbbb0000-0000-4000-8000-0000000000c1';
+      const SOLO_ADMIN = 'cccc0000-0000-4000-8000-000000000008';
+      await db.query(
+        `INSERT INTO auth.users(id, email, email_confirmed_at) VALUES ($1, 'solo@alpha.test', now())`,
+        [SOLO_ADMIN]
+      );
+      await db.query(
+        `INSERT INTO public.accounts(id, name) VALUES ($1, 'Solo Org')`,
+        [SOLO_ORG]
+      );
+      await db.query(
+        `INSERT INTO public.account_members(account_id, user_id, membership_role) VALUES ($1, $2, 'admin')`,
+        [SOLO_ORG, SOLO_ADMIN]
+      );
+      await asUser(OWNER, async () => {
+        await expect(
+          db.query(
+            `SELECT public.platform_manage('admin_status', $1, $2, '{"status":"member"}'::jsonb)`,
+            [SOLO_ORG, SOLO_ADMIN]
+          )
+        ).rejects.toThrow(/retain at least one active Admin/);
+      });
     });
   });
 }, 120000);

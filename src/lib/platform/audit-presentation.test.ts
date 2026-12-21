@@ -536,6 +536,20 @@ describe('describeAuditEvent', () => {
     );
     expect(deactivated.headline).toBe('deactivated Admin Nityy');
 
+    const converted = describeAuditEvent(
+      event({
+        action: 'platform.admin_status',
+        resource: 'platform',
+        target_label: 'Nityy',
+        details: { status: 'member' },
+      }),
+      refs
+    );
+    expect(converted.headline).toBe('converted Admin Nityy to a User');
+    expect(converted.changes).toEqual([
+      { kind: 'changed', text: 'Role: Admin → User' },
+    ]);
+
     const registry = describeAuditEvent(
       event({
         action: 'platform.registry',

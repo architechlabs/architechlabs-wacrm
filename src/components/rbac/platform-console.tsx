@@ -1543,41 +1543,62 @@ export function PlatformConsole() {
                           {resource === 'members' ? (
                             <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
                               {text(row.membership_role) === 'admin' ? (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={actionBusy}
-                                  onClick={() => {
-                                    if (
-                                      window.confirm(
-                                        'Change this Admin status? The last active Admin is protected.'
-                                      )
-                                    ) {
-                                      const nextStatus =
-                                        text(row.status) === 'active'
-                                          ? 'deactivated'
-                                          : 'active';
-                                      void mutate(
-                                        'admin_status',
-                                        text(row.account_id),
-                                        text(row.user_id),
-                                        {
-                                          status: nextStatus,
+                                <div className="flex justify-end gap-2">
+                                  {text(row.status) !== 'active' && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={actionBusy}
+                                      onClick={() => {
+                                        if (
+                                          window.confirm(
+                                            'Reactivate this Admin? The last active Admin is protected.'
+                                          )
+                                        ) {
+                                          void mutate(
+                                            'admin_status',
+                                            text(row.account_id),
+                                            text(row.user_id),
+                                            { status: 'active' }
+                                          ).then((result) => {
+                                            if (result) {
+                                              setSuccess('Admin reactivated.');
+                                            }
+                                          });
                                         }
-                                      ).then((result) => {
-                                        if (result) {
-                                          setSuccess(
-                                            `Admin ${nextStatus === 'active' ? 'reactivated' : 'deactivated'}.`
-                                          );
-                                        }
-                                      });
-                                    }
-                                  }}
-                                >
-                                  {text(row.status) === 'active'
-                                    ? 'Deactivate Admin'
-                                    : 'Reactivate Admin'}
-                                </Button>
+                                      }}
+                                    >
+                                      Reactivate Admin
+                                    </Button>
+                                  )}
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={actionBusy}
+                                    onClick={() => {
+                                      if (
+                                        window.confirm(
+                                          "Convert this Admin to a regular User in the organization? They keep access with the organization's User role (no permissions until granted). The last active Admin is protected."
+                                        )
+                                      ) {
+                                        void mutate(
+                                          'admin_status',
+                                          text(row.account_id),
+                                          text(row.user_id),
+                                          { status: 'member' }
+                                        ).then((result) => {
+                                          if (result) {
+                                            setSuccess(
+                                              'Admin converted to a User.'
+                                            );
+                                          }
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    Convert to User
+                                  </Button>
+                                </div>
                               ) : (
                                 <span className="text-muted-foreground text-xs">
                                   Read only
