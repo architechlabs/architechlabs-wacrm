@@ -46,6 +46,11 @@ const terminal = new Set(['ended', 'rejected', 'cancelled']);
 type Session = {
   ctx: AudioContext;
   node?: AudioWorkletNode;
+  micSource?: MediaStreamAudioSourceNode;
+  recordDest?: MediaStreamAudioDestinationNode;
+  recorder?: MediaRecorder;
+  recordChunks?: Blob[];
+  recordingStartedAt?: number;
   stream?: MediaStream;
   ws?: WebSocket;
   id: string;
@@ -55,6 +60,67 @@ type Session = {
   timer?: ReturnType<typeof setTimeout>;
   deadline?: ReturnType<typeof setTimeout>;
 };
+
+function pickRecordingMime(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  for (const type of [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ]) {
+    if (MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return '';
+}
+
+async function uploadRecording(
+  runId: string,
+  blob: Blob,
+  durationSeconds: number
+) {
+  try {
+    const form = new FormData();
+    form.append('file', blob, `call-${runId}`);
+    form.append(
+      'duration_seconds',
+      String(Math.max(0, Math.round(durationSeconds)))
+    );
+    const res = await fetch(
+      `/api/whatsapp/calls/${encodeURIComponent(runId)}/recording`,
+      { method: 'POST', body: form }
+    );
+    if (!res.ok) throw new Error();
+    toast.success('Call recording saved.');
+  } catch {
+    toast.error('Could not save the call recording.');
+  }
+}
+
+/** Stop an active MediaRecorder and upload the result (best-effort). */
+function stopRecorder(s: Session, notify: (on: boolean) => void) {
+  const rec = s.recorder;
+  if (!rec) return;
+  s.recorder = undefined;
+  const startedAt = s.recordingStartedAt ?? Date.now();
+  s.recordingStartedAt = undefined;
+  const chunks = s.recordChunks ?? [];
+  s.recordChunks = undefined;
+  const mime = rec.mimeType || 'audio/webm';
+  rec.onstop = () => {
+    const blob = new Blob(chunks, { type: mime });
+    const duration = (Date.now() - startedAt) / 1000;
+    if (blob.size > 0 && duration >= 1 && s.id) {
+      void uploadRecording(s.id, blob, duration);
+    }
+  };
+  try {
+    rec.stop();
+  } catch {
+    // already stopped
+  }
+  notify(false);
+}
 
 function send(ws: WebSocket | undefined, type: string, sessionId?: string) {
   if (ws?.readyState === WebSocket.OPEN)
@@ -78,6 +144,7 @@ export function useVoiceCall() {
   const [activeCall, setActiveCall] = useState<ActiveVoiceCall | null>(null);
   const [muted, setMuted] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [recording, setRecording] = useState(false);
   const live = useRef<Session | null>(null);
   const silenced = useRef(false);
 
@@ -96,6 +163,9 @@ export function useVoiceCall() {
   const finish = useCallback((s: Session, cancel = false) => {
     if (live.current !== s) return;
     live.current = null;
+    // Stop an in-flight recording first so the final chunks are captured
+    // and uploaded before the audio graph is torn down.
+    if (s.recorder) stopRecorder(s, setRecording);
     clearTimeout(s.timer);
     clearTimeout(s.deadline);
     s.releaseAudio?.();
@@ -103,6 +173,7 @@ export function useVoiceCall() {
       s.node.port.close();
       s.node.disconnect();
     }
+    s.micSource?.disconnect();
     s.stream?.getTracks().forEach((t) => t.stop());
     void s.ctx.close().catch(() => {});
     if (s.inbound) {
@@ -354,8 +425,16 @@ export function useVoiceCall() {
           if (silenced.current) new Uint8Array(data.pcm).fill(0);
           ws.send(data.pcm);
         };
-        ctx.createMediaStreamSource(s.stream).connect(node);
+        const micSource = ctx.createMediaStreamSource(s.stream);
+        s.micSource = micSource;
+        micSource.connect(node);
         node.connect(ctx.destination);
+        // Recording tap: mix the microphone with the remote party's audio
+        // (the worklet's output) — Web Audio sums both inputs.
+        const recordDest = ctx.createMediaStreamDestination();
+        micSource.connect(recordDest);
+        node.connect(recordDest);
+        s.recordDest = recordDest;
         return s;
       } catch {
         if (live.current === s) {
@@ -637,10 +716,43 @@ export function useVoiceCall() {
     silenced.current = !silenced.current;
     setMuted(silenced.current);
   }, []);
+  const startRecording = useCallback(() => {
+    const s = live.current;
+    if (!s || s.recorder || !s.recordDest) return;
+    if (!s.ready || s.ctx.state !== 'running') {
+      toast.error('Recording can start once the call is connected.');
+      return;
+    }
+    const mime = pickRecordingMime();
+    let rec: MediaRecorder;
+    try {
+      rec = new MediaRecorder(
+        s.recordDest.stream,
+        mime ? { mimeType: mime } : undefined
+      );
+    } catch {
+      toast.error('Call recording is not supported in this browser.');
+      return;
+    }
+    const chunks: Blob[] = [];
+    s.recordChunks = chunks;
+    rec.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data);
+    };
+    s.recorder = rec;
+    s.recordingStartedAt = Date.now();
+    rec.start(1000);
+    setRecording(true);
+  }, []);
+  const stopRecording = useCallback(() => {
+    const s = live.current;
+    if (s) stopRecorder(s, setRecording);
+  }, []);
   return {
     activeCall,
     muted,
     elapsedSeconds,
+    recording,
     startCall,
     answerInboundOnSocket,
     handleInboundBinary: play,
@@ -649,6 +761,8 @@ export function useVoiceCall() {
     disconnect,
     endCall,
     toggleMute,
+    startRecording,
+    stopRecording,
     setInboundContactName,
     dismissCall: endCall,
   };

@@ -1,7 +1,8 @@
 'use client';
 
-import { PhoneOff, Mic, MicOff, X, Phone } from 'lucide-react';
+import { PhoneOff, Mic, MicOff, X, Phone, Circle, Square } from 'lucide-react';
 import type { ActiveVoiceCall } from '@/hooks/use-voice-call';
+import { usePermission } from '@/hooks/use-permission';
 import { cn } from '@/lib/utils';
 import { DraggableCallCard } from './draggable-call-card';
 
@@ -9,7 +10,9 @@ interface ActiveCallBarProps {
   call: ActiveVoiceCall;
   muted: boolean;
   elapsedSeconds: number;
+  recording: boolean;
   onToggleMute: () => void;
+  onToggleRecording: () => void;
   onEndCall: () => void;
   onDismiss: () => void;
 }
@@ -60,10 +63,13 @@ export function ActiveCallBar({
   call,
   muted,
   elapsedSeconds,
+  recording,
   onToggleMute,
+  onToggleRecording,
   onEndCall,
   onDismiss,
 }: ActiveCallBarProps) {
+  const canRecord = usePermission('calls.recordings');
   const isTerminal =
     call.state === 'ended' || call.state === 'rejected' || call.state === 'cancelled';
   const initials = getInitials(call.contactName);
@@ -88,6 +94,7 @@ export function ActiveCallBar({
           </p>
           <p className="truncate text-xs text-zinc-400">
             {statusLabel(call, elapsedSeconds)}
+            {recording && !isTerminal ? ' · Recording' : ''}
           </p>
         </div>
       </div>
@@ -109,6 +116,33 @@ export function ActiveCallBar({
             >
               {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
             </button>
+            {canRecord && (
+              <button
+                type="button"
+                onClick={onToggleRecording}
+                disabled={call.state !== 'active' && !recording}
+                aria-label={recording ? 'Stop recording' : 'Record call'}
+                title={
+                  recording
+                    ? 'Stop recording'
+                    : call.state === 'active'
+                      ? 'Record call'
+                      : 'Recording starts once the call is connected'
+                }
+                className={cn(
+                  'inline-flex h-9 w-11 items-center justify-center rounded-full transition-colors disabled:opacity-40',
+                  recording
+                    ? 'bg-[#e51937] text-white hover:bg-[#cc1530]'
+                    : 'bg-white/10 text-white hover:bg-white/20',
+                )}
+              >
+                {recording ? (
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                ) : (
+                  <Circle className="h-4 w-4" />
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={onEndCall}

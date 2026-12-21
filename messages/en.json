@@ -483,7 +483,8 @@
       "declined": "Declined",
       "cancelled": "Cancelled",
       "failed": "Call failed",
-      "byAgent": "by {name}"
+      "byAgent": "by {name}",
+      "recording": "Call recording"
     }
   },
   "Contacts": {

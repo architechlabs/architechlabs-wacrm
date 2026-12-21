@@ -483,7 +483,8 @@
       "declined": "거절됨",
       "cancelled": "취소됨",
       "failed": "통화 실패",
-      "byAgent": "{name}"
+      "byAgent": "{name}",
+      "recording": "통화 녹음"
     }
   },
   "Contacts": {

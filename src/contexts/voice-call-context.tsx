@@ -31,6 +31,7 @@ interface VoiceCallContextValue {
   incomingCall: IncomingVoiceCall | null;
   muted: boolean;
   elapsedSeconds: number;
+  recording: boolean;
   startCall: (params: {
     conversationId?: string | null;
     phone?: string;
@@ -44,6 +45,8 @@ interface VoiceCallContextValue {
   declineCall: (incoming: IncomingVoiceCall) => Promise<void>;
   endCall: () => Promise<void>;
   toggleMute: () => void;
+  startRecording: () => void;
+  stopRecording: () => void;
   dismissCall: () => void;
 }
 
@@ -406,11 +409,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         incomingCall,
         muted: voiceCall.muted,
         elapsedSeconds: voiceCall.elapsedSeconds,
+        recording: voiceCall.recording,
         startCall: voiceCall.startCall,
         answerCall,
         declineCall,
         endCall: voiceCall.endCall,
         toggleMute: voiceCall.toggleMute,
+        startRecording: voiceCall.startRecording,
+        stopRecording: voiceCall.stopRecording,
         dismissCall: voiceCall.dismissCall,
       }}
     >

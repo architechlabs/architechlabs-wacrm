@@ -31,10 +31,12 @@ const migrations = [
   '062_rbac_registry_roles.sql',
   '063_rbac_membership_grants.sql',
   // Later registry-seeding migrations. 084 needs only the instagram stub
-  // tables created below; 093 needs only the 060-063 RBAC schema. Keeping
-  // them in this chain lets the exact-parity test cover every module.
+  // tables created below; 093 needs only the 060-063 RBAC schema; 095
+  // registers calls.recordings (voice_calls + storage.buckets stubs).
+  // Keeping them in this chain lets the exact-parity test cover every module.
   '084_instagram_permissions.sql',
   '093_calling_permissions.sql',
+  '095_call_recordings.sql',
 ];
 
 describe('additive RBAC schema (060-063)', () => {
@@ -142,6 +144,13 @@ describe('additive RBAC schema (060-063)', () => {
       CREATE TABLE instagram_contacts (id uuid PRIMARY KEY, account_id uuid);
       CREATE TABLE instagram_conversations (id uuid PRIMARY KEY, account_id uuid);
       CREATE TABLE instagram_messages (id uuid PRIMARY KEY, account_id uuid);
+      -- Migration 095 only alters voice_calls and upserts a storage bucket.
+      CREATE TABLE voice_calls (id uuid PRIMARY KEY);
+      CREATE SCHEMA storage;
+      CREATE TABLE storage.buckets (
+        id text PRIMARY KEY, name text, public boolean,
+        file_size_limit bigint, allowed_mime_types text[]
+      );
       CREATE TABLE account_invitations (
         id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), token_hash text UNIQUE,
         role text NOT NULL CHECK (role IN ('admin', 'agent', 'viewer')),
