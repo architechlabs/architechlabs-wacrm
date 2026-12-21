@@ -153,17 +153,6 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-
-    if (
-      !directConfigId &&
-      conversation.whatsapp_config_id &&
-      configId !== conversation.whatsapp_config_id
-    ) {
-      return NextResponse.json(
-        { error: 'Switch to the conversation’s WhatsApp line to call.' },
-        { status: 409 }
-      );
-    }
     const [, { data: configRow, error: cfgErr }] = await Promise.all([
       requireLine(ctx, configId),
       supabase

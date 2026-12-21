@@ -209,4 +209,58 @@ describe('POST /api/whatsapp/calls — direct number', () => {
     expect(payload.error).toBe('conversation_id or phone is required');
     expect(h.resolveCall).not.toHaveBeenCalled();
   });
+
+  it('places a conversation call on the selected line even when the conversation belongs to another', async () => {
+    const { db, inserts } = makeSupabase({
+      whatsapp_config: [
+        {
+          data: {
+            id: 'line-req',
+            display_phone_number: '+917428996006',
+            phone_number_id: 'pn-1',
+            waba_id: 'waba-1',
+          },
+          error: null,
+        },
+      ],
+      conversations: [
+        {
+          data: {
+            id: 'conv-1',
+            contact_id: 'ct-1',
+            whatsapp_config_id: 'line-old',
+            group_id: null,
+            contacts: { id: 'ct-1', phone: '+919876543210', name: 'Ada' },
+          },
+          error: null,
+        },
+      ],
+      voice_calls: [
+        {
+          data: { id: 'run-1', conversation_id: 'conv-1', contact_id: 'ct-1' },
+          error: null,
+        },
+        {
+          data: { id: 'run-1', conversation_id: 'conv-1', state: 'queued' },
+          error: null,
+        },
+      ],
+    });
+    h.requireRole.mockResolvedValue({
+      supabase: db,
+      accountId: 'acc-1',
+      userId: 'user-1',
+    });
+
+    const res = await POST(
+      request({ conversation_id: 'conv-1', whatsapp_config_id: 'line-req' })
+    );
+
+    expect(res.status).toBe(202);
+    const insert = inserts.find((entry) => entry.table === 'voice_calls');
+    expect(insert?.values).toMatchObject({
+      conversation_id: 'conv-1',
+      whatsapp_config_id: 'line-req',
+    });
+  });
 });

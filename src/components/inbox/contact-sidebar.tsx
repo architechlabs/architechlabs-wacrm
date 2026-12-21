@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { usePermission } from "@/hooks/use-permission";
+import { useWhatsAppNumber } from "@/hooks/use-whatsapp-number";
 import { useVoiceCallContext } from "@/contexts/voice-call-context";
 import { cn } from "@/lib/utils";
 import type { Contact, Conversation, Deal, ContactNote, Tag, VoiceCall } from "@/types";
@@ -55,6 +56,7 @@ export function ContactSidebar({ contact, conversation }: ContactSidebarProps) {
 
   const { accountId } = useAuth();
   const canMakeCalls = usePermission("calls.make");
+  const { selectedId: selectedWhatsappConfigId } = useWhatsAppNumber();
   const { activeCall, startCall } = useVoiceCallContext();
   const [copied, setCopied] = useState(false);
   const [deals, setDeals] = useState<SidebarDeal[]>([]);
@@ -183,11 +185,12 @@ export function ContactSidebar({ contact, conversation }: ContactSidebarProps) {
     if (!contact?.phone || !conversation) return;
     void startCall({
       conversationId: conversation.id,
-      whatsappConfigId: conversation.whatsapp_config_id,
+      whatsappConfigId:
+        selectedWhatsappConfigId ?? conversation.whatsapp_config_id,
       contactName: contact.name || contact.phone,
       toNumber: contact.phone,
     });
-  }, [contact, conversation, startCall]);
+  }, [contact, conversation, selectedWhatsappConfigId, startCall]);
 
   if (!contact) {
     return (

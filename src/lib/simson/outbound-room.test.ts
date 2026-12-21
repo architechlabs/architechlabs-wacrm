@@ -207,5 +207,41 @@ describe('signed outbound media', () => {
         vi.useRealTimers();
       }
     });
+
+    it('marks the call ended when Simson closes the media socket', async () => {
+      const fetchMock = vi.fn(async () => ({ ok: true }));
+      vi.stubGlobal('fetch', fetchMock);
+      const { browser, simson } = await connect();
+
+      simson.close(); // provider-side close (callee hangup / rejection)
+
+      expect(browser.sent).toContain(disconnected);
+      const calls = fetchMock.mock.calls as unknown as Array<
+        [string, RequestInit | undefined]
+      >;
+      const patch = calls.find(
+        ([url, init]) =>
+          String(url).includes('/rest/v1/voice_calls') &&
+          init?.method === 'PATCH'
+      );
+      expect(patch).toBeTruthy();
+      expect(String(patch![0])).toContain(`id=eq.${run}`);
+      expect(String(patch![0])).toContain('state=eq.active');
+      expect(JSON.parse(String(patch![1]?.body)).state).toBe('ended');
+    });
+
+    it('does not mark the call ended when the agent hangs up', async () => {
+      const fetchMock = vi.fn(async () => ({ ok: true }));
+      vi.stubGlobal('fetch', fetchMock);
+      const { browser } = await connect();
+
+      browser.close(); // agent-side teardown — the browser sends DELETE itself
+
+      const calls = fetchMock.mock.calls as unknown as Array<
+        [string, RequestInit | undefined]
+      >;
+      const patch = calls.find(([, init]) => init?.method === 'PATCH');
+      expect(patch).toBeUndefined();
+    });
   });
 });

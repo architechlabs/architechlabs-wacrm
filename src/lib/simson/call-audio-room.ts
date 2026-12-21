@@ -227,6 +227,7 @@ export class CallAudioRoom extends DurableObject<Env> {
   private acceptedSession = false;
   private runId: string | null = null;
   private lastSimsonFrameAt = 0;
+  private lastWatchdogHeartbeatAt = 0;
   private silenceTimer?: ReturnType<typeof setInterval>;
   private connectAudio() {
     if (!this.simsonSocket || !this.agentSocket) return;
@@ -241,13 +242,24 @@ export class CallAudioRoom extends DurableObject<Env> {
 
   private startSilenceWatchdog() {
     if (this.silenceTimer) return;
+    this.lastWatchdogHeartbeatAt = 0;
     this.silenceTimer = setInterval(() => {
       if (!this.simsonSocket || !this.agentSocket) return;
       // Armed only once media has actually flowed: Simson may not stream
       // while the destination is still ringing, and "never started" must
       // not look like silence.
       if (!this.lastSimsonFrameAt) return;
-      if (Date.now() - this.lastSimsonFrameAt < SIMSON_SILENCE_TIMEOUT_MS)
+      const nowMs = Date.now();
+      // TEMP diagnostic: proves the interval runs in production and shows
+      // whether Simson's PCM frames stop after a callee hangup. Remove
+      // once the remote-hangup signal is confirmed.
+      if (nowMs - this.lastWatchdogHeartbeatAt >= 5000) {
+        this.lastWatchdogHeartbeatAt = nowMs;
+        console.log('[CallAudioRoom] watchdog heartbeat', {
+          sinceLastFrameMs: nowMs - this.lastSimsonFrameAt,
+        });
+      }
+      if (nowMs - this.lastSimsonFrameAt < SIMSON_SILENCE_TIMEOUT_MS)
         return;
       const task = this.handleRemoteHangup();
       const ctx = this.ctx as { waitUntil?: (p: Promise<unknown>) => void };
@@ -381,12 +393,23 @@ export class CallAudioRoom extends DurableObject<Env> {
         }
       }, 4000);
     server.addEventListener('message', (event: MessageEvent) => {
-      if (
-        this.simsonSocket !== server ||
-        !this.agentSocket ||
-        event.data?.byteLength !== 320
-      )
+      if (this.simsonSocket !== server) return;
+      if (typeof event.data === 'string' || event.data?.byteLength !== 320) {
+        // TEMP diagnostic: surface any non-PCM frame Simson sends (e.g. a
+        // JSON control message on callee hangup). Remove once the bridge
+        // contract is confirmed.
+        console.log('[CallAudioRoom] simson control frame', {
+          kind: typeof event.data === 'string' ? 'text' : 'binary',
+          bytes:
+            typeof event.data === 'string'
+              ? event.data.length
+              : (event.data?.byteLength ?? 0),
+          sample:
+            typeof event.data === 'string' ? event.data.slice(0, 160) : null,
+        });
         return;
+      }
+      if (!this.agentSocket) return;
       this.lastSimsonFrameAt = Date.now();
       try {
         this.agentSocket.send(event.data);
@@ -417,6 +440,13 @@ export class CallAudioRoom extends DurableObject<Env> {
         }
         this.agentSocket = null;
       }
+      // Provider-side close (callee hangup / rejection / timeout): resolve
+      // the voice_calls row even when Simson's run state lags — the
+      // realtime UPDATE ends the call in every open client and the thread
+      // entry (guarded on state=active, so pre-answer closes no-op).
+      const ended = this.markCallEnded();
+      const ctx = this.ctx as { waitUntil?: (p: Promise<unknown>) => void };
+      if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(ended);
     };
 
     server.addEventListener('close', cleanup);
@@ -499,13 +529,16 @@ export class CallAudioRoom extends DurableObject<Env> {
       this.ready = false;
       this.stopSilenceWatchdog();
       if (this.simsonSocket) {
+        // Null before closing so the simson socket's own cleanup guard
+        // skips — an agent hangup must not run the provider-close path.
+        const simson = this.simsonSocket;
+        this.simsonSocket = null;
         try {
-          this.simsonSocket.send(JSON.stringify({ type: 'stop' }));
-          this.simsonSocket.close(1000, 'Agent disconnected');
+          simson.send(JSON.stringify({ type: 'stop' }));
+          simson.close(1000, 'Agent disconnected');
         } catch {
           // ignore
         }
-        this.simsonSocket = null;
       }
     };
 
