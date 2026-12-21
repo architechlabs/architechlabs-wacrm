@@ -383,6 +383,7 @@ export function useVoiceCall() {
       conversationId?: string | null;
       phone?: string;
       name?: string;
+      contactId?: string;
       whatsappConfigId?: string | null;
       contactName: string;
       toNumber: string;
@@ -410,6 +411,7 @@ export function useVoiceCall() {
             conversation_id: params.conversationId ?? undefined,
             phone: params.phone,
             name: params.name,
+            contact_id: params.contactId,
             whatsapp_config_id: params.whatsappConfigId ?? undefined,
           }),
         });
