@@ -8,6 +8,7 @@ export interface SimsonSenderSource {
 }
 
 export interface SimsonWhatsAppSender {
+  inbound_media_route_id?: string;
   phone_number_id?: string;
   business_id?: string;
   from: string;
@@ -259,7 +260,7 @@ export function selectMediaSource(
   const sender = senders.find((s) => s.from === normalizedFrom);
   if (!sender) {
     throw new SimsonApiError(
-      `WhatsApp number ${normalizedFrom} is not an approved Simson sender`,
+      `Calling is not active on ${normalizedFrom}. Open Settings → WhatsApp → Sync numbers to check voice readiness. No other number was used.`,
       { status: 403, code: 'from_not_allowed' }
     );
   }
@@ -338,6 +339,6 @@ export function syncVoiceLine(business: string, phone: string, token: string) {
   return simsonFetch<{ phone_number_id: string; from: string; status: string; inbound_media_route_id?: string }>(
     '/v1/developer/whatsapp/lines/sync', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ business_id: business, phone_number_id: phone, access_token: token }),
+      body: JSON.stringify({ business_id: business, phone_number_id: phone, access_token: token, activate_sip: true }),
     });
 }

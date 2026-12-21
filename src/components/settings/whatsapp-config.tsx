@@ -582,20 +582,20 @@ export function WhatsAppConfig() {
       }
       const tips: Record<string,string> = {
         activation_pending: 'Calling activation pending. Retry sync shortly.',
-        pool_exhausted: 'No free voice connection. Ask the operator for capacity.',
-        review_meta_settings: 'Check calling and SIP settings in WhatsApp Manager.',
+        pool_exhausted: 'Number synced. Waiting for Simson voice capacity. No new login needed.',
+        review_meta_settings: 'Existing voice settings need review. No SIP provider was replaced.',
         check_line: 'Check the connected phone number and business ID.',
         retry_sync: 'Calling setup did not finish. Retry later.',
         configured: 'Calling routes linked',
         needs_meta_calling: 'Enable calling and SIP in Meta',
-        needs_gateway: 'Approve a matching gateway in Simson',
+        needs_gateway: 'Messaging synced. The voice provider has no matching connection.',
         multiple_gateways: 'Choose one gateway in Simson',
         needs_outbound_media: 'Set up outbound audio in Simson',
         multiple_sources: 'Pin an audio source for this line',
         needs_inbound: 'Configure incoming app audio in Simson',
         check_inbound: 'Review the existing incoming route',
         check_grant: 'Check Simson sync access and Meta permissions',
-        customer_grant_required: 'Reconnect with a customer WhatsApp grant',
+        customer_grant_required: 'Messaging synced. Connect the business with WhatsApp to authorize voice for its numbers.',
         check_policy: 'Review calling permissions for this line',
       };
       const lines: string[] = [];

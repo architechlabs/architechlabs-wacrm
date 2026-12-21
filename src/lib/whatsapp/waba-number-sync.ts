@@ -345,7 +345,9 @@ export async function syncWabaNumbers(
     let verifiedToken = ''
     let phones: WabaPhoneNumber[] | null = null
     let lastError: unknown = null
-    for (const token of ctx.tokens) {
+    // Prefer the business grant over a platform credential when both are valid.
+    const platform = process.env.META_SYSTEM_USER_TOKEN?.trim()
+    for (const token of [...ctx.tokens].sort((a,b) => Number(a === platform) - Number(b === platform))) {
       try {
         const discovered = await listWabaPhoneNumbers({ wabaId, accessToken: token })
         // Registration, storage and voice sync must use the grant that succeeded.
@@ -380,8 +382,7 @@ export async function syncWabaNumbers(
       catch { outcome = 'failed' }
       if (outcome === 'failed') result.failed = (result.failed ?? 0) + 1
       if (process.env.SIMSON_LINE_SYNC === 'yes' && outcome !== 'failed') {
-        const status = ctx.systemToken ? 'customer_grant_required'
-          : await syncCrmVoice(db, ctx.accountId, wabaId, phone.id, verifiedToken)
+        const status = await syncCrmVoice(db, ctx.accountId, wabaId, phone.id, ctx.systemToken ? '' : verifiedToken)
         if (status) (result.voice ??= []).push({ number: phone.display_phone_number || phone.id, status })
       }
       if (outcome === 'provisioned') {
