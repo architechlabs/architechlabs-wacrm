@@ -430,7 +430,7 @@ export function useVoiceCall() {
         micSource.connect(node);
         node.connect(ctx.destination);
         // Recording tap: mix the microphone with the remote party's audio
-        // (the worklet's output) — Web Audio sums both inputs.
+        // (the worklet's output) â€” Web Audio sums both inputs.
         const recordDest = ctx.createMediaStreamDestination();
         micSource.connect(recordDest);
         node.connect(recordDest);
@@ -574,6 +574,7 @@ export function useVoiceCall() {
           if (msg.type === 'simson_connected') {
             if (s.ctx.state !== 'running') void s.ctx.resume().catch(() => {});
             s.ready = true;
+            applyOutboundState(s.id, 'requesting', null);
             clearTimeout(s.deadline);
           }
           if (msg.type === 'simson_disconnected') {
@@ -592,7 +593,7 @@ export function useVoiceCall() {
                 }
                 if (data?.call?.failure_code)
                   toast.error(
-                    String(data.call.failure_code).replaceAll('_', ' ')
+                    voiceFailureLabel(data.call.failure_code)
                   );
               })
               .catch(() => {});
@@ -617,7 +618,7 @@ export function useVoiceCall() {
               if (terminal.has(call.state)) {
                 finish(s);
                 if (call.failure_code)
-                  toast.error(String(call.failure_code).replaceAll('_', ' '));
+                  toast.error(voiceFailureLabel(call.failure_code));
               } else if (call.state === 'active' && !s.ready) {
                 if (!s.deadline) s.deadline = setTimeout(() => fail(), 5000);
               }
@@ -766,4 +767,10 @@ export function useVoiceCall() {
     setInboundContactName,
     dismissCall: endCall,
   };
+}
+
+export function voiceFailureLabel(code: string) {
+  if (code === 'call_rejected')
+    return 'Could not connect the call. Check calling permission for this WhatsApp number and contact.';
+  return String(code).replaceAll('_', ' ');
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { Mic, MicOff, X, Phone, Square } from 'lucide-react';
-import type { ActiveVoiceCall } from '@/hooks/use-voice-call';
+import { voiceFailureLabel, type ActiveVoiceCall } from '@/hooks/use-voice-call';
 import { usePermission } from '@/hooks/use-permission';
 import { cn } from '@/lib/utils';
 import { DraggableCallCard } from './draggable-call-card';
@@ -26,24 +26,26 @@ function formatDuration(seconds: number): string {
 function statusLabel(call: ActiveVoiceCall, elapsedSeconds: number): string {
   switch (call.state) {
     case 'connecting':
-      return 'Preparing audio…';
+      return 'Preparing audioâ€¦';
     case 'queued':
-      return 'Waiting for voice bridge…';
+      return 'Waiting for voice bridgeâ€¦';
     case 'requesting':
-      return 'Dialing…';
+      return 'Dialingâ€¦';
     case 'ringing':
-      return 'Ringing…';
+      return 'Ringingâ€¦';
     case 'active':
       return formatDuration(elapsedSeconds);
     case 'ended':
+      if (call.failureCode === 'call_rejected') return 'Could not connect';
       return call.failureCode
-        ? `Ended (${call.failureCode.replace(/_/g, ' ')})`
+        ? `Ended (${voiceFailureLabel(call.failureCode)})`
         : 'Call ended';
     case 'cancelled':
       return 'Call cancelled';
     case 'rejected':
+      if (call.failureCode === 'call_rejected') return 'Could not connect';
       return call.failureCode
-        ? `Failed (${call.failureCode.replace(/_/g, ' ')})`
+        ? `Failed (${voiceFailureLabel(call.failureCode)})`
         : 'Call rejected';
     case 'uncertain':
       return 'Call status uncertain';
@@ -94,7 +96,7 @@ export function ActiveCallBar({
           </p>
           <p className="truncate text-xs text-zinc-400">
             {statusLabel(call, elapsedSeconds)}
-            {recording && !isTerminal ? ' · Recording' : ''}
+            {recording && !isTerminal ? ' Â· Recording' : ''}
           </p>
         </div>
       </div>
