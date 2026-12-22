@@ -1,7 +1,14 @@
 import { NextResponse } from 'next/server';
 import { requirePermission, toErrorResponse } from '@/lib/auth/account';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
+import {
+  checkRateLimit,
+  rateLimitResponse,
+  RATE_LIMITS,
+} from '@/lib/rate-limit';
+import { deleteDriveExportFile } from '@/lib/recordings/delete-drive-export';
 import { enqueueRecordingExport } from '@/lib/recordings/export-queue';
+import { GoogleDriveError } from '@/lib/recordings/google-drive';
 
 const BUCKET = 'call-recordings';
 const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
@@ -149,6 +156,104 @@ export async function POST(
     }
 
     return NextResponse.json({ ok: true, recording_path: path });
+  } catch (err) {
+    return toErrorResponse(err);
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ runId: string }> }
+) {
+  try {
+    const { supabase, accountId, userId } = await requirePermission(
+      'calls.delete_recordings'
+    );
+    const limit = checkRateLimit(
+      `recording-delete:${userId}`,
+      RATE_LIMITS.adminAction
+    );
+    if (!limit.success) return rateLimitResponse(limit);
+
+    const { runId } = await context.params;
+    if (!UUID_RE.test(runId)) {
+      return NextResponse.json({ error: 'Invalid call id' }, { status: 400 });
+    }
+
+    const admin = supabaseAdmin();
+    const { data: call, error: callErr } = await admin
+      .from('voice_calls')
+      .select('id, account_id, recording_path, export_file_id')
+      .eq('id', runId)
+      .eq('account_id', accountId)
+      .maybeSingle();
+    if (callErr) {
+      console.error('[call-recording] lookup failed:', callErr.message);
+      return NextResponse.json(
+        { error: 'Could not load the recording' },
+        { status: 500 }
+      );
+    }
+    if (!call?.recording_path) {
+      return NextResponse.json(
+        { error: 'Recording not found' },
+        { status: 404 }
+      );
+    }
+
+    if (call.export_file_id) {
+      try {
+        await deleteDriveExportFile(admin, {
+          accountId,
+          fileId: call.export_file_id,
+        });
+      } catch (err) {
+        if (err instanceof GoogleDriveError) {
+          const status =
+            err.code === 'not_connected' || err.code === 'invalid_credentials'
+              ? 409
+              : 502;
+          return NextResponse.json({ error: err.message }, { status });
+        }
+        throw err;
+      }
+    }
+
+    const { error: removeErr } = await admin.storage
+      .from(BUCKET)
+      .remove([call.recording_path]);
+    if (removeErr) {
+      console.error('[call-recording] storage delete failed:', removeErr.message);
+      return NextResponse.json(
+        { error: 'Could not delete the recording file' },
+        { status: 500 }
+      );
+    }
+
+    const { error: rpcErr } = await supabase.rpc('delete_call_recording', {
+      p_run_id: runId,
+    });
+    if (rpcErr) {
+      if (rpcErr.code === '42501') {
+        return NextResponse.json(
+          { error: rpcErr.message || 'Permission denied' },
+          { status: 403 }
+        );
+      }
+      if (rpcErr.code === 'P0002') {
+        return NextResponse.json(
+          { error: 'Recording not found' },
+          { status: 404 }
+        );
+      }
+      console.error('[call-recording] metadata delete failed:', rpcErr.message);
+      return NextResponse.json(
+        { error: 'Could not clear the recording metadata' },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ ok: true });
   } catch (err) {
     return toErrorResponse(err);
   }

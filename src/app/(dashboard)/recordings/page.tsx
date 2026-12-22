@@ -12,6 +12,7 @@ import {
   RefreshCw,
   RotateCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -68,8 +69,10 @@ export default function RecordingsPage() {
   const [lineFilter, setLineFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const requestId = useRef(0);
   const canManageExport = usePermission("settings.manage");
+  const canDelete = usePermission("calls.delete_recordings");
 
   const selectedLineId = lineFilter === "all" ? null : lineFilter;
 
@@ -167,6 +170,27 @@ export default function RecordingsPage() {
   const visible = useMemo(
     () => filterRecordings(rows, { lineId: selectedLineId, query }),
     [rows, selectedLineId, query]
+  );
+
+  const deleteRecording = useCallback(
+    async (runId: string) => {
+      if (!window.confirm(t("deleteConfirm"))) return;
+      setDeleting(runId);
+      try {
+        const res = await fetch(`/api/whatsapp/calls/${runId}/recording`, {
+          method: "DELETE",
+        });
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(body.error || t("deleteFailed"));
+        toast.success(t("deleted"));
+        setRows((prev) => prev.filter((row) => row.id !== runId));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t("deleteFailed"));
+      } finally {
+        setDeleting(null);
+      }
+    },
+    [t]
   );
 
   return (
@@ -363,6 +387,21 @@ export default function RecordingsPage() {
                       <Download className="h-3.5 w-3.5" />
                       {t("download")}
                     </a>
+                    {canDelete && (
+                      <button
+                        type="button"
+                        disabled={deleting === row.id}
+                        onClick={() => void deleteRecording(row.id)}
+                        className="border-border inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                      >
+                        {deleting === row.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                        {t("delete")}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <RecordingPlayer

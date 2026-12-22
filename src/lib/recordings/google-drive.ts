@@ -271,6 +271,28 @@ export async function uploadToDrive(
   };
 }
 
+export async function deleteDriveFile(
+  accessToken: string,
+  fileId: string
+): Promise<'deleted' | 'missing'> {
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (res.status === 404) return 'missing';
+  if (res.ok) return 'deleted';
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: { message?: string };
+  };
+  throw new GoogleDriveError(
+    data.error?.message || 'Google Drive delete failed',
+    { code: res.status === 401 ? 'unauthorized' : 'delete_failed' }
+  );
+}
+
 export function driveFileExtension(mime: string | null | undefined): string {
   const value = (mime ?? '').toLowerCase();
   if (value.includes('mp4')) return 'm4a';

@@ -1233,14 +1233,16 @@ export const permissions = pgTable("permissions", {
 	description: text().notNull(),
 	delegable: boolean().notNull(),
 	platform_only: boolean().default(false).notNull(),
+	platform_controlled: boolean().default(false).notNull(),
 }, (table) => [
-	pgPolicy("rbac_registry_read", { as: "permissive", for: "select", to: ["authenticated"], using: sql`(NOT platform_only)` }),
+	pgPolicy("rbac_registry_read", { as: "permissive", for: "select", to: ["authenticated"], using: sql`(NOT platform_only) AND ((NOT platform_controlled) OR is_platform_owner())` }),
 	check("permissions_action_check", sql`btrim(action) <> ''::text`),
 	check("permissions_check", sql`key = ((module || '.'::text) || action)`),
 	check("permissions_check1", sql`(NOT platform_only) OR (NOT delegable)`),
 	check("permissions_description_check", sql`btrim(description) <> ''::text`),
 	check("permissions_module_check", sql`btrim(module) <> ''::text`),
 	check("permissions_name_check", sql`btrim(name) <> ''::text`),
+	check("permissions_platform_controlled_shape", sql`(NOT platform_controlled) OR ((NOT platform_only) AND (NOT delegable))`),
 ]);
 
 export const platform_owner = pgTable("platform_owner", {
@@ -2131,4 +2133,29 @@ export const account_members = pgTable("account_members", {
 	check("account_members_check", sql`((membership_role = ANY (ARRAY['owner'::text, 'admin'::text])) AND (role_id IS NULL)) OR ((membership_role = 'member'::text) AND (role_id IS NOT NULL))`),
 	check("account_members_membership_role_check", sql`membership_role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text])`),
 	check("account_members_status_check", sql`status = ANY (ARRAY['active'::text, 'deactivated'::text])`),
+]);
+
+export const platform_permission_grants = pgTable("platform_permission_grants", {
+	account_id: uuid().notNull(),
+	user_id: uuid().notNull(),
+	permission_key: text().notNull(),
+	granted_by: uuid(),
+	granted_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.account_id, table.user_id],
+			foreignColumns: [account_members.account_id, account_members.user_id],
+			name: "platform_permission_grants_account_id_user_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.granted_by],
+			foreignColumns: [users.id],
+			name: "platform_permission_grants_granted_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.permission_key],
+			foreignColumns: [permissions.key],
+			name: "platform_permission_grants_permission_key_fkey"
+		}).onDelete("restrict"),
+	primaryKey({ columns: [table.account_id, table.user_id, table.permission_key], name: "platform_permission_grants_pkey"}),
 ]);

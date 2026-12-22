@@ -1988,6 +1988,10 @@
     "exportFailed": "Export failed",
     "retryExport": "Retry",
     "retryQueued": "Export queued.",
-    "retryFailed": "Could not queue the export."
+    "retryFailed": "Could not queue the export.",
+    "delete": "Delete",
+    "deleteConfirm": "Delete this recording and its Google Drive copy? This cannot be undone.",
+    "deleted": "Recording deleted.",
+    "deleteFailed": "Could not delete the recording."
   }
 }
