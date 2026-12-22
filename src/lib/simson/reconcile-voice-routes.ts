@@ -22,7 +22,8 @@ export async function reconcileVoiceRoutes(env: SyncEnv) {
       (env.SIMSON_API_BASE_URL && env.SIMSON_API_BASE_URL.replace(/\/+$/, '') !== origin)) return;
   const response = await fetch(origin + '/v1/developer/whatsapp/senders', {
     headers: {Authorization: 'Bearer ' + env.SIMSON_API_TOKEN.trim(), Accept: 'application/json'},
-    redirect: 'error', signal: AbortSignal.timeout(8000),
+    // Workers supports manual redirects. Never follow a redirect with the app token.
+    redirect: 'manual', signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error('Sender inventory unavailable');
   const { items } = await response.json() as { items?: SimsonWhatsAppSender[] };
@@ -46,7 +47,7 @@ export async function reconcileVoiceRoutes(env: SyncEnv) {
     const row = rows[0];
     if (!row.account_id || row.simson_inbound_media_route_id !== null ||
         row.waba_id !== s.business_id || !row.display_phone_number ||
-        row.display_phone_number.replace(/[ ().-]/g,'').replace(/^\+?/, '+') !== s.from) continue;
+        row.display_phone_number.replace(/[\s().-]/g,'').replace(/^\+?/, '+') !== s.from) continue;
     const { inbound } = voiceLine(row.account_id, row.id, row.display_phone_number, env.SIMSON_VOICE_LINES);
     if (inbound !== true && inbound !== s.inbound_media_route_id) continue;
     const result = await db.from('whatsapp_config')

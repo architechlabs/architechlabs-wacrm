@@ -15,6 +15,7 @@ function setup(data:unknown[],items=[sender]){
 }
 it('links the approved route only while the same connected row is still unbound',async()=>{
  const q=setup([row]);expect(await reconcileVoiceRoutes(env)).toEqual({linked:1,failed:0});
+ expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/whatsapp/senders'),expect.objectContaining({redirect:'manual'}));
  expect(q.update).toHaveBeenCalledWith({simson_inbound_media_route_id:route});
  expect(q.eq).toHaveBeenCalledWith('account_id','acct');
  expect(q.is).toHaveBeenCalledWith('simson_inbound_media_route_id',null);

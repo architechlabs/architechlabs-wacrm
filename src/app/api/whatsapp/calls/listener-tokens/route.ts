@@ -16,6 +16,7 @@ export async function GET() {
         'id, display_phone_number, verified_name, simson_inbound_media_route_id'
       )
       .eq('account_id', accountId)
+      .eq('status', 'connected')
       .not('simson_inbound_media_route_id', 'is', null);
 
     if (error) {
@@ -65,7 +66,9 @@ export async function GET() {
         };
       });
 
-    return NextResponse.json({ userId, lines });
+    return NextResponse.json({ userId, lines }, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
   } catch (err) {
     return toErrorResponse(err);
   }

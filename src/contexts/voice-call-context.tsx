@@ -335,7 +335,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             () => {
               void loadAndConnect();
             },
-            5 * 60 * 1000
+            data.lines.length ? 2 * 60 * 1000 : 30000
           );
         }
       } catch {
