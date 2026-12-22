@@ -8,6 +8,7 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
 import {
   buildDriveAuthUrl,
   decryptDriveTokens,
+  deleteDriveFile,
   encryptDriveTokens,
   ensureDriveFolder,
   exchangeDriveCode,
@@ -145,6 +146,43 @@ describe('google drive helpers', () => {
     );
     const body = init.body as Uint8Array;
     expect(new TextDecoder().decode(body)).toContain('folder-1');
+  });
+
+  it('deletes a Drive file and treats 404 as already gone', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(deleteDriveFile('access-1', 'file-1')).resolves.toBe('deleted');
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe('https://www.googleapis.com/drive/v3/files/file-1');
+    expect(init.method).toBe('DELETE');
+    expect(JSON.stringify(init.headers)).toContain('Bearer access-1');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 404 }))
+    );
+    await expect(deleteDriveFile('access-1', 'file-1')).resolves.toBe('missing');
+  });
+
+  it('marks a 401 Drive delete as unauthorized and other failures as delete_failed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: { message: 'expired' } }, 401))
+    );
+    await expect(deleteDriveFile('access-1', 'file-1')).rejects.toMatchObject({
+      code: 'unauthorized',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: { message: 'forbidden' } }, 403))
+    );
+    await expect(deleteDriveFile('access-1', 'file-1')).rejects.toMatchObject({
+      code: 'delete_failed',
+    });
   });
 
   it('builds a sanitized recording file name', () => {

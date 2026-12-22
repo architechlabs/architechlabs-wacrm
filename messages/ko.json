@@ -1988,6 +1988,10 @@
     "exportFailed": "내보내기 실패",
     "retryExport": "다시 시도",
     "retryQueued": "내보내기가 대기열에 추가되었습니다.",
-    "retryFailed": "내보내기를 대기열에 추가하지 못했습니다."
+    "retryFailed": "내보내기를 대기열에 추가하지 못했습니다.",
+    "delete": "삭제",
+    "deleteConfirm": "이 녹음과 Google Drive 사본을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+    "deleted": "녹음이 삭제되었습니다.",
+    "deleteFailed": "녹음을 삭제하지 못했습니다."
   }
 }

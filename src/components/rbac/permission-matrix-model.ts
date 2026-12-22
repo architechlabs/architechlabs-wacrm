@@ -9,6 +9,7 @@ export interface MatrixPermission {
   description: string;
   delegable?: boolean;
   platform_only?: boolean;
+  platform_controlled?: boolean;
 }
 
 export interface MatrixRole {
@@ -29,6 +30,7 @@ export interface MatrixMember {
   effective_permissions: string[];
   line_ids: string[];
   overrides: { permission_key: string; effect: OverrideEffect | string }[];
+  platform_grants?: string[];
 }
 
 export interface ModuleGroup {
@@ -41,7 +43,9 @@ export type MemberPermissionSource =
   | 'membership'
   | 'inherited'
   | 'grant-override'
-  | 'deny-override';
+  | 'deny-override'
+  | 'platform-grant'
+  | 'platform-none';
 
 export interface MemberPermissionState {
   effective: boolean;
@@ -97,6 +101,7 @@ const ACTION_ORDER = [
   'make',
   'receive',
   'recordings',
+  'delete_recordings',
   'submit',
   'configure',
   'manage',
@@ -197,8 +202,22 @@ export function memberPermissionState(
   member: Pick<MatrixMember, 'membership_role'>,
   rolePermissions: readonly string[],
   overrides: OverrideMap,
-  permissionKey: string
+  permissionKey: string,
+  options?: {
+    platformControlled?: boolean;
+    platformGrants?: readonly string[];
+  }
 ): MemberPermissionState {
+  if (options?.platformControlled) {
+    const effective = (options.platformGrants ?? []).includes(permissionKey);
+    return {
+      effective,
+      inherited: false,
+      override: null,
+      source: effective ? 'platform-grant' : 'platform-none',
+      locked: false,
+    };
+  }
   if (member.membership_role === 'owner' || member.membership_role === 'admin') {
     return {
       effective: true,

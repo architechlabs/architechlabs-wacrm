@@ -37,6 +37,7 @@ const migrations = [
   '084_instagram_permissions.sql',
   '093_calling_permissions.sql',
   '095_call_recordings.sql',
+  '099_call_recording_delete.sql',
 ];
 
 describe('additive RBAC schema (060-063)', () => {
@@ -146,6 +147,9 @@ describe('additive RBAC schema (060-063)', () => {
       CREATE TABLE instagram_messages (id uuid PRIMARY KEY, account_id uuid);
       -- Migration 095 only alters voice_calls and upserts a storage bucket.
       CREATE TABLE voice_calls (id uuid PRIMARY KEY);
+      CREATE SCHEMA rbac_private;
+      CREATE FUNCTION rbac_private.platform_active_org() RETURNS uuid
+        LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;
       CREATE SCHEMA storage;
       CREATE TABLE storage.buckets (
         id text PRIMARY KEY, name text, public boolean,
@@ -428,7 +432,7 @@ describe('additive RBAC schema (060-063)', () => {
 
   it('refreshes Admin caches when registry changes and blocks platform permission assignments', async () => {
     await db.exec(
-      "INSERT INTO permissions VALUES ('new.read', 'new', 'read', 'New read', 'A new capability.', true, false)"
+      "INSERT INTO permissions VALUES ('new.read', 'new', 'read', 'New read', 'A new capability.', true, false, false)"
     );
     let cache = (
       await db.query<{ effective_permissions: string[] }>(

@@ -27,6 +27,10 @@ const modules = {
       'Listen to Call Recordings',
       'Record, listen to and download recorded WhatsApp voice calls.',
     ],
+    delete_recordings: [
+      'Delete Call Recordings',
+      'Delete recorded WhatsApp voice calls and their Google Drive copies. Only the Platform Owner can grant this permission.',
+    ],
   },
   contacts: {
     view: [
@@ -169,27 +173,40 @@ export type PermissionDefinition = {
   description: string;
   delegable: boolean;
   platform_only: boolean;
+  platform_controlled: boolean;
 };
+
+const PLATFORM_CONTROLLED_KEYS: ReadonlySet<string> = new Set([
+  'calls.delete_recordings',
+]);
 
 export const PERMISSIONS: readonly PermissionDefinition[] = Object.entries(
   modules
 ).flatMap(([module, actions]) =>
-  Object.entries(actions).map(([action, [name, description]]) => ({
-    key: `${module}.${action}` as PermissionKey,
-    module: module as PermissionModule,
-    action,
-    name,
-    description,
-    delegable: module !== 'platform',
-    platform_only: module === 'platform',
-  }))
+  Object.entries(actions).map(([action, [name, description]]) => {
+    const key = `${module}.${action}` as PermissionKey;
+    const platformControlled = PLATFORM_CONTROLLED_KEYS.has(key);
+    return {
+      key,
+      module: module as PermissionModule,
+      action,
+      name,
+      description,
+      delegable: module !== 'platform' && !platformControlled,
+      platform_only: module === 'platform',
+      platform_controlled: platformControlled,
+    };
+  })
 );
 
 function matching(
   predicate: (permission: PermissionDefinition) => boolean
 ): PermissionKey[] {
   return PERMISSIONS.filter(
-    (permission) => !permission.platform_only && predicate(permission)
+    (permission) =>
+      !permission.platform_only &&
+      !permission.platform_controlled &&
+      predicate(permission)
   ).map((permission) => permission.key);
 }
 

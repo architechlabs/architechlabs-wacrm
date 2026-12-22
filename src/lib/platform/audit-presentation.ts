@@ -188,6 +188,7 @@ const CATEGORY_ACTIONS: Record<
     'platform.admin_status',
     'platform.owner_assigned',
     'platform.owner_transferred',
+    'platform.set_platform_permission',
   ],
   organizations: [
     'platform.create_organization',
@@ -250,6 +251,9 @@ const ACTION_KEYWORDS: Record<string, string> = {
   'platform.waba_provision': 'waba provisioned provisioning numbers whatsapp',
   'platform.owner_assigned': 'platform owner assigned',
   'platform.owner_transferred': 'platform owner transferred',
+  'platform.set_platform_permission':
+    'permission granted revoked delete recording recordings calls access',
+  'recording.delete': 'deleted recording call recordings audio drive',
   'platform.read': 'viewed view read page views',
 };
 
@@ -591,6 +595,10 @@ function presentationFor(action: string): {
     case 'platform.owner_assigned':
     case 'platform.owner_transferred':
       return { tone: 'neutral', icon: 'owner' };
+    case 'platform.set_platform_permission':
+      return { tone: 'neutral', icon: 'permissions' };
+    case 'recording.delete':
+      return { tone: 'warning', icon: 'remove' };
     case 'platform.read':
       return { tone: 'info', icon: 'view' };
     default:
@@ -906,6 +914,27 @@ export function describeAuditEvent(
       headline = display
         ? `updated the permission "${display}" in the permission registry`
         : 'updated the permission registry';
+      break;
+    }
+    case 'platform.set_platform_permission': {
+      const key = asText(details.permission_key);
+      const label = key ? permissionShortName(key) : 'permission';
+      const target = targetDisplay(row, 'a user');
+      const granted = details.granted === true || details.granted === 'true';
+      headline = `${granted ? 'granted' : 'revoked'} ${label} ${granted ? 'to' : 'from'} ${target}`;
+      tone = granted ? 'positive' : 'warning';
+      changes.push({
+        kind: granted ? 'added' : 'removed',
+        text: `${label}: ${granted ? 'granted' : 'revoked'}`,
+      });
+      break;
+    }
+    case 'recording.delete': {
+      headline = 'deleted a call recording';
+      tone = 'warning';
+      if (details.had_drive_export === true) {
+        changes.push({ kind: 'info', text: 'Google Drive copy deleted' });
+      }
       break;
     }
     case 'platform.settings': {

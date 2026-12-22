@@ -127,6 +127,9 @@ function LockedAccessCell({ label }: { label: string }) {
 export function PermissionMatrix() {
   const { access, user, refreshProfile } = useAuth();
   const canManage = usePermission('members.permissions');
+  const isPlatformOwnerWorkspace = Boolean(
+    access?.isPlatformOwner && access?.impersonating
+  );
   const [registry, setRegistry] = useState<RegistryPermission[]>([]);
   const [roles, setRoles] = useState<MatrixRole[]>([]);
   const [members, setMembers] = useState<MatrixMember[]>([]);
@@ -142,6 +145,7 @@ export function PermissionMatrix() {
   const [overrideEdits, setOverrideEdits] = useState<Record<string, OverrideMap>>({});
   const [lineEdits, setLineEdits] = useState<Record<string, string[]>>({});
   const [nameEdits, setNameEdits] = useState<Record<string, string>>({});
+  const [platformEdits, setPlatformEdits] = useState<Record<string, string[]>>({});
 
   const load = useCallback(async () => {
     setError(null);
@@ -178,15 +182,19 @@ export function PermissionMatrix() {
   const roleById = useMemo(() => new Map(roles.map((role) => [role.id, role])), [roles]);
   const groups = useMemo(() => {
     const term = permissionSearch.trim().toLowerCase();
+    const visible = registry.filter(
+      (permission) =>
+        !permission.platform_controlled || isPlatformOwnerWorkspace
+    );
     const filtered = term
-      ? registry.filter((permission) =>
+      ? visible.filter((permission) =>
           `${permission.key} ${permission.name} ${permission.description} ${permission.module}`
             .toLowerCase()
             .includes(term)
         )
-      : registry;
+      : visible;
     return groupPermissions(filtered);
-  }, [registry, permissionSearch]);
+  }, [registry, permissionSearch, isPlatformOwnerWorkspace]);
   const allModules = useMemo(() => groups.map((group) => group.module), [groups]);
   const filteredMembers = useMemo(
     () =>
@@ -233,9 +241,15 @@ export function PermissionMatrix() {
   const memberEditable = useCallback(
     (member: MatrixMember) =>
       canAdminister &&
+      !isPlatformOwnerWorkspace &&
       member.membership_role === 'member' &&
       member.user_id !== user?.id,
-    [canAdminister, user?.id]
+    [canAdminister, isPlatformOwnerWorkspace, user?.id]
+  );
+  const getPlatformGrants = useCallback(
+    (member: MatrixMember) =>
+      platformEdits[member.user_id] ?? member.platform_grants ?? [],
+    [platformEdits]
   );
   const delegable = useCallback(
     (permission: RegistryPermission) =>
@@ -254,10 +268,28 @@ export function PermissionMatrix() {
       const after = getLines(member);
       return sameKeys(before, after) ? [] : [{ member, before, after }];
     });
-    return { overrideChanges, lineChanges };
-  }, [members, getOverrides, getLines]);
+    const platformChanges = members.flatMap((member) => {
+      const before = new Set(member.platform_grants ?? []);
+      const after = new Set(getPlatformGrants(member));
+      const added = [...after].filter((key) => !before.has(key));
+      const removed = [...before].filter((key) => !after.has(key));
+      return [
+        ...added.map((key) => ({ member, key, granted: true })),
+        ...removed.map((key) => ({ member, key, granted: false })),
+      ];
+    });
+    return { overrideChanges, lineChanges, platformChanges };
+  }, [members, getOverrides, getLines, getPlatformGrants]);
 
-  const changeCount = changes.overrideChanges.length + changes.lineChanges.length;
+  const changeCount =
+    changes.overrideChanges.length +
+    changes.lineChanges.length +
+    changes.platformChanges.length;
+
+  const permissionNames = useMemo(
+    () => new Map(registry.map((permission) => [permission.key, permission.name])),
+    [registry]
+  );
 
   const changePreview = useMemo(() => {
     const preview: string[] = [];
@@ -273,8 +305,13 @@ export function PermissionMatrix() {
         `${change.member.full_name || change.member.email}: ${diff.added.length} WhatsApp number grant${diff.added.length === 1 ? '' : 's'} added, ${diff.removed.length} removed`
       );
     }
+    for (const change of changes.platformChanges) {
+      preview.push(
+        `${change.member.full_name || change.member.email}: ${permissionNames.get(change.key) ?? change.key} ${change.granted ? 'granted' : 'revoked'}`
+      );
+    }
     return preview;
-  }, [changes]);
+  }, [changes, permissionNames]);
 
   const mutate = useCallback(
     async (action: string, target: string | null, payload: object) => {
@@ -290,6 +327,7 @@ export function PermissionMatrix() {
   const discardEdits = useCallback(() => {
     setOverrideEdits({});
     setLineEdits({});
+    setPlatformEdits({});
   }, []);
 
   const saveChanges = async () => {
@@ -307,6 +345,23 @@ export function PermissionMatrix() {
         await mutate('lines', change.member.user_id, {
           line_ids: uniqueSorted(change.after),
           expected_line_ids: uniqueSorted(change.before),
+        });
+      }
+      for (const change of changes.platformChanges) {
+        const targetAccountId = access?.account?.id;
+        if (!targetAccountId) throw new Error('Organization is not loaded');
+        await requestJson('/api/platform', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'set_platform_permission',
+            account_id: targetAccountId,
+            target: change.member.user_id,
+            payload: {
+              permission_key: change.key,
+              granted: change.granted,
+            },
+          }),
         });
       }
       discardEdits();
@@ -388,6 +443,17 @@ export function PermissionMatrix() {
     }));
   };
 
+  const togglePlatformPermission = (member: MatrixMember, key: string) => {
+    if (!isPlatformOwnerWorkspace) return;
+    setPlatformEdits((current) => {
+      const grants = current[member.user_id] ?? member.platform_grants ?? [];
+      const next = grants.includes(key)
+        ? grants.filter((grant) => grant !== key)
+        : [...grants, key];
+      return { ...current, [member.user_id]: next };
+    });
+  };
+
   const resetMemberOverrides = (member: MatrixMember) => {
     if (!memberEditable(member)) return;
     setOverrideEdits((current) => ({ ...current, [member.user_id]: {} }));
@@ -458,8 +524,14 @@ export function PermissionMatrix() {
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2.5 rounded-full bg-amber-500" /> individual exception
           </span>
+          {isPlatformOwnerWorkspace && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full bg-sky-500" /> platform-controlled grant
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5">
             <Lock className="size-3" /> Admin automatically has full access
+            {isPlatformOwnerWorkspace ? ' (except platform-controlled permissions)' : ''}
           </span>
           <span>
             Select a user column header to inspect or rename that user. Use Save changes at the bottom to apply permission edits.
@@ -530,7 +602,11 @@ export function PermissionMatrix() {
                       selectedMember,
                       getMemberRoleKeys(selectedMember),
                       getOverrides(selectedMember),
-                      permission.key
+                      permission.key,
+                      {
+                        platformControlled: permission.platform_controlled,
+                        platformGrants: getPlatformGrants(selectedMember),
+                      }
                     ).effective
                 ).length
               }{' '}
@@ -552,7 +628,9 @@ export function PermissionMatrix() {
         <div className="border-b p-4">
           <h2 className="font-semibold">Feature permissions</h2>
           <p className="text-sm text-muted-foreground">
-            Select exactly what each User can access. Admins are locked because they automatically have full organization access.
+            {isPlatformOwnerWorkspace
+              ? 'Platform Owner view: only platform-controlled permissions can be changed here. Organization Admins manage the remaining permissions.'
+              : 'Select exactly what each User can access. Admins are locked because they automatically have full organization access, except permissions controlled by the Platform Owner.'}
           </p>
         </div>
         <div className="max-h-[68vh] overflow-auto">
@@ -608,10 +686,13 @@ export function PermissionMatrix() {
                     members={filteredMembers}
                     getMemberRoleKeys={getMemberRoleKeys}
                     getOverrides={getOverrides}
+                    getPlatformGrants={getPlatformGrants}
                     memberEditable={memberEditable}
                     toggleMemberPermission={toggleMemberPermission}
                     toggleMemberModule={toggleMemberModule}
+                    togglePlatformPermission={togglePlatformPermission}
                     delegable={delegable}
+                    isPlatformOwnerWorkspace={isPlatformOwnerWorkspace}
                   />
                 );
               })}
@@ -736,10 +817,13 @@ function PermissionGroupRows({
   members,
   getMemberRoleKeys,
   getOverrides,
+  getPlatformGrants,
   memberEditable,
   toggleMemberPermission,
   toggleMemberModule,
+  togglePlatformPermission,
   delegable,
+  isPlatformOwnerWorkspace,
 }: {
   group: ReturnType<typeof groupPermissions>[number];
   keys: string[];
@@ -748,11 +832,17 @@ function PermissionGroupRows({
   members: MatrixMember[];
   getMemberRoleKeys: (member: MatrixMember) => string[];
   getOverrides: (member: MatrixMember) => OverrideMap;
+  getPlatformGrants: (member: MatrixMember) => string[];
   memberEditable: (member: MatrixMember) => boolean;
   toggleMemberPermission: (member: MatrixMember, key: string) => void;
   toggleMemberModule: (member: MatrixMember, keys: string[], enabled: boolean) => void;
+  togglePlatformPermission: (member: MatrixMember, key: string) => void;
   delegable: (permission: RegistryPermission) => boolean;
+  isPlatformOwnerWorkspace: boolean;
 }) {
+  const toggleKeys = group.permissions
+    .filter((permission) => !permission.platform_controlled)
+    .map((permission) => permission.key);
   return (
     <>
       <tr className="bg-muted/45">
@@ -769,7 +859,7 @@ function PermissionGroupRows({
           const roleKeys = getMemberRoleKeys(member);
           const overrides = getOverrides(member);
           const state = moduleCheckState(
-            keys,
+            toggleKeys,
             (key) => memberPermissionState(member, roleKeys, overrides, key).effective
           );
           const locked = ['owner', 'admin'].includes(member.membership_role);
@@ -780,10 +870,14 @@ function PermissionGroupRows({
               ) : (
                 <MatrixCheckbox
                   state={state}
-                  disabled={!memberEditable(member)}
+                  disabled={!memberEditable(member) || toggleKeys.length === 0}
                   label={`${state === 'checked' ? 'Clear' : 'Select'} all ${group.label} permissions for ${member.full_name || member.email}`}
-                  title={`${state === 'checked' ? 'Clear' : 'Select'} all in ${group.label}`}
-                  onToggle={() => toggleMemberModule(member, keys, state !== 'checked')}
+                  title={
+                    isPlatformOwnerWorkspace
+                      ? 'Platform Owner can only change platform-controlled permissions here'
+                      : `${state === 'checked' ? 'Clear' : 'Select'} all in ${group.label}`
+                  }
+                  onToggle={() => toggleMemberModule(member, toggleKeys, state !== 'checked')}
                 />
               )}
             </td>
@@ -791,60 +885,100 @@ function PermissionGroupRows({
         })}
       </tr>
       {open &&
-        group.permissions.map((permission) => (
-          <tr key={permission.key} className="hover:bg-muted/25">
-            <td className="sticky left-0 z-10 border-b bg-card px-3 py-2 shadow-[1px_0_0_0_var(--border)]">
-              <div className="pl-8">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{permission.name}</span>
-                  <code className="rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">{permission.key}</code>
+        group.permissions.map((permission) => {
+          const platformControlled = Boolean(permission.platform_controlled);
+          return (
+            <tr key={permission.key} className="hover:bg-muted/25">
+              <td className="sticky left-0 z-10 border-b bg-card px-3 py-2 shadow-[1px_0_0_0_var(--border)]">
+                <div className="pl-8">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{permission.name}</span>
+                    <code className="rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">{permission.key}</code>
+                    {platformControlled && (
+                      <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                        Platform Owner only
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 max-w-[290px] text-xs whitespace-normal text-muted-foreground">
+                    {permission.description}
+                  </p>
                 </div>
-                <p className="mt-0.5 max-w-[290px] text-xs whitespace-normal text-muted-foreground">
-                  {permission.description}
-                </p>
-              </div>
-            </td>
-            {members.map((member) => {
-              const state = memberPermissionState(
-                member,
-                getMemberRoleKeys(member),
-                getOverrides(member),
-                permission.key
-              );
-              const notDelegable = !delegable(permission as RegistryPermission);
-              const disabled = state.locked || !memberEditable(member) || notDelegable;
-              return (
-                <td key={member.user_id} className={cn('border-b px-2 py-2 text-center', state.override && 'bg-amber-50/70 dark:bg-amber-950/20')}>
-                  {state.locked ? (
-                    <LockedAccessCell label="Admins automatically have full organization access" />
-                  ) : (
-                    <MatrixCheckbox
-                      state={state.effective ? 'checked' : 'unchecked'}
-                      disabled={disabled}
-                      label={`${state.effective ? 'Restrict' : 'Allow'} ${permission.name} for ${member.full_name || member.email}`}
-                      title={
-                        notDelegable
-                          ? 'You cannot delegate this permission'
-                          : state.override === 'grant'
-                            ? 'Granted individually — click to revoke'
-                            : state.override === 'deny'
-                              ? 'Denied individually — click to clear the denial'
-                              : state.effective
-                                ? 'Included in the User baseline — click to deny individually'
-                                : 'Not allowed — click to grant individually'
-                      }
-                      onToggle={() => toggleMemberPermission(member, permission.key)}
+              </td>
+              {members.map((member) => {
+                const state = memberPermissionState(
+                  member,
+                  getMemberRoleKeys(member),
+                  getOverrides(member),
+                  permission.key,
+                  {
+                    platformControlled,
+                    platformGrants: getPlatformGrants(member),
+                  }
+                );
+                if (platformControlled) {
+                  const disabled = !isPlatformOwnerWorkspace;
+                  return (
+                    <td
+                      key={member.user_id}
                       className={cn(
-                        state.override && 'border-amber-500 data-[checked]:border-amber-600 data-[checked]:bg-amber-500',
-                        !state.override && state.effective && 'data-[checked]:border-emerald-600 data-[checked]:bg-emerald-600'
+                        'border-b px-2 py-2 text-center',
+                        state.effective && 'bg-sky-50/70 dark:bg-sky-950/20'
                       )}
-                    />
-                  )}
-                </td>
-              );
-            })}
-          </tr>
-        ))}
+                    >
+                      <MatrixCheckbox
+                        state={state.effective ? 'checked' : 'unchecked'}
+                        disabled={disabled}
+                        label={`${state.effective ? 'Revoke' : 'Allow'} ${permission.name} for ${member.full_name || member.email}`}
+                        title={
+                          state.effective
+                            ? 'Granted by Platform Owner — click to revoke'
+                            : 'Not granted — click to allow'
+                        }
+                        onToggle={() => togglePlatformPermission(member, permission.key)}
+                        className={cn(
+                          state.effective &&
+                            'data-[checked]:border-sky-600 data-[checked]:bg-sky-600'
+                        )}
+                      />
+                    </td>
+                  );
+                }
+                const notDelegable = !delegable(permission as RegistryPermission);
+                const disabled = state.locked || !memberEditable(member) || notDelegable;
+                return (
+                  <td key={member.user_id} className={cn('border-b px-2 py-2 text-center', state.override && 'bg-amber-50/70 dark:bg-amber-950/20')}>
+                    {state.locked ? (
+                      <LockedAccessCell label="Admins automatically have full organization access" />
+                    ) : (
+                      <MatrixCheckbox
+                        state={state.effective ? 'checked' : 'unchecked'}
+                        disabled={disabled}
+                        label={`${state.effective ? 'Restrict' : 'Allow'} ${permission.name} for ${member.full_name || member.email}`}
+                        title={
+                          notDelegable
+                            ? 'You cannot delegate this permission'
+                            : state.override === 'grant'
+                              ? 'Granted individually — click to revoke'
+                              : state.override === 'deny'
+                                ? 'Denied individually — click to clear the denial'
+                                : state.effective
+                                  ? 'Included in the User baseline — click to deny individually'
+                                  : 'Not allowed — click to grant individually'
+                        }
+                        onToggle={() => toggleMemberPermission(member, permission.key)}
+                        className={cn(
+                          state.override && 'border-amber-500 data-[checked]:border-amber-600 data-[checked]:bg-amber-500',
+                          !state.override && state.effective && 'data-[checked]:border-emerald-600 data-[checked]:bg-emerald-600'
+                        )}
+                      />
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          );
+        })}
     </>
   );
 }

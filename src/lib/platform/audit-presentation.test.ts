@@ -641,6 +641,61 @@ describe('describeAuditEvent', () => {
     expect(deleted.headline).toBe('deleted an automation');
   });
 
+  it('describes platform permission grants and recording deletions', () => {
+    const granted = describeAuditEvent(
+      event({
+        action: 'platform.set_platform_permission',
+        resource: 'platform',
+        target_kind: 'user',
+        target_label: 'Nityy',
+        details: {
+          permission_key: 'calls.delete_recordings',
+          granted: true,
+        },
+      }),
+      refs
+    );
+    expect(granted.headline).toBe(
+      'granted Delete Call Recordings to Nityy'
+    );
+    expect(granted.tone).toBe('positive');
+    expect(granted.changes).toEqual([
+      { kind: 'added', text: 'Delete Call Recordings: granted' },
+    ]);
+
+    const revoked = describeAuditEvent(
+      event({
+        action: 'platform.set_platform_permission',
+        resource: 'platform',
+        target_kind: 'user',
+        target_label: 'Nityy',
+        details: {
+          permission_key: 'calls.delete_recordings',
+          granted: false,
+        },
+      }),
+      refs
+    );
+    expect(revoked.headline).toBe(
+      'revoked Delete Call Recordings from Nityy'
+    );
+    expect(revoked.tone).toBe('warning');
+
+    const deletedRecording = describeAuditEvent(
+      event({
+        action: 'recording.delete',
+        actor_kind: 'member',
+        resource: 'voice_calls',
+        details: { run_id: 'run-1', had_drive_export: true },
+      }),
+      refs
+    );
+    expect(deletedRecording.headline).toBe('deleted a call recording');
+    expect(deletedRecording.changes).toEqual([
+      { kind: 'info', text: 'Google Drive copy deleted' },
+    ]);
+  });
+
   it('describes WhatsApp line disconnects and WABA actions', () => {
     const disconnect = describeAuditEvent(
       event({
@@ -854,6 +909,9 @@ describe('categories and search', () => {
     expect(categoryForAction('platform.line_disconnect')).toBe('whatsapp');
     expect(categoryForAction('platform.workspace_write')).toBe('workspace');
     expect(categoryForAction('platform.registry')).toBe('platform');
+    expect(categoryForAction('platform.set_platform_permission')).toBe(
+      'people'
+    );
     expect(categoryForAction('platform.read')).toBe('views');
     expect(categoryForAction('unknown.action')).toBe('other');
 

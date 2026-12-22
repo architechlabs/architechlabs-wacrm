@@ -72,6 +72,30 @@ describe('permission matrix model', () => {
     ).toMatchObject({ effective: true, locked: true, source: 'membership' });
   });
 
+  it('derives platform-controlled state from explicit platform grants for any role', () => {
+    const admin = { ...member(), membership_role: 'admin' as const };
+    expect(
+      memberPermissionState(admin, [], {}, 'calls.delete_recordings', {
+        platformControlled: true,
+        platformGrants: [],
+      })
+    ).toMatchObject({
+      effective: false,
+      locked: false,
+      source: 'platform-none',
+    });
+    expect(
+      memberPermissionState(admin, [], {}, 'calls.delete_recordings', {
+        platformControlled: true,
+        platformGrants: ['calls.delete_recordings'],
+      })
+    ).toMatchObject({
+      effective: true,
+      locked: false,
+      source: 'platform-grant',
+    });
+  });
+
   it('cycles member cells through minimal exceptions and back to inheritance', () => {
     const roleKeys = ['contacts.view'];
     let overrides = nextMemberOverrides({}, roleKeys, 'contacts.delete');

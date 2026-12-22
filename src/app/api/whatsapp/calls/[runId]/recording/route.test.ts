@@ -3,35 +3,64 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   call: null as null | {
     id: string;
+    account_id?: string;
     recording_path: string | null;
     recording_mime: string | null;
+    export_file_id?: string | null;
   },
   uploads: [] as Array<{ bucket: string; path: string; opts: unknown }>,
   updates: [] as Array<Record<string, unknown>>,
   download: null as null | Blob,
+  storageRemoved: [] as string[],
+  removeError: null as null | string,
+  permissionDenied: false,
+  rpcCalls: [] as Array<{ fn: string; args: Record<string, unknown> }>,
+  rpcError: null as null | { code?: string; message: string },
+  driveDeleted: [] as string[],
+  driveError: null as null | Error,
 }));
 
 vi.mock('@/lib/auth/account', () => ({
-  requirePermission: async () => ({
-    supabase: {
-      from: () => ({
-        select: () => ({
-          eq: () => ({
+  requirePermission: async () => {
+    if (state.permissionDenied) {
+      throw Object.assign(new Error('Missing permission'), { status: 403 });
+    }
+    return {
+      supabase: {
+        from: () => ({
+          select: () => ({
             eq: () => ({
-              maybeSingle: async () => ({ data: state.call, error: null }),
+              eq: () => ({
+                maybeSingle: async () => ({ data: state.call, error: null }),
+              }),
             }),
           }),
         }),
-      }),
-    },
-    accountId: 'acc-1',
-    userId: 'user-1',
-  }),
+        rpc: async (fn: string, args: Record<string, unknown>) => {
+          state.rpcCalls.push({ fn, args });
+          return { error: state.rpcError };
+        },
+      },
+      accountId: 'acc-1',
+      userId: 'user-1',
+    };
+  },
   toErrorResponse: (error: { status?: number; message?: string }) =>
     Response.json(
       { error: error.message ?? 'Internal server error' },
       { status: error.status ?? 500 }
     ),
+}));
+
+vi.mock('@/lib/recordings/delete-drive-export', () => ({
+  deleteDriveExportFile: async (
+    _db: unknown,
+    params: { accountId: string; fileId: string }
+  ) => {
+    if (state.driveError) throw state.driveError;
+    state.driveDeleted.push(params.fileId);
+    return 'deleted';
+  },
 }));
 
 vi.mock('@/lib/flows/admin-client', () => ({
@@ -43,13 +72,23 @@ vi.mock('@/lib/flows/admin-client', () => ({
           return { error: null };
         },
         download: async () => ({ data: state.download, error: null }),
+        remove: async (paths: string[]) => {
+          if (state.removeError) {
+            return { error: { message: state.removeError } };
+          }
+          state.storageRemoved.push(...paths.map((p) => `${bucket}:${p}`));
+          return { error: null };
+        },
       }),
     },
-    from: () => {
+    from: (table: string) => {
       const chain: Record<string, unknown> = {
         select: () => chain,
         eq: () => chain,
-        maybeSingle: async () => ({ data: null, error: null }),
+        maybeSingle: async () => ({
+          data: table === 'voice_calls' ? state.call : null,
+          error: null,
+        }),
         update: (values: Record<string, unknown>) => ({
           eq: () => ({
             eq: async () => {
@@ -64,7 +103,8 @@ vi.mock('@/lib/flows/admin-client', () => ({
   }),
 }));
 
-import { GET, POST } from './route';
+import { GoogleDriveError } from '@/lib/recordings/google-drive';
+import { DELETE, GET, POST } from './route';
 
 const RUN_ID = '11111111-1111-4111-8111-111111111111';
 const ctx = { params: Promise.resolve({ runId: RUN_ID }) };
@@ -85,6 +125,13 @@ beforeEach(() => {
   state.uploads = [];
   state.updates = [];
   state.download = null;
+  state.storageRemoved = [];
+  state.removeError = null;
+  state.permissionDenied = false;
+  state.rpcCalls = [];
+  state.rpcError = null;
+  state.driveDeleted = [];
+  state.driveError = null;
 });
 
 describe('POST /api/whatsapp/calls/[runId]/recording', () => {
@@ -174,5 +221,109 @@ describe('GET /api/whatsapp/calls/[runId]/recording', () => {
       ctx
     );
     expect(res.status).toBe(404);
+  });
+});
+
+describe('DELETE /api/whatsapp/calls/[runId]/recording', () => {
+  beforeEach(() => {
+    state.call = {
+      id: RUN_ID,
+      account_id: 'acc-1',
+      recording_path: `account-acc-1/${RUN_ID}.webm`,
+      recording_mime: 'audio/webm',
+      export_file_id: null,
+    };
+  });
+
+  function deleteRequest() {
+    return new Request(
+      `https://app.test/api/whatsapp/calls/${RUN_ID}/recording`,
+      { method: 'DELETE' }
+    );
+  }
+
+  it('removes the storage file and clears metadata through the RPC', async () => {
+    const res = await DELETE(deleteRequest(), ctx);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(state.storageRemoved).toEqual([
+      `call-recordings:account-acc-1/${RUN_ID}.webm`,
+    ]);
+    expect(state.rpcCalls).toEqual([
+      { fn: 'delete_call_recording', args: { p_run_id: RUN_ID } },
+    ]);
+    expect(state.driveDeleted).toEqual([]);
+  });
+
+  it('deletes the Google Drive copy before clearing metadata', async () => {
+    state.call = {
+      ...state.call!,
+      export_file_id: 'drive-file-1',
+    };
+    const res = await DELETE(deleteRequest(), ctx);
+    expect(res.status).toBe(200);
+    expect(state.driveDeleted).toEqual(['drive-file-1']);
+    expect(state.storageRemoved).toHaveLength(1);
+    expect(state.rpcCalls).toHaveLength(1);
+  });
+
+  it('returns 404 when the recording does not exist', async () => {
+    state.call = { id: RUN_ID, recording_path: null, recording_mime: null };
+    const res = await DELETE(deleteRequest(), ctx);
+    expect(res.status).toBe(404);
+    expect(state.storageRemoved).toHaveLength(0);
+    expect(state.rpcCalls).toHaveLength(0);
+  });
+
+  it('aborts without deleting local data when Drive deletion fails', async () => {
+    state.call = { ...state.call!, export_file_id: 'drive-file-1' };
+    state.driveError = new GoogleDriveError('Drive delete failed', {
+      code: 'delete_failed',
+    });
+    const res = await DELETE(deleteRequest(), ctx);
+    expect(res.status).toBe(502);
+    expect(state.storageRemoved).toHaveLength(0);
+    expect(state.rpcCalls).toHaveLength(0);
+  });
+
+  it('reports a disconnected Drive connection when a Drive copy exists', async () => {
+    state.call = { ...state.call!, export_file_id: 'drive-file-1' };
+    state.driveError = new GoogleDriveError('Google Drive is not connected', {
+      code: 'not_connected',
+    });
+    const res = await DELETE(deleteRequest(), ctx);
+    expect(res.status).toBe(409);
+    expect(state.storageRemoved).toHaveLength(0);
+    expect(state.rpcCalls).toHaveLength(0);
+  });
+
+  it('leaves metadata intact when the storage removal fails', async () => {
+    state.removeError = 'storage unavailable';
+    const res = await DELETE(deleteRequest(), ctx);
+    expect(res.status).toBe(500);
+    expect(state.rpcCalls).toHaveLength(0);
+  });
+
+  it('maps RPC errors to 403 and 404', async () => {
+    state.rpcError = { code: '42501', message: 'Permission denied' };
+    expect((await DELETE(deleteRequest(), ctx)).status).toBe(403);
+
+    state.rpcError = { code: 'P0002', message: 'Recording not found' };
+    expect((await DELETE(deleteRequest(), ctx)).status).toBe(404);
+  });
+
+  it('rejects callers without the delete permission', async () => {
+    state.permissionDenied = true;
+    const res = await DELETE(deleteRequest(), ctx);
+    expect(res.status).toBe(403);
+    expect(state.storageRemoved).toHaveLength(0);
+    expect(state.rpcCalls).toHaveLength(0);
+  });
+
+  it('rejects an invalid call id', async () => {
+    const res = await DELETE(deleteRequest(), {
+      params: Promise.resolve({ runId: 'not-a-uuid' }),
+    });
+    expect(res.status).toBe(400);
   });
 });

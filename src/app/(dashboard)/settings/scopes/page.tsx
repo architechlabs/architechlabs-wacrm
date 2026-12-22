@@ -46,8 +46,9 @@ export default function PermissionScopesPage() {
         <p className="mt-1 text-sm text-muted-foreground">
           Review organization users, rename them when needed, and select exactly
           which CRM features and WhatsApp numbers each User can access. Admins
-          automatically have full access. Changes are saved through audited
-          access-management RPCs and apply only to this organization.
+          automatically have full access, except permissions controlled by the
+          Platform Owner. Changes are saved through audited access-management
+          RPCs and apply only to this organization.
         </p>
       </header>
       <PermissionMatrix />
