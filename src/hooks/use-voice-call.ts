@@ -430,7 +430,7 @@ export function useVoiceCall() {
         micSource.connect(node);
         node.connect(ctx.destination);
         // Recording tap: mix the microphone with the remote party's audio
-        // (the worklet's output) â€” Web Audio sums both inputs.
+        // (the worklet's output) — Web Audio sums both inputs.
         const recordDest = ctx.createMediaStreamDestination();
         micSource.connect(recordDest);
         node.connect(recordDest);

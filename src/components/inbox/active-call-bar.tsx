@@ -26,13 +26,13 @@ function formatDuration(seconds: number): string {
 function statusLabel(call: ActiveVoiceCall, elapsedSeconds: number): string {
   switch (call.state) {
     case 'connecting':
-      return 'Preparing audioâ€¦';
+      return 'Preparing audio…';
     case 'queued':
-      return 'Waiting for voice bridgeâ€¦';
+      return 'Connecting audio…';
     case 'requesting':
-      return 'Dialingâ€¦';
+      return 'Dialing…';
     case 'ringing':
-      return 'Ringingâ€¦';
+      return call.direction === 'outbound' ? 'Calling on WhatsApp…' : 'Ringing…';
     case 'active':
       return formatDuration(elapsedSeconds);
     case 'ended':
@@ -96,7 +96,7 @@ export function ActiveCallBar({
           </p>
           <p className="truncate text-xs text-zinc-400">
             {statusLabel(call, elapsedSeconds)}
-            {recording && !isTerminal ? ' Â· Recording' : ''}
+            {recording && !isTerminal ? ' · Recording' : ''}
           </p>
         </div>
       </div>
