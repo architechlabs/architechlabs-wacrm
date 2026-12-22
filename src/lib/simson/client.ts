@@ -129,12 +129,26 @@ async function simsonFetch<T>(
       redirect: 'manual',
       signal: AbortSignal.timeout(path.endsWith('/lines/sync') ? 13000 : 6500),
     });
+  let replayed = false;
+  async function requestOnceMore() {
+    replayed = true;
+    await new Promise(resolve => setTimeout(resolve, 180));
+    return request();
+  }
   let response: Response;
   try {
-    response = await request().catch(async (err) => {
-      if (!dispatch) throw err;
-      return request();
-    });
+    const recoverable = dispatch || path.endsWith('/senders');
+    try {
+      response = await request();
+      if (recoverable && [502, 503, 504].includes(response.status) &&
+          !response.headers.has('Retry-After')) {
+        void response.body?.cancel().catch(() => {});
+        response = await requestOnceMore();
+      }
+    } catch (err) {
+      if (!recoverable || replayed) throw err;
+      response = await requestOnceMore();
+    }
   } catch (error) {
     const timeout =
       error instanceof Error &&
@@ -182,7 +196,13 @@ async function simsonFetch<T>(
   if (!response.ok) {
     const code =
       typeof parsed.code === 'string' ? parsed.code : `http_${response.status}`;
+    if (dispatch && response.status >= 500) {
+      throw new SimsonApiError('Checking whether the call started. Please wait before dialing again.', {
+        status: 503, code: 'submission_uncertain',
+      });
+    }
     const hints: Record<string, string> = {
+      unavailable: 'Calling is temporarily unavailable. Try again shortly.',
       destination_not_allowed:
         'Check the contact country code and whether this line allows the destination.',
       source_busy:
@@ -260,7 +280,7 @@ export function selectMediaSource(
   const sender = senders.find((s) => s.from === normalizedFrom);
   if (!sender) {
     throw new SimsonApiError(
-      `Calling is not active on ${normalizedFrom}. Open Settings → WhatsApp → Sync numbers to check voice readiness. No other number was used.`,
+      `Calling is not active on ${normalizedFrom}. Open Settings â†’ WhatsApp â†’ Sync numbers to check voice readiness. No other number was used.`,
       { status: 403, code: 'from_not_allowed' }
     );
   }

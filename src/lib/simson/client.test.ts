@@ -37,6 +37,20 @@ describe('simson client', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('replays a 503 once with exactly the same outbound key and body', async () => {
+    const { startWhatsAppCall } = await import('./client');
+    const runId = 'badf3f77-6263-4302-95e2-38d621e93d56';
+    const f = vi.spyOn(globalThis,'fetch')
+      .mockResolvedValueOnce(Response.json({code:'unavailable'}, {status:503}))
+      .mockResolvedValueOnce(Response.json({id:runId,state:'queued'}));
+    await expect(startWhatsAppCall({runId,from:'+12025550120',to:'+12025550121',mediaSource:'media:'+runId})).resolves.toMatchObject({id:runId});
+    expect(f).toHaveBeenCalledTimes(2);
+    for (const [, options] of f.mock.calls) {
+      expect(new Headers(options?.headers).get('Idempotency-Key')).toBe(runId);
+      expect(options?.body).toEqual(f.mock.calls[0][1]?.body);
+    }
+  });
+
   afterEach(() => {
     process.env = { ...origEnv };
     vi.restoreAllMocks();
