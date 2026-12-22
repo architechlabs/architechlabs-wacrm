@@ -1,4 +1,4 @@
-import { acceptsVoiceState } from '@/lib/simson/voice-state';
+import { acceptsVoiceState, missingSubmission } from '@/lib/simson/voice-state';
 import { NextResponse } from 'next/server';
 import {
   requireAnyPermission,
@@ -59,7 +59,8 @@ export async function GET(
         const updates: Record<string, unknown> = {
           state: remote.state || call.state,
           simson_call_id: remote.call_id ?? call.simson_call_id,
-          failure_code: remote.failure_code ?? call.failure_code,
+          failure_code: remote.failure_code ??
+            (call.failure_code === 'submission_uncertain' ? null : call.failure_code),
           updated_at: now,
         };
         if (remote.state === 'active' && !call.answered_at) {
@@ -87,7 +88,18 @@ export async function GET(
           .eq('direction', 'outbound')
           .maybeSingle();
         return NextResponse.json({ call: latest ?? call });
-      } catch {
+      } catch (error) {
+        if (error instanceof SimsonApiError &&
+            missingSubmission(call, error.status, error.code)) {
+          const now = new Date().toISOString();
+          const { data: failed } = await supabase.from('voice_calls')
+            .update({state:'rejected', failure_code:'submission_not_found',
+              ended_at:now, updated_at:now})
+            .eq('id',runId).eq('account_id',accountId).eq('direction','outbound')
+            .eq('state','uncertain').is('simson_call_id',null)
+            .select('*').maybeSingle();
+          if (failed) return NextResponse.json({ call: failed });
+        }
         return NextResponse.json({ call });
       }
     }

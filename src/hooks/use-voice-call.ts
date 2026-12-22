@@ -574,6 +574,7 @@ export function useVoiceCall() {
           if (msg.type === 'simson_connected') {
             if (s.ctx.state !== 'running') void s.ctx.resume().catch(() => {});
             s.ready = true;
+            // Only advance the card once both authenticated sockets are ready.
             applyOutboundState(s.id, 'requesting', null);
             clearTimeout(s.deadline);
           }
@@ -770,6 +771,7 @@ export function useVoiceCall() {
 }
 
 export function voiceFailureLabel(code: string) {
+  if (code === 'submission_not_found') return 'Simson did not receive this call. The recipient was not dialed.';
   if (code === 'call_rejected')
     return 'Could not connect the call. Check calling permission for this WhatsApp number and contact.';
   return String(code).replaceAll('_', ' ');
