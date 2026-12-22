@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { PhoneIncoming, PhoneOutgoing, PhoneMissed } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { usePermission } from "@/hooks/use-permission";
+import { RecordingPlayer } from "@/components/recordings/recording-player";
 import type { VoiceCall } from "@/types";
 import {
   callLogState,
@@ -115,13 +116,12 @@ export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
           </div>
         </div>
         {hasRecording && (
-          <audio
-            controls
-            preload="none"
+          <RecordingPlayer
             src={`/api/whatsapp/calls/${call.id}/recording`}
-            aria-label={t("recording")}
-            title={t("recording")}
-            className="h-8 w-56 max-w-full"
+            durationSeconds={call.recording_duration_seconds}
+            ariaLabel={t("recording")}
+            compact
+            className="w-56 max-w-full"
           />
         )}
       </div>

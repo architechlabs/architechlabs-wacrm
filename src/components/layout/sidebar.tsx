@@ -11,6 +11,7 @@ import { BrandLockup } from '@/components/brand-lockup';
 import { SidebarNumberSwitcher } from '@/components/inbox/sidebar-number-switcher';
 import {
   KeyRound,
+  AudioLines,
   Bell,
   Bot,
   Camera,
@@ -59,6 +60,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: '/dashboard', labelKey: 'dashboard', icon: LayoutDashboard },
   { href: '/inbox', labelKey: 'inbox', icon: MessageSquare },
+  { href: '/recordings', labelKey: 'recordings', icon: AudioLines },
   { href: '/instagram', labelKey: 'instagram', icon: Camera },
   { href: '/notifications', labelKey: 'notifications', icon: Bell },
   { href: '/contacts', labelKey: 'contacts', icon: Users },

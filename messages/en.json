@@ -50,7 +50,8 @@
     "permissionScopes": "User Permissions",
     "myPermissions": "My Permissions",
     "roleUser": "User",
-    "paymentBilling": "Payment & Billing"
+    "paymentBilling": "Payment & Billing",
+    "recordings": "Recordings"
   },
   "Billing": {
     "page": {
@@ -1936,5 +1937,23 @@
       "reindexTooltip": "Re-embed all documents (e.g. after adding an embeddings key)",
       "loading": "Loading…"
     }
+  },
+  "Recordings": {
+    "title": "Call Recordings",
+    "description": "Listen to recorded voice calls across all your WhatsApp numbers.",
+    "searchPlaceholder": "Search by contact, number or line…",
+    "lineFilterLabel": "Filter by WhatsApp number",
+    "allNumbers": "All numbers",
+    "refresh": "Refresh",
+    "loadMore": "Load more",
+    "empty": "No call recordings yet",
+    "emptyHint": "Start a call and press Record on the call card to record it.",
+    "loadFailed": "Could not load recordings.",
+    "download": "Download",
+    "incoming": "Incoming",
+    "outgoing": "Outgoing",
+    "byAgent": "by {name}",
+    "lineLabel": "Line",
+    "recording": "Call recording"
   }
 }
