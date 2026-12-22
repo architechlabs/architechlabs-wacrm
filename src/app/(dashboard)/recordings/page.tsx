@@ -29,6 +29,7 @@ import {
 } from "@/lib/recordings/recording-list";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RecordingPlayer } from "@/components/recordings/recording-player";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
@@ -299,12 +300,11 @@ export default function RecordingsPage() {
                     {t("download")}
                   </a>
                 </div>
-                <audio
-                  controls
-                  preload="none"
+                <RecordingPlayer
                   src={src}
-                  aria-label={t("recording")}
-                  className="mt-3 h-9 w-full max-w-md"
+                  durationSeconds={duration}
+                  ariaLabel={t("recording")}
+                  className="mt-3 max-w-xl"
                 />
               </li>
             );
