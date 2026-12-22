@@ -246,6 +246,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           (msg.type === 'answered_elsewhere' || msg.type === 'ended') &&
           msg.sessionId
         ) {
+          if (incomingCallRef.current?.id === msg.sessionId) incomingCallRef.current = null;
           setIncomingCall((prev) => (prev?.id === msg.sessionId ? null : prev));
           handleInboundEnded(
             msg.sessionId,
@@ -272,7 +273,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           socketsRef.current.delete(line.lineKey);
         }
         if (cancelled) return;
-        const delay = Math.min(30000, 350 * 2 ** Math.min(attempt, 7));
+        const delay = Math.min(5000, 350 * 2 ** Math.min(attempt, 7));
         const timer = setTimeout(() => {
           if (cancelled || socketsRef.current.has(line.lineKey)) return;
           if (Date.now() + 60000 >= line.expiresAt) {
@@ -354,7 +355,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         acknowledge(ws);
         probe(ws);
       }
-      if (reconnectTimers.size || !socketsRef.current.size) void loadAndConnect();
+      // A synced line can be new even while another line is online.
+      void loadAndConnect();
     };
     window.addEventListener('online', recover);
     document.addEventListener('visibilitychange', recover);

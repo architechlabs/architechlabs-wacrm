@@ -33,6 +33,7 @@ interface InboundCallSession {
   mediaRoute: string;
   simsonWs: WebSocket;
   offers: Set<WebSocket>;
+  fromNumber: string;
   winner: WebSocket | null;
   winnerUserId: string | null;
   done: boolean;
@@ -460,6 +461,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     const session = this.sessions.get(sessionId);
     if (!session || session.done) return;
     session.done = true;
+    console.info('[inbound-call] ended', {sessionId, reason, answered: !!session.winner});
     if (session.timer) {
       clearTimeout(session.timer);
       session.timer = null;
@@ -471,6 +473,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
         this.listenerToSession.delete(offeredWs);
       }
       safeSendJson(offeredWs, { type: 'ended', sessionId, reason });
+      this.offerWaiting(offeredWs, session.mediaRoute);
     }
     session.offers.clear();
 
@@ -534,7 +537,21 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     } satisfies SocketAttachment);
     safeSendJson(server, { type: 'listener_ready', lineKey });
 
+    this.offerWaiting(server, lineKey);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private offerWaiting(server: WebSocket, lineKey: string) {
+    if (server.readyState !== WebSocket.OPEN || this.listenerToSession.has(server)) return;
+    for (const session of this.sessions.values()) {
+      if (session.mediaRoute !== lineKey || session.done || session.winner ||
+          session.expiresAt <= Date.now() || session.simsonWs.readyState !== WebSocket.OPEN) continue;
+      session.offers.add(server);
+      this.listenerToSession.set(server, session.sessionId);
+      safeSendJson(server, { type: 'ringing', sessionId: session.sessionId,
+        lineKey, fromNumber: session.fromNumber });
+      break;
+    }
   }
 
   private async handleSimsonUpgrade(request: Request): Promise<Response> {
@@ -589,18 +606,6 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       request.headers.get('X-Simson-Remote-Number') ||
       request.headers.get('X-Simson-Ani');
 
-    // Diagnostic: log the inbound header NAME set once per session — never
-    // values, so no signing material, URLs or phone numbers reach the logs.
-    // One live test call is enough to reveal whether Simson carries caller
-    // identity at all and under which header. Safe to remove once the
-    // bridge contract is confirmed.
-    console.log(
-      '[inbound-call] media session headers:',
-      [...request.headers.keys()].sort().join(','),
-      '| session:',
-      check.mediaSession
-    );
-
     const availableListeners = this.ctx
       .getWebSockets('listener')
       .filter(
@@ -608,19 +613,8 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
           ws.readyState === WebSocket.OPEN && !this.listenerToSession.has(ws)
       );
 
-    if (availableListeners.length === 0) {
-      safeSendJson(server, { type: 'reject' });
-      safeClose(server, 1000, 'No listeners available');
-      this.ctx.waitUntil(
-        this.registerInboundCall(mediaRoute, sessionId, callerHint, 'ended')
-      );
-      return new Response(null, {
-        status: 101,
-        webSocket: client,
-        headers: { 'Sec-WebSocket-Protocol': SIMSON_SUBPROTOCOL },
-      });
-    }
-
+    console.info('[inbound-call] offered', {sessionId, available: availableListeners.length});
+    // Keep the offer alive during brief browser reconnects, within the original deadline.
     const timeoutMs = inboundDecisionMs(request.headers.get('X-Simson-Ring-Seconds'));
     const session: InboundCallSession = {
       expiresAt: Date.now() + timeoutMs,
@@ -634,6 +628,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
         'ringing'
       ),
       offers: new Set(availableListeners),
+      fromNumber: callerHint?.trim() || "Unknown",
       winner: null,
       winnerUserId: null,
       done: false,
@@ -773,6 +768,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
             this.listenerToSession.delete(otherWs);
           }
           safeSendJson(otherWs, { type: 'answered_elsewhere', sessionId });
+          this.offerWaiting(otherWs, session.mediaRoute);
         }
       }
       session.offers.clear();
@@ -816,8 +812,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     session.offers.delete(ws);
     if (session.winner === ws) {
       this.endSession(sessionId, 'agent_disconnected');
-    } else if (!session.winner && session.offers.size === 0) {
-      this.endSession(sessionId, 'no_listeners');
+
     }
   }
 }

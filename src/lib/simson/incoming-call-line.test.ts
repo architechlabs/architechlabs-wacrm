@@ -231,7 +231,7 @@ describe('IncomingCallLine', () => {
     expect(inboundDecisionMs('45')).toBe(45_000);
   });
 
-  it('rejects without listeners and honors the per-call ring time', async () => {
+  it('waits for a reconnect and honors the per-call ring time', async () => {
     const socketsByTag = new Map<string, FakeWebSocket[]>();
     const ctx = {
       acceptWebSocket(ws: FakeWebSocket, tags: string[] = []) {
@@ -260,7 +260,7 @@ describe('IncomingCallLine', () => {
     (globalThis as Record<string, unknown>).Response = ResponseStub;
 
     try {
-      // Case 1: no listeners -> immediate reject
+      // Case 1: no listeners -> authenticated reconnect during ringing
       const simson1 = new FakeWebSocket();
       (globalThis as Record<string, unknown>).WebSocketPair = class {
         0 = new FakeWebSocket();
@@ -286,10 +286,26 @@ describe('IncomingCallLine', () => {
           },
         }),
       );
+      expect(simson1.closed).toBe(false);
+      vi.advanceTimersByTime(2000);
+      const late = new FakeWebSocket();
+      (globalThis as Record<string, unknown>).WebSocketPair = class {
+        0 = new FakeWebSocket();
+        1 = late;
+      };
+      const token = createAgentCallWsToken(routeId, 'user-1', { secret: b64Key,
+        nowSeconds: now, ttlSeconds: 60 });
+      await line.fetch(new Request('https://example.com/ws/agent-listen?lineKey=' +
+        routeId + '&userId=user-1&token=' + encodeURIComponent(token),
+        { headers: { Upgrade: 'websocket' } }));
+      expect(late.jsonMessages()).toContainEqual(expect.objectContaining({
+        type: 'ringing', sessionId: s1, lineKey: routeId
+      }));
+      vi.advanceTimersByTime(18000);
       expect(simson1.jsonMessages()).toContainEqual({ type: 'reject' });
       expect(simson1.closed).toBe(true);
 
-      // Case 2: listener present, no answer -> reject after 6s timeout
+      // Case 2: listener present, no answer -> reject after 27s timeout
       const l1 = new FakeWebSocket();
       ctx.acceptWebSocket(l1, ['listener']);
       l1.serializeAttachment({ role: 'listener', userId: 'u1', lineKey: routeId });
