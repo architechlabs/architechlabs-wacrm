@@ -2,7 +2,16 @@ import { DurableObject, type DurableObjectState } from 'cloudflare:workers';
 import { normalizePhone, phonesMatch } from '../whatsapp/phone-utils';
 
 const INBOUND_MAX_DRIFT_SECONDS = 60;
-export const INBOUND_DECISION_TIMEOUT_MS = 6000;
+export const INBOUND_DECISION_TIMEOUT_MS = 20_000;
+
+// The outer SIP deadline is authoritative. Only use a bounded ring hint on
+// an authenticated inbound socket. Keep time for the final ready/reject.
+export function inboundDecisionMs(value: string | null) {
+  if (!value || !/^(?:[5-9]|[1-3][0-9]|4[0-5])$/.test(value)) {
+    return INBOUND_DECISION_TIMEOUT_MS;
+  }
+  return Number(value) * 1000;
+}
 const SIMSON_SUBPROTOCOL = 'simson.pcm.v1';
 const UUID_RE =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -27,6 +36,7 @@ interface InboundCallSession {
   winner: WebSocket | null;
   winnerUserId: string | null;
   done: boolean;
+  expiresAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   history: Promise<InboundLink | null>;
 }
@@ -545,7 +555,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     for (const [id, exp] of this.seenSessions) {
       if (nowSec > exp) this.seenSessions.delete(id);
     }
-    if (this.seenSessions.has(check.mediaSession)) {
+    if (this.sessions.has(check.mediaSession) || this.seenSessions.has(check.mediaSession)) {
       return new Response('Replay detected', { status: 409 });
     }
     this.seenSessions.set(
@@ -611,7 +621,9 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       });
     }
 
+    const timeoutMs = inboundDecisionMs(request.headers.get('X-Simson-Ring-Seconds'));
     const session: InboundCallSession = {
+      expiresAt: Date.now() + timeoutMs,
       sessionId,
       mediaRoute,
       simsonWs: server,
@@ -626,8 +638,10 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       winnerUserId: null,
       done: false,
       timer: setTimeout(() => {
-        this.endSession(sessionId, 'timeout');
-      }, INBOUND_DECISION_TIMEOUT_MS),
+        if (this.sessions.get(sessionId) === session && !session.winner) {
+          this.endSession(sessionId, 'timeout');
+        }
+      }, timeoutMs),
     };
     this.sessions.set(sessionId, session);
 
@@ -675,7 +689,7 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     if (attachment.role === 'simson') {
       if (typeof message === 'string' || message.byteLength !== 320) return;
       const session = this.sessions.get(attachment.sessionId);
-      if (session?.winner && session.winner.readyState === WebSocket.OPEN) {
+      if (session?.simsonWs === ws && session.winner?.readyState === WebSocket.OPEN) {
         try {
           session.winner.send(message);
         } catch {
@@ -742,6 +756,10 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       ) {
         return;
       }
+      if (Date.now() >= session.expiresAt) {
+        this.endSession(sessionId, 'timeout');
+        return;
+      }
       session.winner = ws;
       session.winnerUserId = attachment.userId;
       if (session.timer) {
@@ -783,7 +801,9 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     if (!attachment) return;
 
     if (attachment.role === 'simson') {
-      this.endSession(attachment.sessionId, 'simson_closed');
+      if (this.sessions.get(attachment.sessionId)?.simsonWs === ws) {
+        this.endSession(attachment.sessionId, 'simson_closed');
+      }
       return;
     }
 

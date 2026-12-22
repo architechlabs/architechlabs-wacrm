@@ -15,6 +15,7 @@ vi.mock('cloudflare:workers', () => ({
 import {
   IncomingCallLine,
   INBOUND_DECISION_TIMEOUT_MS,
+  inboundDecisionMs,
   verifyInboundSimsonRequest,
   verifyListenerToken,
   type IncomingCallLineEnv,
@@ -221,7 +222,16 @@ describe('IncomingCallLine', () => {
     }
   });
 
-  it('rejects immediately when no listeners are connected and rejects on 6s timeout', async () => {
+  it('bounds incoming ring windows and defaults to 20 seconds', () => {
+    expect(INBOUND_DECISION_TIMEOUT_MS).toBe(20_000);
+    for (const value of [null, '0', '4', '46', '20.5', '00', '30,5']) {
+      expect(inboundDecisionMs(value)).toBe(20_000);
+    }
+    expect(inboundDecisionMs('5')).toBe(5_000);
+    expect(inboundDecisionMs('45')).toBe(45_000);
+  });
+
+  it('rejects without listeners and honors the per-call ring time', async () => {
     const socketsByTag = new Map<string, FakeWebSocket[]>();
     const ctx = {
       acceptWebSocket(ws: FakeWebSocket, tags: string[] = []) {
@@ -304,12 +314,15 @@ describe('IncomingCallLine', () => {
             'X-Simson-App': appId,
             'X-Simson-Media-Route': routeId,
             'X-Simson-Media-Session': s2,
+            'X-Simson-Ring-Seconds': '27',
             'X-Simson-Signature': sig2,
           },
         }),
       );
       expect(simson2.closed).toBe(false);
-      vi.advanceTimersByTime(INBOUND_DECISION_TIMEOUT_MS);
+      vi.advanceTimersByTime(26_999);
+      expect(simson2.closed).toBe(false);
+      vi.advanceTimersByTime(1);
       expect(simson2.jsonMessages()).toContainEqual({ type: 'reject' });
       expect(simson2.closed).toBe(true);
       expect(l1.jsonMessages()).toContainEqual({
