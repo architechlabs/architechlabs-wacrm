@@ -1,5 +1,6 @@
 import {
   Camera,
+  CloudUpload,
   Coins,
   FileText,
   KeyRound,
@@ -28,6 +29,7 @@ export const SETTINGS_SECTIONS = [
   'security',
   'appearance',
   'whatsapp',
+  'recording-storage',
   'instagram',
   'templates',
   'quick-replies',
@@ -55,6 +57,12 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
   security: { id: 'security', label: 'Login & security', icon: Shield, group: 'account' },
   appearance: { id: 'appearance', label: 'Appearance', icon: Palette, group: 'account' },
   whatsapp: { id: 'whatsapp', label: 'WhatsApp', icon: PlugZap, group: 'workspace' },
+  'recording-storage': {
+    id: 'recording-storage',
+    label: 'Recording storage',
+    icon: CloudUpload,
+    group: 'workspace',
+  },
   instagram: { id: 'instagram', label: 'Instagram', icon: Camera, group: 'workspace' },
   templates: { id: 'templates', label: 'Templates', icon: FileText, group: 'workspace' },
   'quick-replies': { id: 'quick-replies', label: 'Quick replies', icon: Zap, group: 'workspace' },

@@ -485,7 +485,8 @@
       "cancelled": "Cancelled",
       "failed": "Call failed",
       "byAgent": "by {name}",
-      "recording": "Call recording"
+      "recording": "Call recording",
+      "openInDrive": "Open in Google Drive"
     }
   },
   "Contacts": {
@@ -1936,6 +1937,32 @@
       "reindex": "Reindex",
       "reindexTooltip": "Re-embed all documents (e.g. after adding an embeddings key)",
       "loading": "Loading…"
+    },
+    "recordingStorage": {
+      "title": "Recording storage",
+      "description": "Choose where recorded calls are stored for easy access and long-term storage.",
+      "googleDriveTitle": "Google Drive",
+      "googleDriveDescription": "Mirror every new call recording into a folder in your Google Drive. The CRM keeps its own copy for in-app playback.",
+      "notConfigured": "Google Drive export is not configured on this server yet (missing GOOGLE_DRIVE_CLIENT_ID / GOOGLE_DRIVE_CLIENT_SECRET).",
+      "statusConnected": "Connected",
+      "statusError": "Connection error — reconnect to resume exports",
+      "statusDisabled": "Disabled",
+      "folderFallback": "WhatsApp Call Recordings",
+      "counts": "{pending} exporting · {failed} failed",
+      "exportExisting": "Export existing recordings",
+      "reconnect": "Reconnect",
+      "disconnect": "Disconnect",
+      "notConnectedHint": "Connect your organization's Google Drive to automatically export every saved call recording into a WhatsApp Call Recordings folder.",
+      "connect": "Connect Google Drive",
+      "keepCopyNote": "Recordings stay in the CRM for in-app playback; the Drive folder is an extra copy in your own storage.",
+      "loadFailed": "Could not load the recording storage status.",
+      "connectedToast": "Google Drive connected.",
+      "connectFailed": "Could not connect Google Drive.",
+      "disconnectConfirm": "Disconnect Google Drive? New recordings will no longer be exported. Files already in Drive stay there.",
+      "disconnectedToast": "Google Drive disconnected.",
+      "disconnectFailed": "Could not disconnect Google Drive.",
+      "exportFailed": "Could not start the export.",
+      "exportQueued": "{count, plural, one {# recording queued for export} other {# recordings queued for export}}"
     }
   },
   "Recordings": {
@@ -1954,6 +1981,12 @@
     "outgoing": "Outgoing",
     "byAgent": "by {name}",
     "lineLabel": "Line",
-    "recording": "Call recording"
+    "recording": "Call recording",
+    "openInDrive": "Open in Drive",
+    "exporting": "Exporting to Drive…",
+    "exportFailed": "Export failed",
+    "retryExport": "Retry",
+    "retryQueued": "Export queued.",
+    "retryFailed": "Could not queue the export."
   }
 }

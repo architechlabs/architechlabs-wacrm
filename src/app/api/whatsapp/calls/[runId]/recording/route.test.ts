@@ -45,16 +45,22 @@ vi.mock('@/lib/flows/admin-client', () => ({
         download: async () => ({ data: state.download, error: null }),
       }),
     },
-    from: () => ({
-      update: (values: Record<string, unknown>) => ({
-        eq: () => ({
-          eq: async () => {
-            state.updates.push(values);
-            return { error: null };
-          },
+    from: () => {
+      const chain: Record<string, unknown> = {
+        select: () => chain,
+        eq: () => chain,
+        maybeSingle: async () => ({ data: null, error: null }),
+        update: (values: Record<string, unknown>) => ({
+          eq: () => ({
+            eq: async () => {
+              state.updates.push(values);
+              return { error: null };
+            },
+          }),
         }),
-      }),
-    }),
+      };
+      return chain;
+    },
   }),
 }));
 

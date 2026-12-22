@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
-import { PhoneIncoming, PhoneOutgoing, PhoneMissed } from "lucide-react";
+import { PhoneIncoming, PhoneOutgoing, PhoneMissed, ExternalLink } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { usePermission } from "@/hooks/use-permission";
 import { RecordingPlayer } from "@/components/recordings/recording-player";
@@ -116,13 +116,27 @@ export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
           </div>
         </div>
         {hasRecording && (
-          <RecordingPlayer
-            src={`/api/whatsapp/calls/${call.id}/recording`}
-            durationSeconds={call.recording_duration_seconds}
-            ariaLabel={t("recording")}
-            compact
-            className="w-56 max-w-full"
-          />
+          <div className="flex items-center gap-1.5">
+            <RecordingPlayer
+              src={`/api/whatsapp/calls/${call.id}/recording`}
+              durationSeconds={call.recording_duration_seconds}
+              ariaLabel={t("recording")}
+              compact
+              className="w-56 max-w-full"
+            />
+            {call.export_url && (
+              <a
+                href={call.export_url}
+                target="_blank"
+                rel="noreferrer"
+                title={t("openInDrive")}
+                aria-label={t("openInDrive")}
+                className="text-muted-foreground hover:text-foreground inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
         )}
       </div>
     </div>
