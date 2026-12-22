@@ -1,10 +1,18 @@
 import openNextWorker from './.open-next/worker.js';
 import { processBroadcastQueue, sweepBroadcastQueue } from './src/lib/whatsapp/broadcast-queue-worker.ts';
+import { processRecordingExportQueue, sweepPendingRecordingExports } from './src/lib/recordings/export-queue-worker.ts';
 import { reconcileVoiceRoutes } from './src/lib/simson/reconcile-voice-routes.ts';
 import { sweepVoiceCallZombies } from './src/lib/simson/sweep-voice-calls.ts';
 export { CallAudioRoom } from './src/lib/simson/call-audio-room.ts';
 export { IncomingCallLine } from './src/lib/simson/incoming-call-line.ts';
 export * from './.open-next/worker.js';
+
+async function processQueues(batch, env) {
+  if (batch.queue === 'architech-recording-exports') {
+    return processRecordingExportQueue(batch, env);
+  }
+  return processBroadcastQueue(batch, env);
+}
 
 export default {
   ...openNextWorker,
@@ -41,7 +49,7 @@ export default {
     }
     return openNextWorker.fetch(request, env, ctx);
   },
-  queue: processBroadcastQueue,
+  queue: processQueues,
   scheduled(_controller, env, ctx) {
     ctx.waitUntil(sweepBroadcastQueue(env));
     ctx.waitUntil(reconcileVoiceRoutes(env).then(result => {
@@ -52,6 +60,12 @@ export default {
     ctx.waitUntil(
       sweepVoiceCallZombies(env).catch((err) =>
         console.warn('[voice-call-sweep]', err)
+      )
+    );
+    // Re-enqueue recordings stuck in `pending` (missed queue send).
+    ctx.waitUntil(
+      sweepPendingRecordingExports(env).catch((err) =>
+        console.warn('[recording-export-sweep]', err)
       )
     );
   },

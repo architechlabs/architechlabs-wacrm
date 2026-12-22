@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requirePermission, toErrorResponse } from '@/lib/auth/account';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
+import { enqueueRecordingExport } from '@/lib/recordings/export-queue';
 
 const BUCKET = 'call-recordings';
 const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
@@ -118,6 +119,33 @@ export async function POST(
         { error: 'Could not save the recording metadata' },
         { status: 500 }
       );
+    }
+
+    // Auto-export to the organization's Google Drive when connected. Best
+    // effort — a missing queue binding leaves the row pending for the
+    // worker sweep to retry.
+    try {
+      const { data: destination } = await admin
+        .from('recording_destinations')
+        .select('id')
+        .eq('account_id', accountId)
+        .eq('provider', 'google_drive')
+        .eq('status', 'connected')
+        .maybeSingle();
+      if (destination) {
+        await admin
+          .from('voice_calls')
+          .update({
+            export_status: 'pending',
+            export_provider: 'google_drive',
+            export_error: null,
+          })
+          .eq('id', runId)
+          .eq('account_id', accountId);
+        await enqueueRecordingExport({ runId, accountId });
+      }
+    } catch (exportErr) {
+      console.warn('[call-recording] drive export enqueue failed:', exportErr);
     }
 
     return NextResponse.json({ ok: true, recording_path: path });

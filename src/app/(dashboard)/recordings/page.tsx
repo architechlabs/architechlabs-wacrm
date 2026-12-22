@@ -5,16 +5,20 @@ import { format } from "date-fns";
 import {
   AudioLines,
   Download,
+  ExternalLink,
   Loader2,
   PhoneIncoming,
   PhoneOutgoing,
   RefreshCw,
+  RotateCw,
   Search,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
+import { usePermission } from "@/hooks/use-permission";
 import { useWhatsAppNumber } from "@/hooks/use-whatsapp-number";
 import { formatCallDuration } from "@/lib/inbox/call-timeline";
 import {
@@ -39,6 +43,7 @@ const RECORDING_SELECT =
   "recorded_at, created_at, recording_path, recording_mime, " +
   "recording_size_bytes, recording_duration_seconds, " +
   "recorded_by_user_id, answered_by_user_id, initiated_by_user_id, " +
+  "export_status, export_provider, export_url, " +
   "contacts(name, phone), whatsapp_config(display_phone_number)";
 
 function recordingExt(mime: string | null): string {
@@ -62,9 +67,37 @@ export default function RecordingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [lineFilter, setLineFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
+  const [retrying, setRetrying] = useState<string | null>(null);
   const requestId = useRef(0);
+  const canManageExport = usePermission("settings.manage");
 
   const selectedLineId = lineFilter === "all" ? null : lineFilter;
+
+  const retryExport = useCallback(
+    async (runId: string) => {
+      setRetrying(runId);
+      try {
+        const res = await fetch("/api/integrations/google-drive/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ run_id: runId }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(body.error || t("retryFailed"));
+        toast.success(t("retryQueued"));
+        setRows((prev) =>
+          prev.map((row) =>
+            row.id === runId ? { ...row, export_status: "pending" } : row
+          )
+        );
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t("retryFailed"));
+      } finally {
+        setRetrying(null);
+      }
+    },
+    [t]
+  );
 
   const load = useCallback(
     async (opts: { lineId: string | null; append: boolean; offset: number }) => {
@@ -103,7 +136,6 @@ export default function RecordingsPage() {
 
   useEffect(() => {
     if (!accountId) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load({ lineId: selectedLineId, append: false, offset: 0 });
   }, [accountId, selectedLineId, load]);
 
@@ -291,14 +323,47 @@ export default function RecordingsPage() {
                       </p>
                     </div>
                   </div>
-                  <a
-                    href={src}
-                    download={`call-recording-${row.id.slice(0, 8)}.${recordingExt(row.recording_mime)}`}
-                    className="border-border text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    {t("download")}
-                  </a>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {row.export_url ? (
+                      <a
+                        href={row.export_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="border-border text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        {t("openInDrive")}
+                      </a>
+                    ) : row.export_status === "pending" ? (
+                      <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        {t("exporting")}
+                      </span>
+                    ) : row.export_status === "failed" ? (
+                      <span className="inline-flex items-center gap-2 text-xs text-red-500">
+                        {t("exportFailed")}
+                        {canManageExport && (
+                          <button
+                            type="button"
+                            disabled={retrying === row.id}
+                            onClick={() => void retryExport(row.id)}
+                            className="border-border text-foreground hover:bg-muted inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50"
+                          >
+                            <RotateCw className="h-3 w-3" />
+                            {t("retryExport")}
+                          </button>
+                        )}
+                      </span>
+                    ) : null}
+                    <a
+                      href={src}
+                      download={`call-recording-${row.id.slice(0, 8)}.${recordingExt(row.recording_mime)}`}
+                      className="border-border text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {t("download")}
+                    </a>
+                  </div>
                 </div>
                 <RecordingPlayer
                   src={src}

@@ -23,6 +23,9 @@ export interface RecordingRow {
   recorded_by_user_id?: string | null;
   answered_by_user_id?: string | null;
   initiated_by_user_id?: string | null;
+  export_status?: string | null;
+  export_provider?: string | null;
+  export_url?: string | null;
   contacts?: RecordingContact | RecordingContact[] | null;
   whatsapp_config?: RecordingLine | RecordingLine[] | null;
 }

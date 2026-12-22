@@ -13,6 +13,7 @@ import { ProfileForm } from '@/components/settings/profile-form';
 import { SecurityPanel } from '@/components/settings/security-panel';
 import { AppearancePanel } from '@/components/settings/appearance-panel';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
+import { RecordingStorageSettings } from '@/components/settings/recording-storage';
 import { InstagramConfig } from '@/components/settings/instagram-config';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { QuickRepliesManager } from '@/components/settings/quick-replies-manager';
@@ -51,6 +52,7 @@ function SettingsPageInner() {
   const canViewWorkspaceSettings = usePermission('settings.view');
   const canViewMembers = usePermission('members.view');
   const canManageApiKeys = usePermission('api_keys.manage');
+  const canManageSettings = usePermission('settings.manage');
   const { mode } = useTheme();
   const t = useTranslations('Settings');
 
@@ -62,6 +64,7 @@ function SettingsPageInner() {
 
   const sectionAccess: Partial<Record<SettingsSection, boolean>> = {
     whatsapp: canViewWhatsapp,
+    'recording-storage': canManageSettings,
     instagram: canManageInstagram,
     templates: canViewTemplates,
     'quick-replies': canViewWorkspaceSettings,
@@ -99,6 +102,7 @@ function SettingsPageInner() {
     security: <SecurityPanel />,
     appearance: <AppearancePanel />,
     whatsapp: <WhatsAppConfig />,
+    'recording-storage': <RecordingStorageSettings />,
     instagram: <InstagramConfig />,
     templates: <TemplateManager />,
     'quick-replies': <QuickRepliesManager />,

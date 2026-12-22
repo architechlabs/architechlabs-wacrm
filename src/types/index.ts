@@ -362,6 +362,12 @@ export interface VoiceCall {
   recording_duration_seconds?: number | null;
   recorded_by_user_id?: string | null;
   recorded_at?: string | null;
+  export_status?: string | null;
+  export_provider?: string | null;
+  export_file_id?: string | null;
+  export_url?: string | null;
+  export_error?: string | null;
+  exported_at?: string | null;
 }
 
 export interface MessageReaction {

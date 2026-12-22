@@ -485,7 +485,8 @@
       "cancelled": "취소됨",
       "failed": "통화 실패",
       "byAgent": "{name}",
-      "recording": "통화 녹음"
+      "recording": "통화 녹음",
+      "openInDrive": "Google 드라이브에서 열기"
     }
   },
   "Contacts": {
@@ -1936,6 +1937,32 @@
       "reindex": "재색인",
       "reindexTooltip": "모든 문서를 다시 임베딩합니다 (예: 임베딩 키 추가 후)",
       "loading": "불러오는 중…"
+    },
+    "recordingStorage": {
+      "title": "녹음 저장소",
+      "description": "녹음된 통화를 쉽게 접근하고 보관할 위치를 선택하세요.",
+      "googleDriveTitle": "Google 드라이브",
+      "googleDriveDescription": "새 통화 녹음을 Google 드라이브 폴더에 자동으로 복사합니다. CRM에도 재생용 사본이 유지됩니다.",
+      "notConfigured": "이 서버에는 Google 드라이브 내보내기가 설정되어 있지 않습니다 (GOOGLE_DRIVE_CLIENT_ID / GOOGLE_DRIVE_CLIENT_SECRET 누락).",
+      "statusConnected": "연결됨",
+      "statusError": "연결 오류 — 다시 연결하면 내보내기가 재개됩니다",
+      "statusDisabled": "사용 안 함",
+      "folderFallback": "WhatsApp Call Recordings",
+      "counts": "{pending}개 내보내는 중 · {failed}개 실패",
+      "exportExisting": "기존 녹음 내보내기",
+      "reconnect": "다시 연결",
+      "disconnect": "연결 해제",
+      "notConnectedHint": "조직의 Google 드라이브를 연결하면 저장된 모든 통화 녹음이 WhatsApp Call Recordings 폴더로 자동 내보내집니다.",
+      "connect": "Google 드라이브 연결",
+      "keepCopyNote": "녹음은 CRM에 남아 인앱 재생이 가능하며, 드라이브 폴더에 추가 사본이 보관됩니다.",
+      "loadFailed": "녹음 저장소 상태를 불러올 수 없습니다.",
+      "connectedToast": "Google 드라이브가 연결되었습니다.",
+      "connectFailed": "Google 드라이브에 연결하지 못했습니다.",
+      "disconnectConfirm": "Google 드라이브 연결을 해제할까요? 새 녹음은 더 이상 내보내지지 않으며, 드라이브에 이미 있는 파일은 유지됩니다.",
+      "disconnectedToast": "Google 드라이브 연결이 해제되었습니다.",
+      "disconnectFailed": "Google 드라이브 연결을 해제하지 못했습니다.",
+      "exportFailed": "내보내기를 시작하지 못했습니다.",
+      "exportQueued": "{count, plural, one {#개 녹음이 내보내기 대기열에 추가됨} other {#개 녹음이 내보내기 대기열에 추가됨}}"
     }
   },
   "Recordings": {
@@ -1954,6 +1981,12 @@
     "outgoing": "발신",
     "byAgent": "{name} 녹음",
     "lineLabel": "회선",
-    "recording": "통화 녹음"
+    "recording": "통화 녹음",
+    "openInDrive": "드라이브에서 열기",
+    "exporting": "드라이브로 내보내는 중…",
+    "exportFailed": "내보내기 실패",
+    "retryExport": "다시 시도",
+    "retryQueued": "내보내기가 대기열에 추가되었습니다.",
+    "retryFailed": "내보내기를 대기열에 추가하지 못했습니다."
   }
 }

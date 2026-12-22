@@ -22,9 +22,13 @@
   "queues": {
     "producers": [
       { "binding": "ADMIN_DOCUMENT_QUEUE", "queue": "architech-admin-documents" },
-      { "binding": "BROADCAST_QUEUE", "queue": "architech-broadcasts" }
+      { "binding": "BROADCAST_QUEUE", "queue": "architech-broadcasts" },
+      { "binding": "RECORDING_EXPORT_QUEUE", "queue": "architech-recording-exports" }
     ],
-    "consumers": [{ "queue": "architech-broadcasts", "max_batch_size": 1, "max_batch_timeout": 1 }]
+    "consumers": [
+      { "queue": "architech-broadcasts", "max_batch_size": 1, "max_batch_timeout": 1 },
+      { "queue": "architech-recording-exports", "max_batch_size": 1, "max_batch_timeout": 1 }
+    ]
   },
   "durable_objects": {
     "bindings": [
