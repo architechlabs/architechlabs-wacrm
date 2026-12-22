@@ -228,8 +228,7 @@ export function useVoiceCall() {
           failureCode,
           answeredAt:
             state === 'active'
-              ? (prev.answeredAt ??
-                (Number.isFinite(parsedAnswered) ? parsedAnswered : Date.now()))
+              ? (Number.isFinite(parsedAnswered) ? parsedAnswered : prev.answeredAt ?? Date.now())
               : prev.answeredAt,
         };
       });
@@ -287,7 +286,7 @@ export function useVoiceCall() {
             if (terminal.has(row.state)) {
               finish(s);
               if (row.failure_code) {
-                toast.error(String(row.failure_code).replaceAll('_', ' '));
+                toast.error(voiceFailureLabel(row.failure_code));
               }
             } else if (row.state === 'active' && !s.ready && !s.deadline) {
               s.deadline = setTimeout(() => {
@@ -773,6 +772,6 @@ export function useVoiceCall() {
 export function voiceFailureLabel(code: string) {
   if (code === 'submission_not_found') return 'Simson did not receive this call. The recipient was not dialed.';
   if (code === 'call_rejected')
-    return 'Could not connect the call. Check calling permission for this WhatsApp number and contact.';
+    return 'The call was rejected before pickup. Check this sender in Simson Call activity for the reason.';
   return String(code).replaceAll('_', ' ');
 }

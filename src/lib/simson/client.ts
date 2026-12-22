@@ -37,6 +37,7 @@ export interface SimsonRun {
   state: string;
   destination?: string;
   failure_code?: SimsonFailureCode;
+  answered_at?: string;
   created_at: string;
 }
 

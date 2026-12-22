@@ -53,7 +53,8 @@ export async function GET(
           remote.state === call.state &&
           (!remote.call_id || remote.call_id === call.simson_call_id) &&
           (!remote.failure_code || remote.failure_code === call.failure_code) &&
-          (remote.state !== 'active' || call.answered_at)
+          (remote.state !== 'active' || call.answered_at) &&
+          (!remote.answered_at || Date.parse(remote.answered_at) === Date.parse(call.answered_at ?? ''))
         ) return NextResponse.json({ call });
         const now = new Date().toISOString();
         const updates: Record<string, unknown> = {
@@ -63,7 +64,11 @@ export async function GET(
             (call.failure_code === 'submission_uncertain' ? null : call.failure_code),
           updated_at: now,
         };
-        if (remote.state === 'active' && !call.answered_at) {
+        // A poll can arrive seconds after pickup or miss the entire active phase.
+        // Only the destination leg qualifies, never the agent audio socket.
+        if (remote.answered_at && Number.isFinite(Date.parse(remote.answered_at))) {
+          updates.answered_at = remote.answered_at;
+        } else if (remote.state === 'active' && !call.answered_at) {
           updates.answered_at = now;
         }
         if (TERMINAL_STATES.has(remote.state) && !call.ended_at) {

@@ -190,6 +190,21 @@ describe('signed outbound media', () => {
       }
     });
 
+    it('resumes after a temporary ten-second media gap', async () => {
+      vi.useFakeTimers();
+      try {
+        const { browser, simson } = await connect();
+        simson.message(new ArrayBuffer(320));
+        vi.advanceTimersByTime(10_000);
+        const resumed = new ArrayBuffer(320);
+        simson.message(resumed);
+        expect(browser.sent).not.toContain(disconnected);
+        expect(browser.sent.at(-1)).toBe(resumed);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('keeps the call alive while frames keep arriving', async () => {
       vi.useFakeTimers();
       try {

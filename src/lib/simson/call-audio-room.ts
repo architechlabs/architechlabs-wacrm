@@ -19,23 +19,9 @@ const INBOUND_MAX_DRIFT_SECONDS = 60;
 
 const SIMSON_SUBPROTOCOL = 'simson.pcm.v1';
 
-/**
- * Remote-hangup detection by media silence.
- *
- * Simson's outbound bridge does not reliably signal the end of a call:
- * when the callee hangs up, the media WebSocket stays open and the run
- * state can lag, so the browser keeps "Ongoing" until the agent clicks
- * hang up. The PCM stream itself is the reliable signal — 320-byte
- * frames arrive every 20 ms for the whole call and simply stop when the
- * far end goes away. Once media has flowed, a gap this long means the
- * call is dead; we tear down and notify the browser exactly like a
- * remote hangup.
- *
- * Tuned to end the call within ~3 s of the far-end hangup (2.5 s of
- * silence detected on a 0.5 s tick): a multi-second gap in a 20 ms
- * frame stream is a hangup, not jitter.
- */
-export const SIMSON_SILENCE_TIMEOUT_MS = 2500;
+// Provider close and terminal run events end the call immediately. Allow
+// temporary stalls and discontinuous transmission before orphan cleanup.
+export const SIMSON_SILENCE_TIMEOUT_MS = 30_000;
 export const SIMSON_SILENCE_CHECK_MS = 500;
 
 interface Env {
@@ -227,7 +213,6 @@ export class CallAudioRoom extends DurableObject<Env> {
   private acceptedSession = false;
   private runId: string | null = null;
   private lastSimsonFrameAt = 0;
-  private lastWatchdogHeartbeatAt = 0;
   private silenceTimer?: ReturnType<typeof setInterval>;
   private connectAudio() {
     if (!this.simsonSocket || !this.agentSocket) return;
@@ -242,7 +227,6 @@ export class CallAudioRoom extends DurableObject<Env> {
 
   private startSilenceWatchdog() {
     if (this.silenceTimer) return;
-    this.lastWatchdogHeartbeatAt = 0;
     this.silenceTimer = setInterval(() => {
       if (!this.simsonSocket || !this.agentSocket) return;
       // Armed only once media has actually flowed: Simson may not stream
@@ -250,15 +234,6 @@ export class CallAudioRoom extends DurableObject<Env> {
       // not look like silence.
       if (!this.lastSimsonFrameAt) return;
       const nowMs = Date.now();
-      // TEMP diagnostic: proves the interval runs in production and shows
-      // whether Simson's PCM frames stop after a callee hangup. Remove
-      // once the remote-hangup signal is confirmed.
-      if (nowMs - this.lastWatchdogHeartbeatAt >= 5000) {
-        this.lastWatchdogHeartbeatAt = nowMs;
-        console.log('[CallAudioRoom] watchdog heartbeat', {
-          sinceLastFrameMs: nowMs - this.lastSimsonFrameAt,
-        });
-      }
       if (nowMs - this.lastSimsonFrameAt < SIMSON_SILENCE_TIMEOUT_MS)
         return;
       const task = this.handleRemoteHangup();
@@ -395,18 +370,6 @@ export class CallAudioRoom extends DurableObject<Env> {
     server.addEventListener('message', (event: MessageEvent) => {
       if (this.simsonSocket !== server) return;
       if (typeof event.data === 'string' || event.data?.byteLength !== 320) {
-        // TEMP diagnostic: surface any non-PCM frame Simson sends (e.g. a
-        // JSON control message on callee hangup). Remove once the bridge
-        // contract is confirmed.
-        console.log('[CallAudioRoom] simson control frame', {
-          kind: typeof event.data === 'string' ? 'text' : 'binary',
-          bytes:
-            typeof event.data === 'string'
-              ? event.data.length
-              : (event.data?.byteLength ?? 0),
-          sample:
-            typeof event.data === 'string' ? event.data.slice(0, 160) : null,
-        });
         return;
       }
       if (!this.agentSocket) return;
