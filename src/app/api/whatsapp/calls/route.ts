@@ -1,6 +1,6 @@
 import { voiceLine } from '@/lib/simson/line-policy';
 import crypto from 'node:crypto';
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { requirePermission, toErrorResponse } from '@/lib/auth/account';
 import { requireLine } from '@/lib/auth/permissions';
 import {
@@ -229,28 +229,38 @@ export async function POST(request: Request) {
         mediaSource,
       });
 
-      const { data: updated } = await supabase
-        .from('voice_calls')
-        .update({
-          simson_call_id: run.call_id ?? null,
-          state: run.state || 'queued',
-          failure_code: run.failure_code ?? null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', runId)
-        .eq('account_id', accountId)
-        .eq('state', 'queued')
-        .select('*')
-        .maybeSingle();
+      // The authenticated room needs the browser before Simson can dial.
+      // The queued row is durable. A webhook may already have advanced it.
+      const persist = (async () => {
+        const { error } = await supabase
+          .from('voice_calls')
+          .update({
+            simson_call_id: run.call_id ?? null,
+            state: run.state || 'queued',
+            failure_code: run.failure_code ?? null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', runId)
+          .eq('account_id', accountId)
+          .eq('state', 'queued');
+        if (error) console.warn('[voice] Could not persist initial call status', runId, error.code);
+      })().catch(() => console.warn('[voice] Initial call status write failed', runId));
+      try {
+        after(persist);
+      } catch {
+        // Runtimes without a request lifecycle must still return the accepted call.
+        await persist;
+      }
 
       const roomKey = runId;
 
       return NextResponse.json(
         {
-          call: updated ?? {
+          call: {
             ...inserted,
-            state: run.state,
-            failure_code: run.failure_code,
+            simson_call_id: run.call_id ?? null,
+            state: run.state || 'queued',
+            failure_code: run.failure_code ?? null,
           },
           wsToken,
           userId,
