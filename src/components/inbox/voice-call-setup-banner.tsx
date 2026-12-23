@@ -52,7 +52,7 @@ export function VoiceCallSetupBanner() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((t) => t.stop());
       setVisible(false);
-      toast.success('Microphone enabled for WhatsApp voice calls.');
+      toast.success('Microphone enabled for voice calls.');
     } catch {
       toast.error('Microphone permission was denied.');
     } finally {
@@ -69,7 +69,7 @@ export function VoiceCallSetupBanner() {
     <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/50 px-4 py-2 text-xs text-foreground">
       <div className="flex items-center gap-2">
         <Mic className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-        <span>Enable microphone access so you can answer incoming WhatsApp calls immediately.</span>
+        <span>Enable microphone access so you can answer incoming calls immediately.</span>
       </div>
       <div className="flex items-center gap-2">
         <button

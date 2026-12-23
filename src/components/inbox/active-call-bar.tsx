@@ -32,7 +32,9 @@ function statusLabel(call: ActiveVoiceCall, elapsedSeconds: number): string {
     case 'requesting':
       return 'Dialing…';
     case 'ringing':
-      return call.direction === 'outbound' ? 'Calling on WhatsApp…' : 'Ringing…';
+      return call.direction === 'outbound' && call.channel !== 'phone'
+        ? 'Calling on WhatsApp…'
+        : 'Ringing…';
     case 'active':
       return formatDuration(elapsedSeconds);
     case 'ended':
@@ -77,7 +79,7 @@ export function ActiveCallBar({
   const initials = getInitials(call.contactName);
 
   return (
-    <DraggableCallCard ariaLabel="Active WhatsApp voice call">
+    <DraggableCallCard ariaLabel="Active voice call">
       <div className="flex items-center gap-3">
         <div className="relative flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-emerald-600/25 text-sm font-semibold text-emerald-300 ring-1 ring-white/10">
           {initials || <Phone className="h-4 w-4" />}

@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/use-auth';
 import { useTotalUnread } from '@/hooks/use-total-unread';
 import { useUnreadNotifications } from '@/hooks/use-unread-notifications';
+import { usePhoneNumbers } from '@/hooks/use-phone-numbers';
 import { BrandLockup } from '@/components/brand-lockup';
 import { SidebarNumberSwitcher } from '@/components/inbox/sidebar-number-switcher';
 import {
@@ -21,6 +22,7 @@ import {
   LayoutDashboard,
   LogOut,
   MessageSquare,
+  Phone,
   Radio,
   Settings,
   Shield,
@@ -61,6 +63,8 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: '/dashboard', labelKey: 'dashboard', icon: LayoutDashboard },
   { href: '/inbox', labelKey: 'inbox', icon: MessageSquare },
+  // Listed only when the account has, or can get, a phone number.
+  { href: '/phone', labelKey: 'phone', icon: Phone },
   { href: '/recordings', labelKey: 'recordings', icon: AudioLines },
   { href: '/instagram', labelKey: 'instagram', icon: Camera },
   { href: '/linkedin', labelKey: 'linkedin', icon: Building2 },
@@ -101,6 +105,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { profile, profileLoading, account, signOut, access } = useAuth();
   const totalUnread = useTotalUnread();
+  const hasPhone = Boolean(usePhoneNumbers().view?.enabled);
   const unreadNotifications = useUnreadNotifications();
   // Only surface the account-name strip when it actually carries
   // information. A solo user's personal account is named after them
@@ -188,6 +193,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           <ul className="flex flex-col gap-1">
             {navItems
               .filter((item) => {
+                if (item.href === '/phone') return hasPhone;
                 if (item.adminOnly) {
                   const membershipRole = access?.membership?.membership_role ?? '';
                   return Boolean(

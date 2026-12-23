@@ -10,8 +10,24 @@ import {
   getWhatsAppCall,
   SimsonApiError,
 } from '@/lib/simson/client';
+import { endTrunkRun, getTrunkRun, lineRouteId } from '@/lib/simson/trunks';
 
 const TERMINAL_STATES = new Set(['ended', 'rejected', 'cancelled']);
+
+// Phone number calls live under the number's own route, WhatsApp calls do not.
+async function remoteRun(
+  accountId: string,
+  call: { phone_line_id?: string | null },
+  runId: string,
+  action: 'read' | 'end'
+) {
+  if (!call.phone_line_id)
+    return action === 'read' ? getWhatsAppCall(runId) : endWhatsAppCall(runId);
+  const routeId = await lineRouteId(accountId, call.phone_line_id);
+  return action === 'read'
+    ? getTrunkRun(routeId, runId)
+    : endTrunkRun(routeId, runId);
+}
 
 export async function GET(
   request: Request,
@@ -44,7 +60,7 @@ export async function GET(
 
     if (shouldRefresh) {
       try {
-        const remote = await getWhatsAppCall(runId);
+        const remote = await remoteRun(accountId, call, runId, 'read');
         if (remote.id !== runId || !acceptsVoiceState(call.state, remote.state))
           return NextResponse.json({ call });
         // Progress polling must not trigger a fresh realtime broadcast on
@@ -145,7 +161,7 @@ export async function DELETE(
     let remoteState = 'cancelled';
     let failureCode: string | null = call.failure_code;
     try {
-      const remote = await endWhatsAppCall(runId);
+      const remote = await remoteRun(accountId, call, runId, 'end');
       remoteState = remote.state || 'cancelled';
       failureCode = remote.failure_code ?? failureCode;
     } catch (err) {

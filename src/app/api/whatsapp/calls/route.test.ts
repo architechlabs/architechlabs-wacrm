@@ -121,6 +121,80 @@ beforeEach(() => {
   h.createWsToken.mockReturnValue('ws-token');
 });
 
+describe('POST /api/whatsapp/calls — setup time', () => {
+  const line = {
+    data: {
+      id: 'line-1',
+      display_phone_number: '+917428996006',
+      phone_number_id: 'pn-1',
+      waba_id: 'waba-1',
+    },
+    error: null,
+  };
+  const conversation = {
+    data: {
+      id: 'conv-1',
+      contact_id: 'ct-1',
+      whatsapp_config_id: 'line-1',
+      group_id: null,
+      contacts: { id: 'ct-1', phone: '+919876543210', name: 'Ada' },
+    },
+    error: null,
+  };
+
+  it('checks the selected line while the conversation is still loading', async () => {
+    const slow = Promise.withResolvers<unknown>();
+    const { db } = makeSupabase({
+      conversations: [slow.promise as never],
+      whatsapp_config: [line],
+      voice_calls: [
+        { data: { id: 'run-1' }, error: null },
+        { data: null, error: null },
+      ],
+    });
+    h.requireRole.mockResolvedValue({
+      supabase: db,
+      accountId: 'acc-1',
+      userId: 'user-1',
+    });
+
+    const pending = POST(
+      request({ conversation_id: 'conv-1', whatsapp_config_id: 'line-1' })
+    );
+    await vi.waitFor(() => expect(h.requireLine).toHaveBeenCalled(), {
+      timeout: 200,
+    });
+    expect(h.startCall).not.toHaveBeenCalled();
+
+    slow.resolve(conversation);
+    expect((await pending).status).toBe(202);
+    expect(h.requireLine).toHaveBeenCalledTimes(1);
+  });
+
+  it('never dials when the line check fails', async () => {
+    const { db, inserts } = makeSupabase({
+      conversations: [conversation],
+      whatsapp_config: [line],
+    });
+    h.requireRole.mockResolvedValue({
+      supabase: db,
+      accountId: 'acc-1',
+      userId: 'user-1',
+    });
+    h.requireLine.mockRejectedValue(
+      Object.assign(new Error('No access to this line'), { status: 403 })
+    );
+
+    const res = await POST(
+      request({ conversation_id: 'conv-1', whatsapp_config_id: 'line-1' })
+    );
+
+    expect(res.status).toBe(403);
+    expect(inserts).toHaveLength(0);
+    expect(h.startCall).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /api/whatsapp/calls — direct number', () => {
   it('resolves the conversation from a phone number and places the call', async () => {
     const { db, inserts } = makeSupabase({

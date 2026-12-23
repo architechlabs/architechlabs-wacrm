@@ -24,6 +24,7 @@ interface ListenerLine {
   lineKey: string;
   token: string;
   expiresAt: number;
+  channel?: 'phone';
 }
 
 interface VoiceCallContextValue {
@@ -38,6 +39,7 @@ interface VoiceCallContextValue {
     name?: string;
     contactId?: string;
     whatsappConfigId?: string | null;
+    phoneLineId?: string;
     contactName: string;
     toNumber: string;
   }) => Promise<string | null>;
@@ -225,6 +227,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             id: msg.sessionId,
             lineKey: line.lineKey,
             whatsappConfigId: line.whatsappConfigId,
+            channel: line.channel,
             conversationId: null,
             fromNumber: msg.fromNumber || 'Unknown',
             toNumber:

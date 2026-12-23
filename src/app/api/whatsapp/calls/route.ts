@@ -1,7 +1,11 @@
 import { voiceLine } from '@/lib/simson/line-policy';
 import crypto from 'node:crypto';
 import { NextResponse, after } from 'next/server';
-import { requirePermission, toErrorResponse } from '@/lib/auth/account';
+import {
+  requirePermission,
+  toErrorResponse,
+  type AccountContext,
+} from '@/lib/auth/account';
 import { requireLine } from '@/lib/auth/permissions';
 import {
   checkRateLimit,
@@ -14,7 +18,9 @@ import {
   startWhatsAppCall,
   callDestination,
   SimsonApiError,
+  type SimsonRun,
 } from '@/lib/simson/client';
+import { planPhoneCall, RunStillLive } from '@/lib/simson/phone-call';
 import { createAgentCallWsToken } from '@/lib/simson/webhook-signature';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
 import { resolveCallConversation } from '@/lib/whatsapp/resolve-call-conversation';
@@ -35,7 +41,17 @@ export async function POST(request: Request) {
       name?: string;
       contact_id?: string;
       whatsapp_config_id?: string;
+      phone_line_id?: string;
     };
+
+    // Calling from a phone number (not WhatsApp).
+    if (body.phone_line_id) {
+      const plan = await planPhoneCall(ctx, {
+        ...body,
+        phone_line_id: body.phone_line_id,
+      });
+      return await placeCall(ctx, plan.fields, plan.start);
+    }
 
     let conversationId = body.conversation_id?.trim();
     let directConfigId: string | null = null;
@@ -112,6 +128,25 @@ export async function POST(request: Request) {
       (error: unknown) => ({ error })
     );
 
+    // Line access and the line row, read together.
+    const readLine = (lineId: string) =>
+      Promise.all([
+        requireLine(ctx, lineId),
+        supabase
+          .from('whatsapp_config')
+          .select('id, display_phone_number, phone_number_id, waba_id')
+          .eq('id', lineId)
+          .eq('account_id', accountId)
+          .single(),
+      ]);
+    // The inbox names the line up front, so read it alongside the
+    // conversation. Its outcome is only acted on further down.
+    const namedLine =
+      body.conversation_id && body.whatsapp_config_id
+        ? readLine(body.whatsapp_config_id)
+        : null;
+    namedLine?.catch(() => {});
+
     const { data: conversation, error: convErr } = await supabase
       .from('conversations')
       .select(
@@ -153,15 +188,8 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    const [, { data: configRow, error: cfgErr }] = await Promise.all([
-      requireLine(ctx, configId),
-      supabase
-        .from('whatsapp_config')
-        .select('id, display_phone_number, phone_number_id, waba_id')
-        .eq('id', configId)
-        .eq('account_id', accountId)
-        .single(),
-    ]);
+    const [, { data: configRow, error: cfgErr }] = await (namedLine ??
+      readLine(configId));
 
     if (cfgErr || !configRow) {
       return NextResponse.json(
@@ -194,114 +222,19 @@ export async function POST(request: Request) {
       { phone: configRow.phone_number_id, business: configRow.waba_id }
     );
 
-    const runId = crypto.randomUUID();
-    // Generate credentials before placing a billable call.
-    const wsToken = createAgentCallWsToken('outbound:' + runId, userId);
-    const { data: inserted, error: insertErr } = await supabase
-      .from('voice_calls')
-      .insert({
-        id: runId,
-        account_id: accountId,
+    return await placeCall(
+      ctx,
+      {
         whatsapp_config_id: configId,
         conversation_id: conversation.id,
         contact_id: conversation.contact_id,
-        initiated_by_user_id: userId,
         from_number: fromNumber,
         to_number: toNumber,
         media_source: mediaSource,
-        state: 'queued',
-      })
-      .select('*')
-      .single();
-
-    if (insertErr || !inserted) {
-      return NextResponse.json(
-        { error: insertErr?.message || 'Failed to persist voice call' },
-        { status: 500 }
-      );
-    }
-
-    try {
-      const run = await startWhatsAppCall({
-        runId,
-        from: fromNumber,
-        to: toNumber,
-        mediaSource,
-      });
-
-      // The authenticated room needs the browser before Simson can dial.
-      // The queued row is durable. A webhook may already have advanced it.
-      const persist = (async () => {
-        const { error } = await supabase
-          .from('voice_calls')
-          .update({
-            simson_call_id: run.call_id ?? null,
-            state: run.state || 'queued',
-            failure_code: run.failure_code ?? null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', runId)
-          .eq('account_id', accountId)
-          .eq('state', 'queued');
-        if (error) console.warn('[voice] Could not persist initial call status', runId, error.code);
-      })().catch(() => console.warn('[voice] Initial call status write failed', runId));
-      try {
-        after(persist);
-      } catch {
-        // Runtimes without a request lifecycle must still return the accepted call.
-        await persist;
-      }
-
-      const roomKey = runId;
-
-      return NextResponse.json(
-        {
-          call: {
-            ...inserted,
-            simson_call_id: run.call_id ?? null,
-            state: run.state || 'queued',
-            failure_code: run.failure_code ?? null,
-          },
-          wsToken,
-          userId,
-          roomKey,
-        },
-        { status: 202 }
-      );
-    } catch (err) {
-      const code = err instanceof SimsonApiError ? err.code : 'dispatch_failed';
-      const uncertain = code === 'submission_uncertain';
-      await supabase
-        .from('voice_calls')
-        .update({
-          state: uncertain ? 'uncertain' : 'rejected',
-          failure_code: code,
-          ended_at: uncertain ? null : new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', runId)
-        .eq('account_id', accountId)
-        .eq('state', 'queued');
-      if (uncertain) {
-        return NextResponse.json(
-          {
-            call: { ...inserted, state: 'uncertain', failure_code: code },
-            wsToken,
-            userId,
-            roomKey: runId,
-          },
-          { status: 202 }
-        );
-      }
-
-      if (err instanceof SimsonApiError) {
-        return NextResponse.json(
-          { error: err.message, code: err.code, requestId: err.requestId },
-          { status: err.status }
-        );
-      }
-      throw err;
-    }
+      },
+      (runId) =>
+        startWhatsAppCall({ runId, from: fromNumber, to: toNumber, mediaSource })
+    );
   } catch (err) {
     if (err instanceof SimsonApiError) {
       return NextResponse.json(
@@ -310,5 +243,122 @@ export async function POST(request: Request) {
       );
     }
     return toErrorResponse(err);
+  }
+}
+
+/** Record the call, then dial it. */
+async function placeCall(
+  { supabase, accountId, userId }: AccountContext,
+  fields: Record<string, unknown>,
+  start: (runId: string) => Promise<SimsonRun>
+) {
+  const runId = crypto.randomUUID();
+  // Generate credentials before placing a billable call.
+  const wsToken = createAgentCallWsToken('outbound:' + runId, userId);
+  const { data: inserted, error: insertErr } = await supabase
+    .from('voice_calls')
+    .insert({
+      id: runId,
+      account_id: accountId,
+      initiated_by_user_id: userId,
+      ...fields,
+      state: 'queued',
+    })
+    .select('*')
+    .single();
+
+  if (insertErr || !inserted) {
+    return NextResponse.json(
+      { error: insertErr?.message || 'Failed to persist voice call' },
+      { status: 500 }
+    );
+  }
+
+  try {
+    const run = await start(runId);
+
+    // The authenticated room needs the browser before Simson can dial.
+    // The queued row is durable. A webhook may already have advanced it.
+    const persist = (async () => {
+      const { error } = await supabase
+        .from('voice_calls')
+        .update({
+          simson_call_id: run.call_id ?? null,
+          state: run.state || 'queued',
+          failure_code: run.failure_code ?? null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', runId)
+        .eq('account_id', accountId)
+        .eq('state', 'queued');
+      if (error) console.warn('[voice] Could not persist initial call status', runId, error.code);
+    })().catch(() => console.warn('[voice] Initial call status write failed', runId));
+    try {
+      after(persist);
+    } catch {
+      // Runtimes without a request lifecycle must still return the accepted call.
+      await persist;
+    }
+
+    const roomKey = runId;
+
+    return NextResponse.json(
+      {
+        call: {
+          ...inserted,
+          simson_call_id: run.call_id ?? null,
+          state: run.state || 'queued',
+          failure_code: run.failure_code ?? null,
+        },
+        wsToken,
+        userId,
+        roomKey,
+      },
+      { status: 202 }
+    );
+  } catch (err) {
+    const code = err instanceof SimsonApiError ? err.code : 'dispatch_failed';
+    const uncertain = code === 'submission_uncertain';
+    // An open row can still be hung up; a rejected one cannot.
+    const stillLive = err instanceof RunStillLive;
+    const open = uncertain || stillLive;
+    await supabase
+      .from('voice_calls')
+      .update({
+        state: open ? 'uncertain' : 'rejected',
+        failure_code: code,
+        ended_at: open ? null : new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', runId)
+      .eq('account_id', accountId)
+      .eq('state', 'queued');
+    if (uncertain) {
+      return NextResponse.json(
+        {
+          call: { ...inserted, state: 'uncertain', failure_code: code },
+          wsToken,
+          userId,
+          roomKey: runId,
+        },
+        { status: 202 }
+      );
+    }
+
+    if (err instanceof SimsonApiError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          code: err.code,
+          requestId: err.requestId,
+          // The browser hangs up a call it is handed back with an error.
+          ...(stillLive && {
+            call: { ...inserted, state: 'uncertain', failure_code: code },
+          }),
+        },
+        { status: err.status }
+      );
+    }
+    throw err;
   }
 }

@@ -13,6 +13,7 @@ import { ProfileForm } from '@/components/settings/profile-form';
 import { SecurityPanel } from '@/components/settings/security-panel';
 import { AppearancePanel } from '@/components/settings/appearance-panel';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
+import { PhoneNumbersSettings } from '@/components/settings/phone-numbers-settings';
 import { RecordingStorageSettings } from '@/components/settings/recording-storage';
 import { InstagramConfig } from '@/components/settings/instagram-config';
 import { LinkedInConfig } from '@/components/settings/linkedin-config';
@@ -66,6 +67,7 @@ function SettingsPageInner() {
 
   const sectionAccess: Partial<Record<SettingsSection, boolean>> = {
     whatsapp: canViewWhatsapp,
+    'phone-numbers': canManageSettings,
     'recording-storage': canManageSettings,
     instagram: canManageInstagram,
     linkedin: canManageLinkedIn,
@@ -105,6 +107,7 @@ function SettingsPageInner() {
     security: <SecurityPanel />,
     appearance: <AppearancePanel />,
     whatsapp: <WhatsAppConfig />,
+    'phone-numbers': <PhoneNumbersSettings />,
     'recording-storage': <RecordingStorageSettings />,
     instagram: <InstagramConfig />,
     linkedin: <LinkedInConfig />,

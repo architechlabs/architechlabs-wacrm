@@ -50,6 +50,19 @@ function event(
 }
 
 describe('describeAuditEvent', () => {
+  it('says who got which phone number and what it cost', () => {
+    const result = describeAuditEvent(
+      event({
+        action: 'phone_number.purchase',
+        actor_kind: 'platform_owner',
+        resource: 'phone_lines',
+        details: { number: '+918000000002', credits: 100 },
+      })
+    );
+    expect(result.headline).toContain('added phone number +918000000002');
+    expect(result.changes).toEqual([{ kind: 'info', text: 'Cost: 100 credits' }]);
+  });
+
   it('describes permission override changes with friendly permission names', () => {
     const result = describeAuditEvent(
       event({

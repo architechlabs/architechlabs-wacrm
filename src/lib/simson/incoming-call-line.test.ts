@@ -489,6 +489,43 @@ describe('IncomingCallLine', () => {
       }
     });
 
+    it('records a call to a phone number against that line', async () => {
+      const { ctx, pending } = makeCtx();
+      const line = new IncomingCallLine(ctx as never, sbEnv);
+      const simson = new FakeWebSocket();
+      const restore = installUpgradeStubs(simson);
+      const postBodies: unknown[] = [];
+      const fetchMock = mockSupabaseFetch({ contacts: [], postBodies });
+      const answer = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.includes('/rest/v1/whatsapp_config')) return sbOk([]);
+        if (url.includes('/rest/v1/phone_lines'))
+          return sbOk([
+            { id: 'line-9', account_id: 'acc-1', number: '+918000000001' },
+          ]);
+        return answer(input, init);
+      });
+
+      try {
+        const sessionId = 'dddd4444-4444-4444-8444-444444444444';
+        await line.fetch(signedSimsonRequest(sessionId, '+919876543210'));
+        await flush(pending);
+
+        const body = postBodies[0] as Record<string, unknown>;
+        expect(body).toMatchObject({
+          account_id: 'acc-1',
+          phone_line_id: 'line-9',
+          to_number: '+918000000001',
+          direction: 'inbound',
+        });
+        expect(body).not.toHaveProperty('whatsapp_config_id');
+      } finally {
+        restore();
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('sends the contact name to ringing listeners once the lookup resolves', async () => {
       const { ctx, pending } = makeCtx();
       const listener = new FakeWebSocket();

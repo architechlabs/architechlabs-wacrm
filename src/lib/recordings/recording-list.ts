@@ -12,7 +12,8 @@ export interface RecordingRow {
   direction: 'inbound' | 'outbound';
   from_number: string;
   to_number: string;
-  whatsapp_config_id: string;
+  /** Null for calls on a phone number. */
+  whatsapp_config_id: string | null;
   contact_id: string | null;
   recorded_at: string | null;
   created_at: string;
@@ -48,6 +49,8 @@ export function contactName(row: RecordingRow): string | null {
 }
 
 export function lineNumber(row: RecordingRow): string | null {
+  if (row.whatsapp_config_id === null)
+    return row.direction === 'inbound' ? row.to_number : row.from_number;
   return single(row.whatsapp_config)?.display_phone_number ?? null;
 }
 

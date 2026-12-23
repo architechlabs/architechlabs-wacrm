@@ -205,6 +205,7 @@ export async function middleware(request: NextRequest) {
     '/broadcasts',
     '/automations',
     '/my-permissions',
+    '/phone',
     '/settings',
   ];
   if (

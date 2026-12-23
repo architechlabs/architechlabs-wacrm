@@ -343,6 +343,8 @@ export interface VoiceCall {
   id: string;
   account_id?: string;
   whatsapp_config_id?: string;
+  /** Set instead of whatsapp_config_id for calls on a phone number. */
+  phone_line_id?: string | null;
   conversation_id?: string | null;
   contact_id?: string | null;
   direction: VoiceCallDirection;

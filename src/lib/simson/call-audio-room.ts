@@ -23,6 +23,9 @@ const SIMSON_SUBPROTOCOL = 'simson.pcm.v1';
 // temporary stalls and discontinuous transmission before orphan cleanup.
 export const SIMSON_SILENCE_TIMEOUT_MS = 30_000;
 export const SIMSON_SILENCE_CHECK_MS = 500;
+// Simson gives up 8 seconds after it starts connecting. The browser can only
+// join after the call request returns, so wait nearly all of that.
+const BROWSER_JOIN_TIMEOUT_MS = 7_000;
 
 interface Env {
   SIMSON_MEDIA_SIGNING_KEY?: string;
@@ -366,7 +369,7 @@ export class CallAudioRoom extends DurableObject<Env> {
         if (this.simsonSocket === server && !this.agentSocket) {
           server.close(1000, 'Browser did not join');
         }
-      }, 4000);
+      }, BROWSER_JOIN_TIMEOUT_MS);
     server.addEventListener('message', (event: MessageEvent) => {
       if (this.simsonSocket !== server) return;
       if (typeof event.data === 'string' || event.data?.byteLength !== 320) {

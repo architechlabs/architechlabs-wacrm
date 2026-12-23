@@ -36,6 +36,11 @@ const WORKER_SECRETS = [
   'SIMSON_API_BASE_URL',
   'SIMSON_API_TOKEN',
   'SIMSON_MEDIA_SIGNING_KEY',
+  // Account ids allowed to buy phone numbers with the shared Simson wallet.
+  'SIMSON_NUMBER_ACCOUNTS',
+  // Limits on calls from phone numbers, billed to the same wallet.
+  'SIMSON_CALL_COUNTRIES',
+  'SIMSON_DAILY_CALL_LIMIT',
   'SIMSON_WEBHOOK_SIGNING_KEY',
   'GMAIL_CLIENT_ID',
   'GMAIL_CLIENT_SECRET',

@@ -52,6 +52,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { MessageBubble } from "./message-bubble";
+import { PhoneCallButton } from "@/components/phone/phone-call-button";
 import { MessageActions } from "./message-actions";
 import { MediaLightbox } from "./media-lightbox";
 import { collectMediaGallery } from "@/lib/media/gallery";
@@ -1142,6 +1143,14 @@ export function MessageThread({
             >
               <Phone className="h-3.5 w-3.5" />
             </button>
+          )}
+          {!conversation.group_id && contact.phone && (
+            <PhoneCallButton
+              compact
+              conversationId={conversation.id}
+              contactName={displayName}
+              toNumber={contact.phone}
+            />
           )}
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on

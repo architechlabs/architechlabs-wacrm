@@ -12,6 +12,7 @@ import {
   Mail,
   PauseCircle,
   Phone,
+  PhoneCall,
   PlayCircle,
   RefreshCw,
   ScrollText,
@@ -56,6 +57,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { createClient } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
 import { PlatformAuditTrail } from './platform-audit-trail';
+import { PlatformPhoneNumbers } from './platform-phone-numbers';
 
 type Resource =
   | 'organizations'
@@ -63,6 +65,7 @@ type Resource =
   | 'pending'
   | 'roles'
   | 'lines'
+  | 'phone_numbers'
   | 'waba_onboarding'
   | 'invitations'
   | 'registry'
@@ -99,6 +102,11 @@ const RESOURCE_META: Record<
     title: 'WhatsApp lines',
     blurb: 'Line inventory and connection health across organizations',
   },
+  phone_numbers: {
+    icon: PhoneCall,
+    title: 'Phone numbers',
+    blurb: 'Assign carrier and SIM numbers to organizations',
+  },
   waba_onboarding: {
     icon: Handshake,
     title: 'WABA onboarding',
@@ -134,7 +142,7 @@ const RESOURCE_GROUPS: { label: string; items: Resource[] }[] = [
   },
   {
     label: 'Infrastructure',
-    items: ['lines', 'waba_onboarding'],
+    items: ['lines', 'phone_numbers', 'waba_onboarding'],
   },
   { label: 'Governance', items: ['registry', 'settings', 'audit'] },
 ];
@@ -159,7 +167,14 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
 const ALL_ORGANIZATIONS = '__all_organizations__';
-const GLOBAL_RESOURCES: Resource[] = ['pending', 'registry', 'settings'];
+const GLOBAL_RESOURCES: Resource[] = [
+  'pending',
+  'phone_numbers',
+  'registry',
+  'settings',
+];
+// These panels load their own data instead of the audited table.
+const PANEL_RESOURCES: Resource[] = ['audit', 'phone_numbers'];
 
 function text(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -599,7 +614,7 @@ export function PlatformConsole() {
   }, [revision]);
 
   useEffect(() => {
-    if (resource === 'audit') {
+    if (PANEL_RESOURCES.includes(resource)) {
       setTableBusy(false);
       setRows([]);
       return;
@@ -1357,6 +1372,10 @@ export function PlatformConsole() {
               </Card>
             ) : null}
 
+            {resource === 'phone_numbers' ? (
+              <PlatformPhoneNumbers organizations={orgOptions} />
+            ) : null}
+
             {resource === 'audit' ? (
               <PlatformAuditTrail
                 key={effectiveAccount || 'all'}
@@ -1364,7 +1383,7 @@ export function PlatformConsole() {
               />
             ) : null}
 
-            {resource !== 'audit' ? (
+            {!PANEL_RESOURCES.includes(resource) ? (
               <Card className="gap-0 overflow-hidden py-0">
                 <div className="border-border flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
                   <div>

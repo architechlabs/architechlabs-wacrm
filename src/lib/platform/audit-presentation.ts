@@ -254,6 +254,7 @@ const ACTION_KEYWORDS: Record<string, string> = {
   'platform.set_platform_permission':
     'permission granted revoked delete recording recordings calls access',
   'recording.delete': 'deleted recording call recordings audio drive',
+  'phone_number.purchase': 'phone number bought assigned added credits',
   'platform.read': 'viewed view read page views',
 };
 
@@ -599,6 +600,8 @@ function presentationFor(action: string): {
       return { tone: 'neutral', icon: 'permissions' };
     case 'recording.delete':
       return { tone: 'warning', icon: 'remove' };
+    case 'phone_number.purchase':
+      return { tone: 'positive', icon: 'lines' };
     case 'platform.read':
       return { tone: 'info', icon: 'view' };
     default:
@@ -927,6 +930,14 @@ export function describeAuditEvent(
         kind: granted ? 'added' : 'removed',
         text: `${label}: ${granted ? 'granted' : 'revoked'}`,
       });
+      break;
+    }
+    case 'phone_number.purchase': {
+      const org = orgDisplay(row);
+      headline = `added phone number ${asText(details.number) || ''}${org ? ` to ${org}` : ''}`;
+      if (typeof details.credits === 'number') {
+        changes.push({ kind: 'info', text: `Cost: ${details.credits} credits` });
+      }
       break;
     }
     case 'recording.delete': {
