@@ -6,6 +6,7 @@ import {
   KeyRound,
   LayoutGrid,
   Palette,
+  Phone,
   PlugZap,
   Shield,
   Tags,
@@ -29,6 +30,7 @@ export const SETTINGS_SECTIONS = [
   'security',
   'appearance',
   'whatsapp',
+  'phone-numbers',
   'recording-storage',
   'instagram',
   'templates',
@@ -57,6 +59,12 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
   security: { id: 'security', label: 'Login & security', icon: Shield, group: 'account' },
   appearance: { id: 'appearance', label: 'Appearance', icon: Palette, group: 'account' },
   whatsapp: { id: 'whatsapp', label: 'WhatsApp', icon: PlugZap, group: 'workspace' },
+  'phone-numbers': {
+    id: 'phone-numbers',
+    label: 'Phone numbers',
+    icon: Phone,
+    group: 'workspace',
+  },
   'recording-storage': {
     id: 'recording-storage',
     label: 'Recording storage',
