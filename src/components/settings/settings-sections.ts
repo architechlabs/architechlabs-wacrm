@@ -1,4 +1,5 @@
 import {
+  Building2,
   Camera,
   CloudUpload,
   Coins,
@@ -31,6 +32,7 @@ export const SETTINGS_SECTIONS = [
   'whatsapp',
   'recording-storage',
   'instagram',
+  'linkedin',
   'templates',
   'quick-replies',
   'fields',
@@ -64,6 +66,7 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
     group: 'workspace',
   },
   instagram: { id: 'instagram', label: 'Instagram', icon: Camera, group: 'workspace' },
+  linkedin: { id: 'linkedin', label: 'LinkedIn', icon: Building2, group: 'workspace' },
   templates: { id: 'templates', label: 'Templates', icon: FileText, group: 'workspace' },
   'quick-replies': { id: 'quick-replies', label: 'Quick replies', icon: Zap, group: 'workspace' },
   fields: { id: 'fields', label: 'Fields & tags', icon: Tags, group: 'workspace' },

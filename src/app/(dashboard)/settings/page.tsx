@@ -15,6 +15,7 @@ import { AppearancePanel } from '@/components/settings/appearance-panel';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { RecordingStorageSettings } from '@/components/settings/recording-storage';
 import { InstagramConfig } from '@/components/settings/instagram-config';
+import { LinkedInConfig } from '@/components/settings/linkedin-config';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { QuickRepliesManager } from '@/components/settings/quick-replies-manager';
 import { FieldsAndTagsPanel } from '@/components/settings/fields-and-tags-panel';
@@ -48,6 +49,7 @@ function SettingsPageInner() {
   const { defaultCurrency } = useAuth();
   const canViewWhatsapp = usePermission('whatsapp.view');
   const canManageInstagram = usePermission('instagram.manage');
+  const canManageLinkedIn = usePermission('linkedin.manage');
   const canViewTemplates = usePermission('templates.view');
   const canViewWorkspaceSettings = usePermission('settings.view');
   const canViewMembers = usePermission('members.view');
@@ -66,6 +68,7 @@ function SettingsPageInner() {
     whatsapp: canViewWhatsapp,
     'recording-storage': canManageSettings,
     instagram: canManageInstagram,
+    linkedin: canManageLinkedIn,
     templates: canViewTemplates,
     'quick-replies': canViewWorkspaceSettings,
     fields: canViewWorkspaceSettings,
@@ -104,6 +107,7 @@ function SettingsPageInner() {
     whatsapp: <WhatsAppConfig />,
     'recording-storage': <RecordingStorageSettings />,
     instagram: <InstagramConfig />,
+    linkedin: <LinkedInConfig />,
     templates: <TemplateManager />,
     'quick-replies': <QuickRepliesManager />,
     fields: <FieldsAndTagsPanel />,

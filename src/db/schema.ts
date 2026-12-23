@@ -1206,6 +1206,141 @@ export const message_reactions = pgTable("message_reactions", {
 	check("message_reactions_actor_type_check", sql`actor_type = ANY (ARRAY['customer'::text, 'agent'::text])`),
 ]);
 
+export const linkedin_config = pgTable("linkedin_config", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	connected_by_user_id: uuid(),
+	member_urn: text(),
+	member_name: text(),
+	member_email: text(),
+	organization_urn: text(),
+	organization_id: text(),
+	page_name: text(),
+	vanity_name: text(),
+	logo_url: text(),
+	access_token: text(),
+	refresh_token: text(),
+	token_expires_at: timestamp({ withTimezone: true, mode: 'string' }),
+	refresh_token_expires_at: timestamp({ withTimezone: true, mode: 'string' }),
+	scopes: text().array().default([""]).notNull(),
+	available_pages: jsonb().default([]).notNull(),
+	status: text().default('selecting').notNull(),
+	last_synced_at: timestamp({ withTimezone: true, mode: 'string' }),
+	last_error: text(),
+	connected_at: timestamp({ withTimezone: true, mode: 'string' }),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_linkedin_config_account_id").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "linkedin_config_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.connected_by_user_id],
+			foreignColumns: [users.id],
+			name: "linkedin_config_connected_by_user_id_fkey"
+		}).onDelete("set null"),
+	unique("linkedin_config_account_id_key").on(table.account_id),
+	unique("linkedin_config_organization_urn_key").on(table.organization_urn),
+	pgPolicy("linkedin_config_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'linkedin.manage'::text)` }),
+	pgPolicy("linkedin_config_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("linkedin_config_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("linkedin_config_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("linkedin_config_connected_requires_page", sql`(status <> 'connected'::text) OR (organization_urn IS NOT NULL)`),
+	check("linkedin_config_status_check", sql`status = ANY (ARRAY['selecting'::text, 'connected'::text, 'disconnected'::text, 'error'::text])`),
+]);
+
+export const linkedin_posts = pgTable("linkedin_posts", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	linkedin_config_id: uuid().notNull(),
+	post_urn: text().notNull(),
+	author_urn: text(),
+	commentary: text(),
+	content_type: text().default('text').notNull(),
+	visibility: text(),
+	permalink: text(),
+	media_urn: text(),
+	media_url: text(),
+	lifecycle_state: text(),
+	source: text().default('linkedin').notNull(),
+	created_by_user_id: uuid(),
+	published_at: timestamp({ withTimezone: true, mode: 'string' }),
+	comment_count: integer().default(0).notNull(),
+	last_comment_at: timestamp({ withTimezone: true, mode: 'string' }),
+	last_comment_preview: text(),
+	unread_count: integer().default(0).notNull(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_linkedin_posts_account_activity").using("btree", table.account_id.asc().nullsLast().op("timestamptz_ops"), table.last_comment_at.desc().nullsLast().op("uuid_ops")),
+	index("idx_linkedin_posts_config_id").using("btree", table.linkedin_config_id.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "linkedin_posts_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.created_by_user_id],
+			foreignColumns: [users.id],
+			name: "linkedin_posts_created_by_user_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.linkedin_config_id],
+			foreignColumns: [linkedin_config.id],
+			name: "linkedin_posts_linkedin_config_id_fkey"
+		}).onDelete("cascade"),
+	unique("linkedin_posts_unique_per_config").on(table.linkedin_config_id, table.post_urn),
+	pgPolicy("linkedin_posts_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'linkedin.manage'::text)` }),
+	pgPolicy("linkedin_posts_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("linkedin_posts_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("linkedin_posts_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+	check("linkedin_posts_content_type_check", sql`content_type = ANY (ARRAY['text'::text, 'image'::text, 'video'::text, 'document'::text, 'article'::text, 'multi_image'::text, 'poll'::text, 'unknown'::text])`),
+	check("linkedin_posts_source_check", sql`source = ANY (ARRAY['linkedin'::text, 'crm'::text])`),
+]);
+
+export const linkedin_comments = pgTable("linkedin_comments", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	linkedin_config_id: uuid().notNull(),
+	post_id: uuid().notNull(),
+	comment_urn: text().notNull(),
+	parent_comment_urn: text(),
+	actor_urn: text(),
+	actor_name: text(),
+	text: text(),
+	commented_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	is_own: boolean().default(false).notNull(),
+	read_at: timestamp({ withTimezone: true, mode: 'string' }),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_linkedin_comments_account_id").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_linkedin_comments_parent").using("btree", table.parent_comment_urn.asc().nullsLast().op("text_ops")).where(sql`(parent_comment_urn IS NOT NULL)`),
+	index("idx_linkedin_comments_post_time").using("btree", table.post_id.asc().nullsLast().op("timestamptz_ops"), table.commented_at.asc().nullsLast().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "linkedin_comments_account_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.linkedin_config_id],
+			foreignColumns: [linkedin_config.id],
+			name: "linkedin_comments_linkedin_config_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.post_id],
+			foreignColumns: [linkedin_posts.id],
+			name: "linkedin_comments_post_id_fkey"
+		}).onDelete("cascade"),
+	unique("linkedin_comments_unique_per_config").on(table.linkedin_config_id, table.comment_urn),
+	pgPolicy("linkedin_comments_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'linkedin.manage'::text)` }),
+	pgPolicy("linkedin_comments_insert", { as: "permissive", for: "insert", to: ["authenticated"] }),
+	pgPolicy("linkedin_comments_select", { as: "permissive", for: "select", to: ["authenticated"] }),
+	pgPolicy("linkedin_comments_update", { as: "permissive", for: "update", to: ["authenticated"] }),
+]);
+
 export const permissions = pgTable("permissions", {
 	key: text().primaryKey().notNull(),
 	module: text().notNull(),

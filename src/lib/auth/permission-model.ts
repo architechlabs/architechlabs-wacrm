@@ -103,6 +103,7 @@ export const PAGE_PERMISSIONS: Record<string, PermissionKey> = {
   '/inbox': 'inbox.view',
   '/recordings': 'calls.recordings',
   '/instagram': 'instagram.view',
+  '/linkedin': 'linkedin.view',
   '/contacts': 'contacts.view',
   '/pipelines': 'deals.view',
   '/broadcasts': 'campaigns.view',
