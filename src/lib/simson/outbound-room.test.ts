@@ -132,6 +132,39 @@ describe('signed outbound media', () => {
     expect((await room.fetch(provider(true, true))).status).toBe(101);
   });
 
+  it('waits for a browser that joins slowly, within Simson’s own deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const room = new CallAudioRoom({} as never, {
+        SIMSON_MEDIA_SIGNING_KEY: secret,
+      });
+      expect((await room.fetch(provider())).status).toBe(101);
+      const simson = sockets[0];
+      const closed = vi.spyOn(simson, 'close');
+      vi.advanceTimersByTime(6000);
+      expect(closed).not.toHaveBeenCalled();
+      expect((await room.fetch(agent())).status).toBe(101);
+      expect(simson.sent).toContain(JSON.stringify({ type: 'ready' }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases Simson when no browser ever joins', async () => {
+    vi.useFakeTimers();
+    try {
+      const room = new CallAudioRoom({} as never, {
+        SIMSON_MEDIA_SIGNING_KEY: secret,
+      });
+      expect((await room.fetch(provider())).status).toBe(101);
+      const closed = vi.spyOn(sockets[0], 'close');
+      vi.advanceTimersByTime(8000);
+      expect(closed).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('remote hangup via media silence', () => {
     const sbEnv = {
       SIMSON_MEDIA_SIGNING_KEY: secret,

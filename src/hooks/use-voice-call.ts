@@ -23,6 +23,8 @@ export interface ActiveVoiceCall {
   contactName: string;
   toNumber: string;
   direction?: 'outbound' | 'inbound';
+  /** Set for calls on a phone number; unset means WhatsApp. */
+  channel?: 'phone';
   state: VoiceCallUiState;
   failureCode: string | null;
   startedAt: number;
@@ -33,6 +35,7 @@ export interface IncomingVoiceCall {
   id: string;
   lineKey: string;
   whatsappConfigId: string;
+  channel?: 'phone';
   conversationId: string | null;
   fromNumber: string;
   toNumber: string;
@@ -463,6 +466,8 @@ export function useVoiceCall() {
       name?: string;
       contactId?: string;
       whatsappConfigId?: string | null;
+      /** Call from this phone number instead of a WhatsApp line. */
+      phoneLineId?: string;
       contactName: string;
       toNumber: string;
     }): Promise<string | null> => {
@@ -472,6 +477,7 @@ export function useVoiceCall() {
         contactName: params.contactName,
         toNumber: params.toNumber,
         direction: 'outbound',
+        channel: params.phoneLineId ? 'phone' : undefined,
         state: 'connecting',
         failureCode: null,
         startedAt: Date.now(),
@@ -491,6 +497,7 @@ export function useVoiceCall() {
             name: params.name,
             contact_id: params.contactId,
             whatsapp_config_id: params.whatsappConfigId ?? undefined,
+            phone_line_id: params.phoneLineId,
           }),
         });
         const d = await res.json();
@@ -663,6 +670,7 @@ export function useVoiceCall() {
           contactName: incoming.contactName || incoming.fromNumber,
           toNumber: incoming.fromNumber,
           direction: 'inbound',
+          channel: incoming.channel,
           state: 'connecting',
           failureCode: null,
           startedAt: Date.now(),
@@ -770,6 +778,8 @@ export function useVoiceCall() {
 }
 
 export function voiceFailureLabel(code: string) {
+  if (code === 'browser_audio_not_configured')
+    return 'This number is not set up for browser calling yet.';
   if (code === 'submission_not_found') return 'Simson did not receive this call. The recipient was not dialed.';
   if (code === 'call_rejected')
     return 'The call was rejected before pickup. Check this sender in Simson Call activity for the reason.';

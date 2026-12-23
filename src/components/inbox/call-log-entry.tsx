@@ -108,6 +108,12 @@ export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
                     ? formatCallDuration(duration)
                     : null,
                 agentName ? t("byAgent", { name: agentName }) : null,
+                // Which of our phone numbers carried the call.
+                call.phone_line_id
+                  ? isOutbound
+                    ? call.from_number
+                    : call.to_number
+                  : null,
                 format(new Date(call.created_at), "HH:mm"),
               ]
                 .filter(Boolean)

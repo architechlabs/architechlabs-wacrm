@@ -35,6 +35,8 @@ export interface SimsonRun {
   route_id: string;
   call_id: string;
   state: string;
+  /** "media:<id>" when the run's audio comes from a browser audio route. */
+  source?: string;
   destination?: string;
   failure_code?: SimsonFailureCode;
   answered_at?: string;
@@ -109,7 +111,7 @@ export function callDestination(raw: string, sender: string): string {
   return toE164(value);
 }
 
-async function simsonFetch<T>(
+export async function simsonFetch<T>(
   path: string,
   init: RequestInit = {}
 ): Promise<T> {
@@ -120,7 +122,10 @@ async function simsonFetch<T>(
 
   // A dropped response can hide an accepted call. Replay only with the
   // original Simson idempotency key, never mint a second run.
-  const dispatch = init.method === 'POST' && headers.has('Idempotency-Key');
+  const dispatch =
+    init.method === 'POST' &&
+    headers.has('Idempotency-Key') &&
+    path.endsWith('/calls');
   const request = () =>
     fetch(url, {
       ...init,

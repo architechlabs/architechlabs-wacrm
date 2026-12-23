@@ -53,7 +53,7 @@ export function IncomingCallModal({
   return (
     <DraggableCallCard
       role="alertdialog"
-      ariaLabel="Incoming WhatsApp voice call"
+      ariaLabel="Incoming voice call"
     >
       <div className="flex items-center gap-3">
         <div className="relative flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-[#00a884]/25 text-[#00a884] ring-1 ring-[#00a884]/40">
@@ -65,7 +65,9 @@ export function IncomingCallModal({
             {call.contactName || call.fromNumber}
           </p>
           <p className="truncate text-xs text-zinc-400">
-            Incoming WhatsApp call · {call.toNumber}
+            {call.channel === 'phone'
+              ? `Incoming call to ${call.toNumber}`
+              : `Incoming WhatsApp call · ${call.toNumber}`}
           </p>
         </div>
       </div>

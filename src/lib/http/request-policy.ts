@@ -30,6 +30,7 @@ export const PRIVATE_APP_PATHS = [
   '/inbox',
   '/join',
   '/my-permissions',
+  '/phone',
   '/notifications',
   '/pipelines',
   '/settings',

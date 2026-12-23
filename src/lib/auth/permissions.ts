@@ -29,7 +29,7 @@ export async function requireLine(
     line_id: lineId,
   });
   if (error || data !== true)
-    throw new ForbiddenError('No access to this WhatsApp line');
+    throw new ForbiddenError('No access to this line');
 }
 
 export async function requireConversation(

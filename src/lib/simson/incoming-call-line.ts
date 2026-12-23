@@ -296,23 +296,13 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
     const sb = this.getSupabaseHeaders();
     if (!sb) return null;
     try {
-      const cfgRes = await fetch(
-        `${sb.supabaseUrl}/rest/v1/whatsapp_config?select=id,account_id,display_phone_number&simson_inbound_media_route_id=eq.${encodeURIComponent(mediaRoute)}&limit=1`,
-        { headers: sb.headers }
-      );
-      if (!cfgRes.ok) return null;
-      const configs = (await cfgRes.json()) as Array<{
-        id: string;
-        account_id: string;
-        display_phone_number: string | null;
-      }>;
-      const cfg = configs[0];
+      const cfg = await this.findInboundLine(sb, mediaRoute);
       if (!cfg) return null;
 
       const link = await this.resolveInboundLink(
         sb,
-        cfg.account_id,
-        cfg.id,
+        cfg.accountId,
+        cfg.lineId,
         callerHint
       );
 
@@ -322,13 +312,13 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
         headers: { ...sb.headers, Prefer: 'resolution=ignore-duplicates' },
         body: JSON.stringify({
           id: sessionId,
-          account_id: cfg.account_id,
-          whatsapp_config_id: cfg.id,
+          account_id: cfg.accountId,
+          [cfg.column]: cfg.lineId,
           contact_id: link?.contactId ?? null,
           conversation_id: link?.conversationId ?? null,
           direction: 'inbound',
           from_number: callerHint?.trim() || 'Unknown',
-          to_number: cfg.display_phone_number?.trim() || 'WhatsApp',
+          to_number: cfg.number,
           media_source: `media:${mediaRoute}`,
           simson_media_route_id: mediaRoute,
           simson_media_session_id: sessionId,
@@ -342,6 +332,51 @@ export class IncomingCallLine extends DurableObject<IncomingCallLineEnv> {
       // best-effort history
       return null;
     }
+  }
+
+  /** The WhatsApp line, or else the phone number, this media route serves. */
+  private async findInboundLine(
+    sb: NonNullable<ReturnType<IncomingCallLine['getSupabaseHeaders']>>,
+    mediaRoute: string
+  ) {
+    const route = encodeURIComponent(mediaRoute);
+    const first = async <T>(query: string) => {
+      const res = await fetch(`${sb.supabaseUrl}/rest/v1/${query}&limit=1`, {
+        headers: sb.headers,
+      });
+      return res.ok ? ((await res.json()) as T[])[0] : undefined;
+    };
+
+    const whatsapp = await first<{
+      id: string;
+      account_id: string;
+      display_phone_number: string | null;
+    }>(
+      `whatsapp_config?select=id,account_id,display_phone_number&simson_inbound_media_route_id=eq.${route}`
+    );
+    if (whatsapp)
+      return {
+        column: 'whatsapp_config_id',
+        lineId: whatsapp.id,
+        accountId: whatsapp.account_id,
+        number: whatsapp.display_phone_number?.trim() || 'WhatsApp',
+      };
+
+    const phone = await first<{
+      id: string;
+      account_id: string;
+      number: string;
+    }>(
+      `phone_lines?select=id,account_id,number&inbound_media_route_id=eq.${route}`
+    );
+    return phone
+      ? {
+          column: 'phone_line_id',
+          lineId: phone.id,
+          accountId: phone.account_id,
+          number: phone.number,
+        }
+      : null;
   }
 
   /**

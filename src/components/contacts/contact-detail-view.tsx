@@ -15,6 +15,7 @@ import {
   type TemplateSendOptions,
   type TemplateSendValues,
 } from '@/components/inbox/template-picker';
+import { PhoneCallButton } from '@/components/phone/phone-call-button';
 import {
   RECIPIENT_RETRY_ACKNOWLEDGEMENT_CODE,
   RecipientRetryAcknowledgementRequiredError,
@@ -524,6 +525,11 @@ export function ContactDetailView({
                   )}
                   {t('callBtn')}
                 </Button>
+                <PhoneCallButton
+                  contactId={contact.id}
+                  contactName={contact.name || contact.phone}
+                  toNumber={contact.phone}
+                />
               </div>
             </SheetHeader>
 

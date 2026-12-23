@@ -439,3 +439,39 @@ supabase/migrations/092_incoming_voice_calls.sql        inbound columns + RLS
 Only enable this when both servers use the same Meta app and customer grants may be shared with Simson. Enable the developer token UUID on Simson first. Set SIMSON_LINE_SYNC=yes on the CRM server with the default production API origin. Leave it unset for manual setup. SIMSON_VOICE_LINES restrictions still apply.
 
 Onboarding syncs the selected phone. Settings > WhatsApp > Sync numbers reconciles other numbers and retries partial failures. Platform system tokens are excluded. A failed voice sync leaves messaging connected. Resolve existing incoming mapping conflicts manually. Disable sync on both servers to stop future imports. Existing lines and mappings remain.
+
+# 19. Phone numbers (carrier DID/PRI and SIM trunk lines)
+
+Customers call and receive on numbers Simson sells as trunk lines, from the **Phone** page, the chat header and the contact card. The call bar, incoming call card, call log, `calls.*` permissions and line grants are the same as for WhatsApp. Audio uses the same `/ws/simson-media` relay.
+
+**Tenancy.** One token and wallet serve the whole deployment. Each line's `customer_ref` is the CRM account id, set server-side, and every list, call and routing request matches it (`src/lib/simson/trunks.ts`). `public.phone_lines` (migration 100) mirrors the account's lines.
+
+**Buying.** Only owners and admins of accounts listed in `SIMSON_NUMBER_ACCOUNTS` (comma-separated ids; empty means nobody). Others see "Contact us to get a number". Customer payment is collected outside the CRM.
+
+**Simson setup, per number, in this order:**
+
+1. Open and fund the wallet (Platform administration > Numbers & credits) and give the CRM token trunk access `spend`.
+2. Choose a dedicated, approved outbound developer route for the number's gateway.
+3. Create a live audio route on that route's `source_endpoint_id`: mode `outbound`, URL `wss://whatsapp.architechlabs.in/ws/simson-media`, signing key `SIMSON_MEDIA_SIGNING_KEY`. Without it the CRM ends the call and reports the number as not set up, rather than ringing a desk phone.
+4. For incoming calls, create a live audio route on the gateway endpoint: mode `always`, same URL, signing key `SIMSON_INBOUND_MEDIA_SIGNING_KEY` (or the outbound key).
+5. Publish the offer: route, kind, number, assignment, outbound and inbound credits.
+6. Assign it: buy it on the Phone page, or `POST /v1/developer/trunks/lines` with `customer_ref` set to the CRM account id.
+
+**Spend limits.** A number calls only its own country; `SIMSON_CALL_COUNTRIES` adds calling codes (for example `971,44`; `1` and `7` each cover several countries). Each account may place `SIMSON_DAILY_CALL_LIMIT` calls from phone numbers per UTC day (default 200), counted in `voice_calls`. Purchases are logged in `audit_log` as `phone_number.purchase`.
+
+Deploy migration 100 before the code. Members need a grant for the number in permission settings; owners and admins have it already.
+
+### Using phone numbers from the app
+
+- **Platform owner:** Platform console > Phone numbers assigns any offered
+  number to an organization. It spends Simson credit, ignores
+  `SIMSON_NUMBER_ACCOUNTS`, never charges twice for a repeated request and is
+  written to the audit trail.
+- **Organization owner or admin:** Phone > "Who can use it" grants a number to
+  team members. It is the ordinary line grant (`rbac_manage` action `lines`);
+  calling and receiving still follow the member's `calls.*` permissions.
+- **Status:** Simson reports whether a number is switched on and how incoming
+  calls are routed, not whether its gateway is online.
+- **Release:** the Simson API has no operation to release or move a number.
+  Disabling the offer in Simson pauses it.
+
