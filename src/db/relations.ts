@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { accounts, conversations, contacts, whatsapp_groups, usersInAuth, whatsapp_config, messages, broadcasts, conversation_sticky_routes, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, waba_onboarding_requests, profiles, instagram_contacts, instagram_conversations, instagram_messages, whatsapp_group_participants, whatsapp_group_join_requests, line_payment_links, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, voice_calls, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides } from "./schema";
+import { accounts, conversations, contacts, whatsapp_groups, usersInAuth, whatsapp_config, messages, broadcasts, conversation_sticky_routes, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, waba_onboarding_requests, profiles, phone_lines, instagram_contacts, instagram_conversations, instagram_messages, whatsapp_group_participants, whatsapp_group_join_requests, recording_destinations, line_payment_links, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, voice_calls, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides, platform_permission_grants } from "./schema";
 
 export const conversationsRelations = relations(conversations, ({one, many}) => ({
 	account: one(accounts, {
@@ -44,6 +44,7 @@ export const accountsRelations = relations(accounts, ({one, many}) => ({
 	flow_runs: many(flow_runs),
 	waba_onboarding_requests: many(waba_onboarding_requests),
 	profiles: many(profiles),
+	phone_lines: many(phone_lines),
 	instagram_configs: many(instagram_config),
 	instagram_contacts: many(instagram_contacts),
 	instagram_conversations: many(instagram_conversations),
@@ -51,6 +52,7 @@ export const accountsRelations = relations(accounts, ({one, many}) => ({
 	whatsapp_groups: many(whatsapp_groups),
 	whatsapp_group_participants: many(whatsapp_group_participants),
 	whatsapp_group_join_requests: many(whatsapp_group_join_requests),
+	recording_destinations: many(recording_destinations),
 	line_payment_links: many(line_payment_links),
 	flows: many(flows),
 	automation_logs: many(automation_logs),
@@ -148,6 +150,7 @@ export const usersInAuthRelations = relations(usersInAuth, ({many}) => ({
 	instagram_conversations: many(instagram_conversations),
 	instagram_messages: many(instagram_messages),
 	whatsapp_groups: many(whatsapp_groups),
+	recording_destinations: many(recording_destinations),
 	line_payment_links: many(line_payment_links),
 	flows: many(flows),
 	automation_logs: many(automation_logs),
@@ -160,7 +163,15 @@ export const usersInAuthRelations = relations(usersInAuth, ({many}) => ({
 		relationName: "notifications_user_id_usersInAuth_id"
 	}),
 	webhook_endpoints: many(webhook_endpoints),
-	voice_calls: many(voice_calls),
+	voice_calls_answered_by_user_id: many(voice_calls, {
+		relationName: "voice_calls_answered_by_user_id_usersInAuth_id"
+	}),
+	voice_calls_initiated_by_user_id: many(voice_calls, {
+		relationName: "voice_calls_initiated_by_user_id_usersInAuth_id"
+	}),
+	voice_calls_recorded_by_user_id: many(voice_calls, {
+		relationName: "voice_calls_recorded_by_user_id_usersInAuth_id"
+	}),
 	platform_owners: many(platform_owner),
 	tags: many(tags),
 	custom_fields: many(custom_fields),
@@ -182,6 +193,7 @@ export const usersInAuthRelations = relations(usersInAuth, ({many}) => ({
 	account_invitations_created_by_user_id: many(account_invitations, {
 		relationName: "account_invitations_created_by_user_id_usersInAuth_id"
 	}),
+	platform_permission_grants: many(platform_permission_grants),
 	account_members_invited_by: many(account_members, {
 		relationName: "account_members_invited_by_usersInAuth_id"
 	}),
@@ -207,8 +219,6 @@ export const whatsapp_configRelations = relations(whatsapp_config, ({one, many})
 		fields: [whatsapp_config.user_id],
 		references: [usersInAuth.id]
 	}),
-	member_line_grants: many(member_line_grants),
-	invitation_line_grants: many(invitation_line_grants),
 }));
 
 export const messagesRelations = relations(messages, ({one, many}) => ({
@@ -511,6 +521,14 @@ export const profilesRelations = relations(profiles, ({one, many}) => ({
 	deals: many(deals),
 }));
 
+export const phone_linesRelations = relations(phone_lines, ({one, many}) => ({
+	account: one(accounts, {
+		fields: [phone_lines.account_id],
+		references: [accounts.id]
+	}),
+	voice_calls: many(voice_calls),
+}));
+
 export const instagram_contactsRelations = relations(instagram_contacts, ({one, many}) => ({
 	account: one(accounts, {
 		fields: [instagram_contacts.account_id],
@@ -577,6 +595,17 @@ export const whatsapp_group_join_requestsRelations = relations(whatsapp_group_jo
 	whatsapp_group: one(whatsapp_groups, {
 		fields: [whatsapp_group_join_requests.group_id],
 		references: [whatsapp_groups.id]
+	}),
+}));
+
+export const recording_destinationsRelations = relations(recording_destinations, ({one}) => ({
+	account: one(accounts, {
+		fields: [recording_destinations.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [recording_destinations.connected_by_user_id],
+		references: [usersInAuth.id]
 	}),
 }));
 
@@ -676,6 +705,11 @@ export const voice_callsRelations = relations(voice_calls, ({one}) => ({
 		fields: [voice_calls.account_id],
 		references: [accounts.id]
 	}),
+	usersInAuth_answered_by_user_id: one(usersInAuth, {
+		fields: [voice_calls.answered_by_user_id],
+		references: [usersInAuth.id],
+		relationName: "voice_calls_answered_by_user_id_usersInAuth_id"
+	}),
 	contact: one(contacts, {
 		fields: [voice_calls.contact_id],
 		references: [contacts.id]
@@ -684,9 +718,19 @@ export const voice_callsRelations = relations(voice_calls, ({one}) => ({
 		fields: [voice_calls.conversation_id],
 		references: [conversations.id]
 	}),
-	usersInAuth: one(usersInAuth, {
+	usersInAuth_initiated_by_user_id: one(usersInAuth, {
 		fields: [voice_calls.initiated_by_user_id],
-		references: [usersInAuth.id]
+		references: [usersInAuth.id],
+		relationName: "voice_calls_initiated_by_user_id_usersInAuth_id"
+	}),
+	phone_line: one(phone_lines, {
+		fields: [voice_calls.phone_line_id],
+		references: [phone_lines.id]
+	}),
+	usersInAuth_recorded_by_user_id: one(usersInAuth, {
+		fields: [voice_calls.recorded_by_user_id],
+		references: [usersInAuth.id],
+		relationName: "voice_calls_recorded_by_user_id_usersInAuth_id"
 	}),
 	whatsapp_config: one(whatsapp_config, {
 		fields: [voice_calls.whatsapp_config_id],
@@ -938,6 +982,7 @@ export const role_permissionsRelations = relations(role_permissions, ({one}) => 
 export const permissionsRelations = relations(permissions, ({many}) => ({
 	role_permissions: many(role_permissions),
 	member_permission_overrides: many(member_permission_overrides),
+	platform_permission_grants: many(platform_permission_grants),
 }));
 
 export const member_line_grantsRelations = relations(member_line_grants, ({one}) => ({
@@ -945,15 +990,12 @@ export const member_line_grantsRelations = relations(member_line_grants, ({one})
 		fields: [member_line_grants.account_id],
 		references: [account_members.account_id]
 	}),
-	whatsapp_config: one(whatsapp_config, {
-		fields: [member_line_grants.account_id],
-		references: [whatsapp_config.id]
-	}),
 }));
 
 export const account_membersRelations = relations(account_members, ({one, many}) => ({
 	member_line_grants: many(member_line_grants),
 	member_permission_overrides: many(member_permission_overrides),
+	platform_permission_grants: many(platform_permission_grants),
 	account: one(accounts, {
 		fields: [account_members.account_id],
 		references: [accounts.id]
@@ -979,10 +1021,6 @@ export const invitation_line_grantsRelations = relations(invitation_line_grants,
 		fields: [invitation_line_grants.account_id],
 		references: [account_invitations.id]
 	}),
-	whatsapp_config: one(whatsapp_config, {
-		fields: [invitation_line_grants.account_id],
-		references: [whatsapp_config.id]
-	}),
 }));
 
 export const member_permission_overridesRelations = relations(member_permission_overrides, ({one}) => ({
@@ -992,6 +1030,21 @@ export const member_permission_overridesRelations = relations(member_permission_
 	}),
 	permission: one(permissions, {
 		fields: [member_permission_overrides.permission_key],
+		references: [permissions.key]
+	}),
+}));
+
+export const platform_permission_grantsRelations = relations(platform_permission_grants, ({one}) => ({
+	account_member: one(account_members, {
+		fields: [platform_permission_grants.account_id],
+		references: [account_members.account_id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [platform_permission_grants.granted_by],
+		references: [usersInAuth.id]
+	}),
+	permission: one(permissions, {
+		fields: [platform_permission_grants.permission_key],
 		references: [permissions.key]
 	}),
 }));

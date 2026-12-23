@@ -1,3 +1,7 @@
+-- CRM migration 100 (phone numbers). Run once in the Supabase SQL editor, project nthvtmzvmjiowvjgitmv.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
 -- Migration 100: phone numbers (carrier DID/PRI and SIM "trunk lines").
 --
 -- Simson sells and routes the numbers. public.phone_lines mirrors the ones
@@ -356,3 +360,5 @@ BEGIN
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role', fn);
   END LOOP;
 END $$;
+
+COMMIT;
