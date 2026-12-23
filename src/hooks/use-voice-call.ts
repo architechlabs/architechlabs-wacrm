@@ -641,7 +641,8 @@ export function useVoiceCall() {
           }
           if (live.current === s) {
             checks++;
-            s.timer = setTimeout(poll, isActive ? 5000 : checks < 3 ? 600 : 1800);
+            // Check quickly while it can still be ringing, so pickup shows at once.
+            s.timer = setTimeout(poll, isActive ? 5000 : checks < 60 ? 700 : 1800);
           }
         };
         s.timer = setTimeout(poll, 300);
