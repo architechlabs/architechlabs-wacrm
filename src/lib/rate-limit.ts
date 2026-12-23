@@ -179,6 +179,13 @@ export const RATE_LIMITS = {
    *  capping a stampede; excess inbounds simply don't get an auto-reply
    *  (they still land in the inbox for a human). */
   aiAutoReplyAccount: { limit: 30, windowMs: 60_000 },
+  /** LinkedIn manual sync, per user. A sync is several external calls and
+   *  the Development tier caps calls per member per day, so keep this low. */
+  linkedinSync: { limit: 6, windowMs: 60_000 },
+  /** LinkedIn post publishing, per user. */
+  linkedinPublish: { limit: 10, windowMs: 60_000 },
+  /** LinkedIn comment replies, per user. */
+  linkedinReply: { limit: 30, windowMs: 60_000 },
 } as const;
 
 /** Test-only helper. Clears the in-memory state so unit tests don't

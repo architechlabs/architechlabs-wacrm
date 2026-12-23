@@ -38,6 +38,7 @@ const migrations = [
   '093_calling_permissions.sql',
   '095_call_recordings.sql',
   '099_call_recording_delete.sql',
+  '102_linkedin_permissions.sql',
 ];
 
 describe('additive RBAC schema (060-063)', () => {

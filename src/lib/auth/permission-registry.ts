@@ -106,6 +106,24 @@ const modules = {
       'Connect or disconnect the organization Instagram account.',
     ],
   },
+  linkedin: {
+    view: [
+      'View LinkedIn',
+      'Read the connected LinkedIn page, posts and comments.',
+    ],
+    comments: [
+      'Reply to LinkedIn Comments',
+      'Reply publicly to comments on LinkedIn page posts.',
+    ],
+    publish: [
+      'Publish LinkedIn Posts',
+      'Publish text and image posts to the LinkedIn page.',
+    ],
+    manage: [
+      'Manage LinkedIn Connection',
+      'Connect, disconnect and select the organization LinkedIn page.',
+    ],
+  },
   reports: {
     view: ['View Reports', 'Read organization analytics and reports.'],
     export: ['Export Reports', 'Export organization analytics and reports.'],

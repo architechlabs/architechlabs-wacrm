@@ -186,6 +186,17 @@ BEGIN
     RAISE EXCEPTION 'Permission registry has unnamed or undocumented permissions';
   END IF;
 
+  -- LinkedIn Company Page integration (101-102).
+  IF to_regclass('public.linkedin_config') IS NULL
+     OR to_regclass('public.linkedin_posts') IS NULL
+     OR to_regclass('public.linkedin_comments') IS NULL THEN
+    RAISE EXCEPTION 'LinkedIn integration tables are missing — migration 101 did not apply';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.permissions WHERE key = 'linkedin.view')
+     OR NOT EXISTS (SELECT 1 FROM public.permissions WHERE key = 'linkedin.manage') THEN
+    RAISE EXCEPTION 'LinkedIn permissions are missing — migration 102 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;
