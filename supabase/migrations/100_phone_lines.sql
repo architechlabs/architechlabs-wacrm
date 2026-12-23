@@ -78,6 +78,12 @@ CREATE TRIGGER drop_line_grants AFTER DELETE OR UPDATE OF account_id ON public.w
 DROP TRIGGER IF EXISTS drop_line_grants ON public.phone_lines;
 CREATE TRIGGER drop_line_grants AFTER DELETE ON public.phone_lines
   FOR EACH ROW EXECUTE FUNCTION rbac_private.drop_line_grants();
+-- A number can be sold on to another organization. The server writes
+-- account_id on every save, so act only when the value really changes.
+DROP TRIGGER IF EXISTS drop_moved_line_grants ON public.phone_lines;
+CREATE TRIGGER drop_moved_line_grants AFTER UPDATE OF account_id ON public.phone_lines
+  FOR EACH ROW WHEN (OLD.account_id IS DISTINCT FROM NEW.account_id)
+  EXECUTE FUNCTION rbac_private.drop_line_grants();
 
 -- ------------------------------------------------------------
 -- An incoming media route serves one organization, on either kind of line
@@ -265,9 +271,11 @@ $$;
 -- ------------------------------------------------------------
 -- Calls belong to exactly one kind of line
 -- ------------------------------------------------------------
+-- A number with call history cannot be deleted on its own, so billed calls
+-- survive. NO ACTION, not RESTRICT: removing both together stays allowed.
 ALTER TABLE public.voice_calls ALTER COLUMN whatsapp_config_id DROP NOT NULL;
 ALTER TABLE public.voice_calls
-  ADD COLUMN IF NOT EXISTS phone_line_id uuid REFERENCES public.phone_lines(id) ON DELETE CASCADE;
+  ADD COLUMN IF NOT EXISTS phone_line_id uuid REFERENCES public.phone_lines(id);
 ALTER TABLE public.voice_calls DROP CONSTRAINT IF EXISTS voice_calls_one_line;
 ALTER TABLE public.voice_calls ADD CONSTRAINT voice_calls_one_line
   CHECK (num_nonnulls(whatsapp_config_id, phone_line_id) = 1);
@@ -333,3 +341,18 @@ CREATE POLICY voice_calls_recordings_select ON public.voice_calls
     AND public.has_permission(account_id, 'calls.recordings')
     AND public.can_access_line(account_id, coalesce(whatsapp_config_id, phone_line_id))
   );
+
+-- Same ownership and privileges as the other rbac_private helpers.
+DO $$
+DECLARE fn regprocedure;
+BEGIN
+  FOR fn IN
+    SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'rbac_private' AND p.proname IN (
+      'is_account_line', 'check_line_grant', 'drop_line_grants',
+      'check_media_route', 'keep_phone_calls', 'freeze_phone_call')
+  LOOP
+    EXECUTE format('ALTER FUNCTION %s OWNER TO postgres', fn);
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role', fn);
+  END LOOP;
+END $$;

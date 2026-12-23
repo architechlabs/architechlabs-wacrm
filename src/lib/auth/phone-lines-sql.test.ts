@@ -25,7 +25,9 @@ describe('100 phone lines', () => {
 
   async function asUser<T>(uid: string, run: () => Promise<T>): Promise<T> {
     await db.exec('SET ROLE authenticated');
-    await db.query(`SELECT set_config('request.jwt.claim.sub',$1,false)`, [uid]);
+    await db.query(`SELECT set_config('request.jwt.claim.sub',$1,false)`, [
+      uid,
+    ]);
     try {
       return await run();
     } finally {
@@ -233,8 +235,7 @@ describe('100 phone lines', () => {
   });
 
   it('keeps members from erasing calls that count against the cap', async () => {
-    const tamper = (sql: string) =>
-      asUser(MEMBER, () => db.query(sql, [CALL]));
+    const tamper = (sql: string) => asUser(MEMBER, () => db.query(sql, [CALL]));
     await tamper('DELETE FROM public.voice_calls WHERE id = $1');
     await expect(
       tamper(
@@ -244,9 +245,10 @@ describe('100 phone lines', () => {
     ).rejects.toMatchObject({ code: '42501' });
     // Ordinary progress updates still work.
     await tamper(`UPDATE public.voice_calls SET state = 'ended' WHERE id = $1`);
-    const left = await db.query('SELECT id FROM public.voice_calls WHERE id=$1', [
-      CALL,
-    ]);
+    const left = await db.query(
+      'SELECT id FROM public.voice_calls WHERE id=$1',
+      [CALL]
+    );
     expect(left.rows).toHaveLength(1);
   });
 
@@ -296,7 +298,66 @@ describe('100 phone lines', () => {
     ]);
   });
 
+  // Exactly what the server does each time it mirrors Simson's lines.
+  const save = (id: string, account: string, route: string | null) =>
+    db.query(
+      `INSERT INTO public.phone_lines(id,account_id,number,kind,inbound_media_route_id)
+       VALUES ($1,$2,'+918000000009','did',$3)
+       ON CONFLICT (id) DO UPDATE SET account_id = EXCLUDED.account_id,
+         number = EXCLUDED.number, kind = EXCLUDED.kind,
+         inbound_media_route_id = EXCLUDED.inbound_media_route_id`,
+      [id, account, route]
+    );
+  const grantsOn = async (line: string) =>
+    (
+      await db.query(
+        'SELECT 1 FROM public.member_line_grants WHERE whatsapp_config_id = $1',
+        [line]
+      )
+    ).rows.length;
+
+  it('keeps grants and the incoming route when a number is saved again', async () => {
+    const line = 'ffff0000-0000-4000-8000-0000000000b4';
+    await save(line, ALPHA, 'media-again');
+    await db.query(
+      `INSERT INTO public.member_line_grants(account_id,user_id,whatsapp_config_id)
+       VALUES ($1,$2,$3)`,
+      [ALPHA, MEMBER, line]
+    );
+    await save(line, ALPHA, 'media-again');
+    expect(await grantsOn(line)).toBe(1);
+    const saved = await db.query(
+      'SELECT inbound_media_route_id AS route FROM public.phone_lines WHERE id=$1',
+      [line]
+    );
+    expect(saved.rows).toEqual([{ route: 'media-again' }]);
+
+    // Moving to another organization takes the old one's access with it.
+    await save(line, BETA, null);
+    expect(await grantsOn(line)).toBe(0);
+  });
+
+  it('refuses to delete a number that has call history', async () => {
+    await expect(
+      db.query('DELETE FROM public.phone_lines WHERE id = $1', [PHONE])
+    ).rejects.toMatchObject({ code: '23503' });
+  });
+
+  it('keeps its internal functions off limits', async () => {
+    const open = await db.query(
+      `SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'rbac_private'
+         AND p.proname IN ('is_account_line','check_line_grant','drop_line_grants',
+           'check_media_route','keep_phone_calls','freeze_phone_call')
+         AND has_function_privilege('authenticated', p.oid, 'EXECUTE')`
+    );
+    expect(open.rows).toEqual([]);
+  });
+
   it('removes grants when a line goes away', async () => {
+    await db.query('DELETE FROM public.voice_calls WHERE phone_line_id = $1', [
+      PHONE,
+    ]);
     await db.query('DELETE FROM public.whatsapp_config WHERE id = $1', [
       WHATSAPP,
     ]);
