@@ -6,7 +6,40 @@ import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "@/lib/utils"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
-const Select = SelectPrimitive.Root
+type Option = { value: unknown; label: React.ReactNode }
+
+function optionsIn(children: React.ReactNode, found: Option[] = []) {
+  React.Children.forEach(children, (child) => {
+    if (
+      !React.isValidElement<{ value?: unknown; children?: React.ReactNode }>(
+        child
+      )
+    )
+      return
+    if (child.type === SelectItem) {
+      found.push({ value: child.props.value, label: child.props.children })
+    } else {
+      optionsIn(child.props.children, found)
+    }
+  })
+  return found
+}
+
+/**
+ * Base UI shows the raw value (an id, "__all__") on a closed dropdown unless it
+ * is told each value's label, so read the labels from the items given.
+ */
+function Select<Value, Multiple extends boolean | undefined = false>({
+  items,
+  children,
+  ...props
+}: SelectPrimitive.Root.Props<Value, Multiple>) {
+  return (
+    <SelectPrimitive.Root items={items ?? optionsIn(children)} {...props}>
+      {children}
+    </SelectPrimitive.Root>
+  )
+}
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   return (
