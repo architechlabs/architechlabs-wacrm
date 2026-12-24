@@ -129,7 +129,7 @@ export function MediaLightbox({
         {/* pr-9 keeps the toolbar clear of the dialog's own close button. */}
         <DialogHeader className="flex-row items-start gap-3 pr-9">
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate">{authorLabel}</DialogTitle>
+            <DialogTitle className="truncate leading-normal">{authorLabel}</DialogTitle>
             <DialogDescription className="truncate text-xs">
               {timestamp}
             </DialogDescription>

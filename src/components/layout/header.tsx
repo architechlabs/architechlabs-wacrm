@@ -70,7 +70,7 @@ export function Header({ onOpenSidebar }: HeaderProps) {
           <Menu className="h-5 w-5" />
         </button>
         <div className="min-w-0">
-          <p className="truncate text-[9px] font-semibold uppercase leading-none tracking-[0.16em] text-primary lg:hidden">
+          <p className="truncate text-[9px] font-semibold uppercase leading-normal tracking-[0.16em] text-primary lg:hidden">
             Architech Labs
           </p>
           <h1 className="mt-0.5 truncate text-base font-semibold leading-tight text-foreground sm:text-lg lg:mt-0">

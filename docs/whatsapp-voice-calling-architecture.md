@@ -446,7 +446,7 @@ Customers call and receive on numbers Simson sells as trunk lines, from the **Ph
 
 **Tenancy.** One token and wallet serve the whole deployment. Each line's `customer_ref` is the CRM account id, set server-side, and every list, call and routing request matches it (`src/lib/simson/trunks.ts`). `public.phone_lines` (migration 100) mirrors the account's lines.
 
-**Buying.** Only owners and admins of accounts listed in `SIMSON_NUMBER_ACCOUNTS` (comma-separated ids; empty means nobody). Others see "Contact us to get a number". Customer payment is collected outside the CRM.
+**Buying.** Only owners and admins of accounts listed in `SIMSON_NUMBER_ACCOUNTS` (comma-separated ids, or `*` for every account; empty means nobody). Others see "Contact us to get a number". Customer payment is collected outside the CRM.
 
 **Simson setup, per number, in this order:**
 

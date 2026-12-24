@@ -120,19 +120,22 @@ export async function lineRouteId(accountId: string, lineId: string) {
   return known.routeId;
 }
 
-/** Buying spends the operator's credits: opt-in per account, admins only. */
+/**
+ * Buying spends the operator's credits: admins only, opt-in per account,
+ * or `*` for every account.
+ */
 export function canBuyNumbers(
   accountId: string,
   role: AccountRole,
   allowed = process.env.SIMSON_NUMBER_ACCOUNTS
 ) {
+  const listed = (allowed ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
   return (
     hasMinRole(role, 'admin') &&
-    (allowed ?? '')
-      .split(',')
-      .map((id) => id.trim())
-      .filter(Boolean)
-      .includes(accountId)
+    (listed.includes('*') || listed.includes(accountId))
   );
 }
 
