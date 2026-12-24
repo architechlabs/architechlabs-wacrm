@@ -196,6 +196,19 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM public.permissions WHERE key = 'linkedin.manage') THEN
     RAISE EXCEPTION 'LinkedIn permissions are missing — migration 102 did not apply';
   END IF;
+  -- LinkedIn analytics + inbox upgrades (103).
+  IF to_regclass('public.linkedin_post_notes') IS NULL
+     OR to_regclass('public.linkedin_metrics_daily') IS NULL
+     OR to_regclass('public.linkedin_post_metrics') IS NULL THEN
+    RAISE EXCEPTION 'LinkedIn analytics/inbox tables are missing — migration 103 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'linkedin_posts'
+      AND column_name = 'assigned_to_user_id'
+  ) THEN
+    RAISE EXCEPTION 'linkedin_posts.assigned_to_user_id is missing — migration 103 did not apply';
+  END IF;
 
   RAISE NOTICE 'schema verification passed';
 END

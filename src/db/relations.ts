@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { accounts, conversations, contacts, whatsapp_groups, usersInAuth, whatsapp_config, messages, broadcasts, conversation_sticky_routes, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, waba_onboarding_requests, profiles, phone_lines, instagram_contacts, instagram_conversations, instagram_messages, whatsapp_group_participants, whatsapp_group_join_requests, recording_destinations, line_payment_links, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, linkedin_config, linkedin_posts, linkedin_comments, voice_calls, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides, platform_permission_grants } from "./schema";
+import { accounts, conversations, contacts, whatsapp_groups, usersInAuth, whatsapp_config, messages, broadcasts, conversation_sticky_routes, instagram_media, instagram_config, instagram_comments, message_templates, ai_configs, automation_pending_executions, automations, automation_logs, automation_steps, flow_runs, flows, flow_run_events, waba_onboarding_requests, profiles, phone_lines, instagram_contacts, instagram_conversations, instagram_messages, whatsapp_group_participants, whatsapp_group_join_requests, recording_destinations, line_payment_links, flow_nodes, api_keys, member_presence, notifications, webhook_endpoints, message_reactions, linkedin_posts, linkedin_config, linkedin_comments, linkedin_post_notes, linkedin_metrics_daily, linkedin_post_metrics, voice_calls, platform_owner, tags, custom_fields, pipelines, pipeline_stages, ai_knowledge_documents, ai_knowledge_chunks, ai_usage_log, contact_notes, contact_tags, contact_custom_values, deals, broadcast_recipients, quick_replies, organization_roles, audit_log, platform_org_session, account_invitations, permissions, role_permissions, account_members, member_line_grants, invitation_line_grants, member_permission_overrides, platform_permission_grants } from "./schema";
 
 export const conversationsRelations = relations(conversations, ({one, many}) => ({
 	account: one(accounts, {
@@ -60,9 +60,12 @@ export const accountsRelations = relations(accounts, ({one, many}) => ({
 	member_presences: many(member_presence),
 	notifications: many(notifications),
 	webhook_endpoints: many(webhook_endpoints),
-	linkedin_configs: many(linkedin_config),
 	linkedin_posts: many(linkedin_posts),
+	linkedin_configs: many(linkedin_config),
 	linkedin_comments: many(linkedin_comments),
+	linkedin_post_notes: many(linkedin_post_notes),
+	linkedin_metrics_dailies: many(linkedin_metrics_daily),
+	linkedin_post_metrics: many(linkedin_post_metrics),
 	voice_calls: many(voice_calls),
 	tags: many(tags),
 	custom_fields: many(custom_fields),
@@ -166,8 +169,14 @@ export const usersInAuthRelations = relations(usersInAuth, ({many}) => ({
 		relationName: "notifications_user_id_usersInAuth_id"
 	}),
 	webhook_endpoints: many(webhook_endpoints),
+	linkedin_posts_assigned_to_user_id: many(linkedin_posts, {
+		relationName: "linkedin_posts_assigned_to_user_id_usersInAuth_id"
+	}),
+	linkedin_posts_created_by_user_id: many(linkedin_posts, {
+		relationName: "linkedin_posts_created_by_user_id_usersInAuth_id"
+	}),
 	linkedin_configs: many(linkedin_config),
-	linkedin_posts: many(linkedin_posts),
+	linkedin_post_notes: many(linkedin_post_notes),
 	voice_calls_answered_by_user_id: many(voice_calls, {
 		relationName: "voice_calls_answered_by_user_id_usersInAuth_id"
 	}),
@@ -705,7 +714,32 @@ export const message_reactionsRelations = relations(message_reactions, ({one}) =
 	}),
 }));
 
+export const linkedin_postsRelations = relations(linkedin_posts, ({one, many}) => ({
+	account: one(accounts, {
+		fields: [linkedin_posts.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth_assigned_to_user_id: one(usersInAuth, {
+		fields: [linkedin_posts.assigned_to_user_id],
+		references: [usersInAuth.id],
+		relationName: "linkedin_posts_assigned_to_user_id_usersInAuth_id"
+	}),
+	usersInAuth_created_by_user_id: one(usersInAuth, {
+		fields: [linkedin_posts.created_by_user_id],
+		references: [usersInAuth.id],
+		relationName: "linkedin_posts_created_by_user_id_usersInAuth_id"
+	}),
+	linkedin_config: one(linkedin_config, {
+		fields: [linkedin_posts.linkedin_config_id],
+		references: [linkedin_config.id]
+	}),
+	linkedin_comments: many(linkedin_comments),
+	linkedin_post_notes: many(linkedin_post_notes),
+	linkedin_post_metrics: many(linkedin_post_metrics),
+}));
+
 export const linkedin_configRelations = relations(linkedin_config, ({one, many}) => ({
+	linkedin_posts: many(linkedin_posts),
 	account: one(accounts, {
 		fields: [linkedin_config.account_id],
 		references: [accounts.id]
@@ -714,24 +748,9 @@ export const linkedin_configRelations = relations(linkedin_config, ({one, many})
 		fields: [linkedin_config.connected_by_user_id],
 		references: [usersInAuth.id]
 	}),
-	linkedin_posts: many(linkedin_posts),
 	linkedin_comments: many(linkedin_comments),
-}));
-
-export const linkedin_postsRelations = relations(linkedin_posts, ({one, many}) => ({
-	account: one(accounts, {
-		fields: [linkedin_posts.account_id],
-		references: [accounts.id]
-	}),
-	usersInAuth: one(usersInAuth, {
-		fields: [linkedin_posts.created_by_user_id],
-		references: [usersInAuth.id]
-	}),
-	linkedin_config: one(linkedin_config, {
-		fields: [linkedin_posts.linkedin_config_id],
-		references: [linkedin_config.id]
-	}),
-	linkedin_comments: many(linkedin_comments),
+	linkedin_metrics_dailies: many(linkedin_metrics_daily),
+	linkedin_post_metrics: many(linkedin_post_metrics),
 }));
 
 export const linkedin_commentsRelations = relations(linkedin_comments, ({one}) => ({
@@ -745,6 +764,47 @@ export const linkedin_commentsRelations = relations(linkedin_comments, ({one}) =
 	}),
 	linkedin_post: one(linkedin_posts, {
 		fields: [linkedin_comments.post_id],
+		references: [linkedin_posts.id]
+	}),
+}));
+
+export const linkedin_post_notesRelations = relations(linkedin_post_notes, ({one}) => ({
+	account: one(accounts, {
+		fields: [linkedin_post_notes.account_id],
+		references: [accounts.id]
+	}),
+	usersInAuth: one(usersInAuth, {
+		fields: [linkedin_post_notes.author_user_id],
+		references: [usersInAuth.id]
+	}),
+	linkedin_post: one(linkedin_posts, {
+		fields: [linkedin_post_notes.post_id],
+		references: [linkedin_posts.id]
+	}),
+}));
+
+export const linkedin_metrics_dailyRelations = relations(linkedin_metrics_daily, ({one}) => ({
+	account: one(accounts, {
+		fields: [linkedin_metrics_daily.account_id],
+		references: [accounts.id]
+	}),
+	linkedin_config: one(linkedin_config, {
+		fields: [linkedin_metrics_daily.linkedin_config_id],
+		references: [linkedin_config.id]
+	}),
+}));
+
+export const linkedin_post_metricsRelations = relations(linkedin_post_metrics, ({one}) => ({
+	account: one(accounts, {
+		fields: [linkedin_post_metrics.account_id],
+		references: [accounts.id]
+	}),
+	linkedin_config: one(linkedin_config, {
+		fields: [linkedin_post_metrics.linkedin_config_id],
+		references: [linkedin_config.id]
+	}),
+	linkedin_post: one(linkedin_posts, {
+		fields: [linkedin_post_metrics.post_id],
 		references: [linkedin_posts.id]
 	}),
 }));

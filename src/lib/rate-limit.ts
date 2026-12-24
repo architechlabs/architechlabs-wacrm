@@ -186,6 +186,9 @@ export const RATE_LIMITS = {
   linkedinPublish: { limit: 10, windowMs: 60_000 },
   /** LinkedIn comment replies, per user. */
   linkedinReply: { limit: 30, windowMs: 60_000 },
+  /** LinkedIn analytics refresh, per user. Each refresh is several
+   *  external calls against the Development-tier quota. */
+  linkedinAnalytics: { limit: 4, windowMs: 60_000 },
 } as const;
 
 /** Test-only helper. Clears the in-memory state so unit tests don't

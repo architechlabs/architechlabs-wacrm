@@ -841,3 +841,276 @@ export async function createOrganizationComment(params: {
   }
   return { commentUrn };
 }
+
+// ------------------------------------------------------------
+// Analytics
+// ------------------------------------------------------------
+
+export interface LinkedInFollowerGainPoint {
+  date: string;
+  gain: number;
+}
+
+export interface LinkedInPageStatPoint {
+  date: string;
+  pageViews: number;
+  uniquePageViews: number;
+}
+
+export interface LinkedInShareStatPoint {
+  date: string;
+  impressions: number;
+  uniqueImpressions: number;
+  clicks: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  engagement: number;
+}
+
+export interface LinkedInPostShareStat {
+  postUrn: string;
+  impressions: number;
+  uniqueImpressions: number;
+  clicks: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  engagement: number;
+}
+
+function analyticsDateKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function analyticsNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function timeIntervalsParam(startMs: number, endMs: number): string {
+  return `(timeRange:(start:${Math.trunc(startMs)},end:${Math.trunc(endMs)}),timeGranularityType:DAY)`;
+}
+
+function organizationTimeSeriesStatsUrl(params: {
+  path: string;
+  entityParam: 'organizationalEntity' | 'organization';
+  organizationUrn: string;
+  startMs: number;
+  endMs: number;
+}): string {
+  return (
+    `${LINKEDIN_API_BASE}${params.path}` +
+    `?q=${params.entityParam}` +
+    `&${params.entityParam}=${encodeURIComponent(params.organizationUrn)}` +
+    `&timeIntervals=${timeIntervalsParam(params.startMs, params.endMs)}`
+  );
+}
+
+function shareStatsFields(raw: {
+  impressionCount?: number;
+  uniqueImpressionsCount?: number;
+  uniqueImpressionsCounts?: number;
+  clickCount?: number;
+  likeCount?: number;
+  commentCount?: number;
+  shareCount?: number;
+  engagement?: number;
+}) {
+  return {
+    impressions: analyticsNumber(raw.impressionCount),
+    uniqueImpressions: analyticsNumber(
+      raw.uniqueImpressionsCount ?? raw.uniqueImpressionsCounts
+    ),
+    clicks: analyticsNumber(raw.clickCount),
+    likes: analyticsNumber(raw.likeCount),
+    comments: analyticsNumber(raw.commentCount),
+    shares: analyticsNumber(raw.shareCount),
+    engagement: analyticsNumber(raw.engagement),
+  };
+}
+
+export async function getOrganizationNetworkSize(
+  organizationUrn: string,
+  accessToken: string
+): Promise<number | null> {
+  const url = new URL(
+    `${LINKEDIN_API_BASE}/v2/networkSizes/${encodeURIComponent(organizationUrn)}`
+  );
+  url.searchParams.set('edgeType', 'CompanyFollowedByMember');
+  const data = await linkedinJson<{ firstDegreeSize?: number }>(
+    url.toString(),
+    { accessToken }
+  );
+  return typeof data.firstDegreeSize === 'number'
+    ? data.firstDegreeSize
+    : null;
+}
+
+export async function getFollowerStatistics(params: {
+  organizationUrn: string;
+  accessToken: string;
+  startMs: number;
+  endMs: number;
+}): Promise<LinkedInFollowerGainPoint[]> {
+  const url = organizationTimeSeriesStatsUrl({
+    path: '/rest/organizationalEntityFollowerStatistics',
+    entityParam: 'organizationalEntity',
+    organizationUrn: params.organizationUrn,
+    startMs: params.startMs,
+    endMs: params.endMs,
+  });
+
+  const data = await linkedinJson<{
+    elements?: Array<{
+      timeRange?: { start?: number; end?: number };
+      followerGains?: {
+        organicFollowerGain?: number;
+        paidFollowerGain?: number;
+      };
+    }>;
+  }>(url, { accessToken: params.accessToken });
+
+  return (data.elements ?? []).flatMap((element) => {
+    const start = element.timeRange?.start;
+    if (typeof start !== 'number') return [];
+    const gain =
+      analyticsNumber(element.followerGains?.organicFollowerGain) +
+      analyticsNumber(element.followerGains?.paidFollowerGain);
+    return [{ date: analyticsDateKey(start), gain }];
+  });
+}
+
+export async function getPageStatistics(params: {
+  organizationUrn: string;
+  accessToken: string;
+  startMs: number;
+  endMs: number;
+}): Promise<LinkedInPageStatPoint[]> {
+  const url = organizationTimeSeriesStatsUrl({
+    path: '/rest/organizationPageStatistics',
+    entityParam: 'organization',
+    organizationUrn: params.organizationUrn,
+    startMs: params.startMs,
+    endMs: params.endMs,
+  });
+
+  const data = await linkedinJson<{
+    elements?: Array<{
+      timeRange?: { start?: number; end?: number };
+      totalPageStatistics?: {
+        views?: {
+          allPageViews?: { pageViews?: number; uniquePageViews?: number };
+        };
+      };
+    }>;
+  }>(url, { accessToken: params.accessToken });
+
+  return (data.elements ?? []).flatMap((element) => {
+    const start = element.timeRange?.start;
+    if (typeof start !== 'number') return [];
+    const views = element.totalPageStatistics?.views?.allPageViews;
+    return [
+      {
+        date: analyticsDateKey(start),
+        pageViews: analyticsNumber(views?.pageViews),
+        uniquePageViews: analyticsNumber(views?.uniquePageViews),
+      },
+    ];
+  });
+}
+
+export async function getShareStatistics(params: {
+  organizationUrn: string;
+  accessToken: string;
+  startMs: number;
+  endMs: number;
+}): Promise<LinkedInShareStatPoint[]> {
+  const url = organizationTimeSeriesStatsUrl({
+    path: '/rest/organizationalEntityShareStatistics',
+    entityParam: 'organizationalEntity',
+    organizationUrn: params.organizationUrn,
+    startMs: params.startMs,
+    endMs: params.endMs,
+  });
+
+  const data = await linkedinJson<{
+    elements?: Array<{
+      timeRange?: { start?: number; end?: number };
+      totalShareStatistics?: {
+        impressionCount?: number;
+        uniqueImpressionsCount?: number;
+        uniqueImpressionsCounts?: number;
+        clickCount?: number;
+        likeCount?: number;
+        commentCount?: number;
+        shareCount?: number;
+        engagement?: number;
+      };
+    }>;
+  }>(url, { accessToken: params.accessToken });
+
+  return (data.elements ?? []).flatMap((element) => {
+    const start = element.timeRange?.start;
+    if (typeof start !== 'number') return [];
+    return [
+      {
+        date: analyticsDateKey(start),
+        ...shareStatsFields(element.totalShareStatistics ?? {}),
+      },
+    ];
+  });
+}
+
+export async function getPostShareStatistics(params: {
+  organizationUrn: string;
+  accessToken: string;
+  postUrns: string[];
+}): Promise<LinkedInPostShareStat[]> {
+  const shareUrns = params.postUrns.filter((urn) =>
+    urn.startsWith('urn:li:share:')
+  );
+  const ugcPostUrns = params.postUrns.filter((urn) =>
+    urn.startsWith('urn:li:ugcPost:')
+  );
+  const results: LinkedInPostShareStat[] = [];
+
+  const fetchGroup = async (
+    urns: string[],
+    param: 'shares' | 'ugcPosts'
+  ): Promise<void> => {
+    if (urns.length === 0) return;
+    const list = `List(${urns.map(encodeURIComponent).join(',')})`;
+    const url = `${LINKEDIN_API_BASE}/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${encodeURIComponent(
+      params.organizationUrn
+    )}&${param}=${list}`;
+    const data = await linkedinJson<{
+      elements?: Array<{
+        share?: string;
+        ugcPost?: string;
+        totalShareStatistics?: {
+          impressionCount?: number;
+          uniqueImpressionsCount?: number;
+          uniqueImpressionsCounts?: number;
+          clickCount?: number;
+          likeCount?: number;
+          commentCount?: number;
+          shareCount?: number;
+          engagement?: number;
+        };
+      }>;
+    }>(url, { accessToken: params.accessToken });
+
+    for (const element of data.elements ?? []) {
+      const postUrn = element.share ?? element.ugcPost;
+      if (!postUrn) continue;
+      results.push({
+        postUrn,
+        ...shareStatsFields(element.totalShareStatistics ?? {}),
+      });
+    }
+  };
+
+  await fetchGroup(shareUrns, 'shares');
+  await fetchGroup(ugcPostUrns, 'ugcPosts');
+  return results;
+}

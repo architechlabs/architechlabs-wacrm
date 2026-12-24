@@ -1,11 +1,27 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ArrowLeft, ExternalLink, Loader2, Send } from 'lucide-react';
+import {
+  ArrowLeft,
+  ExternalLink,
+  Loader2,
+  Send,
+  StickyNote,
+  Trash2,
+  UserCheck,
+  Zap,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { createClient } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
-import type { LinkedInComment, LinkedInPost } from '@/types/linkedin';
+import { LinkedInQuickReplyPicker } from './linkedin-quick-reply-picker';
+import type {
+  LinkedInComment,
+  LinkedInMember,
+  LinkedInPost,
+  LinkedInPostNote,
+} from '@/types/linkedin';
 
 const MAX_REPLY_CHARS = 1250;
 
@@ -13,10 +29,18 @@ interface LinkedInCommentThreadProps {
   post: LinkedInPost;
   comments: LinkedInComment[];
   canReply: boolean;
+  canManageInbox: boolean;
+  canManageConnection: boolean;
   isConnected: boolean;
   loading?: boolean;
   onBack?: () => void;
   onReplySent: (comment: LinkedInComment) => void;
+  members: LinkedInMember[];
+  currentUserId: string | null;
+  notes: LinkedInPostNote[];
+  onAssignChange: (userId: string | null) => void;
+  onNoteAdded: (note: LinkedInPostNote) => void;
+  onNoteDeleted: (noteId: string) => void;
 }
 
 interface ThreadedComment {
@@ -92,23 +116,41 @@ export function LinkedInCommentThread({
   post,
   comments,
   canReply,
+  canManageInbox,
+  canManageConnection,
   isConnected,
   loading = false,
   onBack,
   onReplySent,
+  members,
+  currentUserId,
+  notes,
+  onAssignChange,
+  onNoteAdded,
+  onNoteDeleted,
 }: LinkedInCommentThreadProps) {
   const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [noteText, setNoteText] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
 
   const threads = useMemo(() => buildCommentThreads(comments), [comments]);
   const replyDisabled = !canReply || !isConnected;
+  const memberById = useMemo(
+    () => new Map(members.map((member) => [member.user_id, member])),
+    [members]
+  );
 
   const sendReply = async (parent: LinkedInComment) => {
     const trimmed = replyText.trim();
     if (!trimmed || sending || replyDisabled) return;
     if (trimmed.length > MAX_REPLY_CHARS) {
-      toast.error(`LinkedIn comment replies are limited to ${MAX_REPLY_CHARS} characters`);
+      toast.error(
+        `LinkedIn comment replies are limited to ${MAX_REPLY_CHARS} characters`
+      );
       return;
     }
 
@@ -136,6 +178,51 @@ export function LinkedInCommentThread({
       toast.error(err instanceof Error ? err.message : 'Failed to post reply');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleAddNote = async () => {
+    const body = noteText.trim();
+    if (!body || !canManageInbox || !currentUserId || savingNote) return;
+    setSavingNote(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from('linkedin_post_notes')
+        .insert({
+          account_id: post.account_id,
+          post_id: post.id,
+          author_user_id: currentUserId,
+          body,
+        })
+        .select('*')
+        .single();
+      if (error || !data) {
+        throw new Error(error?.message || 'Failed to add note');
+      }
+      onNoteAdded(data as LinkedInPostNote);
+      setNoteText('');
+      toast.success('Internal note added');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to add note');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('linkedin_post_notes')
+        .delete()
+        .eq('id', noteId);
+      if (error) throw new Error(error.message);
+      onNoteDeleted(noteId);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to delete note'
+      );
     }
   };
 
@@ -185,9 +272,13 @@ export function LinkedInCommentThread({
     );
   };
 
+  const assignedName = post.assigned_to_user_id
+    ? memberById.get(post.assigned_to_user_id)?.full_name || 'Assigned'
+    : null;
+
   return (
     <div className="bg-background flex h-full flex-1 flex-col">
-      <div className="border-border bg-card flex items-center gap-3 border-b px-4 py-3">
+      <div className="border-border bg-card flex flex-wrap items-center gap-3 border-b px-4 py-3">
         {onBack && (
           <Button
             type="button"
@@ -215,7 +306,123 @@ export function LinkedInCommentThread({
             </a>
           )}
         </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setNotesOpen((open) => !open)}
+          >
+            <StickyNote className="mr-1.5 h-3.5 w-3.5" />
+            Notes ({notes.length})
+          </Button>
+          {canManageInbox ? (
+            <div className="flex items-center gap-1.5">
+              <UserCheck className="text-muted-foreground h-3.5 w-3.5" />
+              <select
+                aria-label="Assign post"
+                value={post.assigned_to_user_id ?? ''}
+                onChange={(e) => onAssignChange(e.target.value || null)}
+                className="border-input bg-background text-foreground h-8 max-w-[150px] rounded-md border px-2 text-xs"
+              >
+                <option value="">Unassigned</option>
+                {members.map((member) => (
+                  <option key={member.user_id} value={member.user_id}>
+                    {member.full_name || 'Member'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : assignedName ? (
+            <span className="text-muted-foreground inline-flex items-center gap-1 text-xs">
+              <UserCheck className="h-3.5 w-3.5" />
+              {assignedName}
+            </span>
+          ) : null}
+        </div>
       </div>
+
+      {notesOpen && (
+        <div className="border-border bg-muted/30 space-y-3 border-b px-4 py-3">
+          <p className="text-foreground text-xs font-semibold">
+            Internal notes{' '}
+            <span className="text-muted-foreground font-normal">
+              (team-only, never posted to LinkedIn)
+            </span>
+          </p>
+          {notes.length === 0 ? (
+            <p className="text-muted-foreground text-xs">
+              No internal notes yet.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {notes.map((note) => {
+                const author = note.author_user_id
+                  ? memberById.get(note.author_user_id)?.full_name ||
+                    'Teammate'
+                  : 'Teammate';
+                const canDelete =
+                  canManageInbox &&
+                  (canManageConnection ||
+                    note.author_user_id === currentUserId);
+                return (
+                  <li
+                    key={note.id}
+                    className="bg-background border-border rounded-md border px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-foreground font-medium">
+                          {author}{' '}
+                          <span className="text-muted-foreground font-normal">
+                            · {new Date(note.created_at).toLocaleString()}
+                          </span>
+                        </p>
+                        <p className="text-foreground mt-1 break-words whitespace-pre-wrap">
+                          {note.body}
+                        </p>
+                      </div>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          aria-label="Delete note"
+                          onClick={() => void handleDeleteNote(note.id)}
+                          className="text-muted-foreground hover:text-destructive shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {canManageInbox && (
+            <div className="flex items-end gap-2">
+              <textarea
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                rows={2}
+                placeholder="Add an internal note for your team..."
+                className="border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring flex-1 resize-none rounded-md border px-3 py-2 text-xs focus-visible:ring-1 focus-visible:outline-none"
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={savingNote || !noteText.trim()}
+                onClick={() => void handleAddNote()}
+              >
+                {savingNote ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  'Add note'
+                )}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
 
       {!isConnected && (
         <div className="border-border bg-muted/60 text-muted-foreground border-b px-4 py-2 text-xs">
@@ -262,6 +469,15 @@ export function LinkedInCommentThread({
                     />
                     <Button
                       type="button"
+                      variant="outline"
+                      size="icon"
+                      title="Quick replies"
+                      onClick={() => setQuickOpen(true)}
+                    >
+                      <Zap className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      type="button"
                       size="icon"
                       disabled={sending || !replyText.trim()}
                       onClick={() => void sendReply(comment)}
@@ -285,6 +501,12 @@ export function LinkedInCommentThread({
           ))
         )}
       </div>
+
+      <LinkedInQuickReplyPicker
+        open={quickOpen}
+        onOpenChange={setQuickOpen}
+        onPick={(qr) => setReplyText(qr.content_text ?? '')}
+      />
     </div>
   );
 }

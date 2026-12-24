@@ -6,7 +6,12 @@ import {
   createOrganizationPost,
   escapeLittleText,
   exchangeCodeForTokens,
+  getFollowerStatistics,
   getLinkedInMemberProfile,
+  getOrganizationNetworkSize,
+  getPageStatistics,
+  getPostShareStatistics,
+  getShareStatistics,
   initializeImageUpload,
   listAdminOrganizations,
   listOrganizationPosts,
@@ -514,5 +519,214 @@ describe('LinkedIn write helpers', () => {
       code: 100,
     });
     expect(new LinkedInApiError('x', 403, 100).status).toBe(403);
+  });
+});
+
+describe('LinkedIn analytics helpers', () => {
+  const orgUrn = 'urn:li:organization:111';
+  const day1 = Date.UTC(2026, 11, 1);
+  const day2 = day1 + 24 * 60 * 60 * 1000;
+
+  it('reads the organization network size', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ firstDegreeSize: 219145 })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const total = await getOrganizationNetworkSize(orgUrn, 'token');
+    expect(total).toBe(219145);
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.pathname).toBe(
+      '/v2/networkSizes/urn%3Ali%3Aorganization%3A111'
+    );
+    expect(url.searchParams.get('edgeType')).toBe('CompanyFollowedByMember');
+  });
+
+  it('parses time-bound follower gains', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        elements: [
+          {
+            timeRange: { start: day1, end: day2 },
+            followerGains: {
+              organicFollowerGain: 223,
+              paidFollowerGain: 12,
+            },
+          },
+          {
+            timeRange: { start: day2, end: day2 + 86400000 },
+            followerGains: { organicFollowerGain: 1, paidFollowerGain: 2 },
+          },
+        ],
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const points = await getFollowerStatistics({
+      organizationUrn: orgUrn,
+      accessToken: 'token',
+      startMs: day1,
+      endMs: day2 + 86400000,
+    });
+    expect(points).toEqual([
+      { date: '2026-12-01', gain: 235 },
+      { date: '2026-12-02', gain: 3 },
+    ]);
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.pathname).toBe(
+      '/rest/organizationalEntityFollowerStatistics'
+    );
+    expect(url.searchParams.get('q')).toBe('organizationalEntity');
+    expect(url.searchParams.get('organizationalEntity')).toBe(orgUrn);
+    expect(url.searchParams.get('timeIntervals')).toBe(
+      `(timeRange:(start:${day1},end:${day2 + 86400000}),timeGranularityType:DAY)`
+    );
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      `timeIntervals=(timeRange:(start:${day1},end:${day2 + 86400000}),timeGranularityType:DAY)`
+    );
+  });
+
+  it('parses time-bound page views', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        elements: [
+          {
+            timeRange: { start: day1, end: day2 },
+            totalPageStatistics: {
+              views: {
+                allPageViews: { pageViews: 120, uniquePageViews: 90 },
+              },
+            },
+          },
+        ],
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const points = await getPageStatistics({
+      organizationUrn: orgUrn,
+      accessToken: 'token',
+      startMs: day1,
+      endMs: day2,
+    });
+    expect(points).toEqual([
+      { date: '2026-12-01', pageViews: 120, uniquePageViews: 90 },
+    ]);
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      '/rest/organizationPageStatistics'
+    );
+  });
+
+  it('parses time-bound share statistics', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        elements: [
+          {
+            timeRange: { start: day1, end: day2 },
+            totalShareStatistics: {
+              impressionCount: 1000,
+              uniqueImpressionsCount: 800,
+              clickCount: 40,
+              likeCount: 25,
+              commentCount: 7,
+              shareCount: 3,
+              engagement: 0.075,
+            },
+          },
+        ],
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const points = await getShareStatistics({
+      organizationUrn: orgUrn,
+      accessToken: 'token',
+      startMs: day1,
+      endMs: day2,
+    });
+    expect(points).toEqual([
+      {
+        date: '2026-12-01',
+        impressions: 1000,
+        uniqueImpressions: 800,
+        clicks: 40,
+        likes: 25,
+        comments: 7,
+        shares: 3,
+        engagement: 0.075,
+      },
+    ]);
+  });
+
+  it('fetches per-post statistics for shares and ugcPosts', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          elements: [
+            {
+              share: 'urn:li:share:1',
+              totalShareStatistics: {
+                impressionCount: 50,
+                clickCount: 4,
+                likeCount: 6,
+                commentCount: 2,
+                shareCount: 1,
+                engagement: 0.26,
+              },
+            },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          elements: [
+            {
+              ugcPost: 'urn:li:ugcPost:2',
+              totalShareStatistics: {
+                impressionCount: 30,
+                likeCount: 1,
+              },
+            },
+          ],
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const stats = await getPostShareStatistics({
+      organizationUrn: orgUrn,
+      accessToken: 'token',
+      postUrns: ['urn:li:share:1', 'urn:li:ugcPost:2', 'urn:li:activity:3'],
+    });
+
+    expect(stats).toEqual([
+      {
+        postUrn: 'urn:li:share:1',
+        impressions: 50,
+        uniqueImpressions: 0,
+        clicks: 4,
+        likes: 6,
+        comments: 2,
+        shares: 1,
+        engagement: 0.26,
+      },
+      {
+        postUrn: 'urn:li:ugcPost:2',
+        impressions: 30,
+        uniqueImpressions: 0,
+        clicks: 0,
+        likes: 1,
+        comments: 0,
+        shares: 0,
+        engagement: 0,
+      },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      `shares=List(${encodeURIComponent('urn:li:share:1')})`
+    );
+    expect(String(fetchMock.mock.calls[1][0])).toContain(
+      `ugcPosts=List(${encodeURIComponent('urn:li:ugcPost:2')})`
+    );
   });
 });

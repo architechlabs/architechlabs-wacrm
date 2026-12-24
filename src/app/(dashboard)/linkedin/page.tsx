@@ -20,13 +20,16 @@ import { cn } from '@/lib/utils';
 import { LinkedInPostList } from '@/components/linkedin/linkedin-post-list';
 import { LinkedInCommentThread } from '@/components/linkedin/linkedin-comment-thread';
 import { LinkedInComposer } from '@/components/linkedin/linkedin-composer';
+import { LinkedInAnalytics } from '@/components/linkedin/linkedin-analytics';
 import type {
   LinkedInComment,
   LinkedInConfigPublic,
+  LinkedInMember,
   LinkedInPost,
+  LinkedInPostNote,
 } from '@/types/linkedin';
 
-type LinkedInTab = 'comments' | 'publish';
+type LinkedInTab = 'comments' | 'publish' | 'analytics';
 
 function contentLabel(contentType: LinkedInPost['content_type']): string {
   switch (contentType) {
@@ -48,7 +51,7 @@ function contentLabel(contentType: LinkedInPost['content_type']): string {
 }
 
 export default function LinkedInPage() {
-  const { accountId, profileLoading } = useAuth();
+  const { accountId, profileLoading, user } = useAuth();
   const canViewLinkedIn = usePermission('linkedin.view');
   const canReply = usePermission('linkedin.comments');
   const canPublish = usePermission('linkedin.publish');
@@ -63,6 +66,13 @@ export default function LinkedInPage() {
   const [activePost, setActivePost] = useState<LinkedInPost | null>(null);
   const [comments, setComments] = useState<LinkedInComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
+  const [notes, setNotes] = useState<LinkedInPostNote[]>([]);
+  const [members, setMembers] = useState<LinkedInMember[]>([]);
+  const [selectedPostIds, setSelectedPostIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [analyticsVersion, setAnalyticsVersion] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const autoSyncRef = useRef(false);
 
@@ -128,6 +138,42 @@ export default function LinkedInPage() {
     [accountId]
   );
 
+  const loadNotes = useCallback(
+    async (postId: string) => {
+      if (!accountId) return;
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from('linkedin_post_notes')
+          .select('*')
+          .eq('account_id', accountId)
+          .eq('post_id', postId)
+          .order('created_at', { ascending: true })
+          .limit(200);
+        if (error) throw error;
+        setNotes((data ?? []) as LinkedInPostNote[]);
+      } catch (err) {
+        console.warn('[linkedin] failed to load notes:', err);
+        setNotes([]);
+      }
+    },
+    [accountId]
+  );
+
+  const loadMembers = useCallback(async () => {
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id, user_id, full_name, avatar_url')
+        .order('full_name');
+      if (error) throw error;
+      setMembers((data ?? []) as LinkedInMember[]);
+    } catch (err) {
+      console.warn('[linkedin] failed to load members:', err);
+    }
+  }, []);
+
   const syncNow = useCallback(
     async (silent = false) => {
       setSyncing(true);
@@ -145,6 +191,7 @@ export default function LinkedInPage() {
           );
         }
         await Promise.all([loadConfig(), loadPosts()]);
+        setAnalyticsVersion((v) => v + 1);
         if (activePost) {
           await loadComments(activePost.id);
         }
@@ -172,8 +219,9 @@ export default function LinkedInPage() {
   useEffect(() => {
     if (!profileLoading && accountId && canViewLinkedIn) {
       void loadPosts();
+      void loadMembers();
     }
-  }, [profileLoading, accountId, canViewLinkedIn, loadPosts]);
+  }, [profileLoading, accountId, canViewLinkedIn, loadPosts, loadMembers]);
 
   useEffect(() => {
     if (
@@ -224,6 +272,25 @@ export default function LinkedInPage() {
           }
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'linkedin_post_notes',
+          filter: `account_id=eq.${accountId}`,
+        },
+        (payload) => {
+          const incoming = payload.new as LinkedInPostNote;
+          if (activePost && incoming.post_id === activePost.id) {
+            setNotes((prev) =>
+              prev.some((n) => n.id === incoming.id)
+                ? prev
+                : [...prev, incoming]
+            );
+          }
+        }
+      )
       .subscribe();
 
     return () => {
@@ -233,7 +300,9 @@ export default function LinkedInPage() {
 
   const handleSelectPost = async (post: LinkedInPost) => {
     setActivePost(post);
+    setNotes([]);
     void loadComments(post.id);
+    void loadNotes(post.id);
 
     if (post.unread_count > 0 && accountId && (canReply || canPublish || canManage)) {
       const supabase = createClient();
@@ -248,6 +317,123 @@ export default function LinkedInPage() {
         );
       }
     }
+  };
+
+  const handleAssignPost = async (userId: string | null) => {
+    if (!accountId || !activePost) return;
+    const now = new Date().toISOString();
+    const patch = {
+      assigned_to_user_id: userId,
+      assigned_at: userId ? now : null,
+      updated_at: now,
+    };
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('linkedin_posts')
+        .update(patch)
+        .eq('id', activePost.id)
+        .eq('account_id', accountId);
+      if (error) throw new Error(error.message);
+      setPosts((prev) =>
+        prev.map((p) => (p.id === activePost.id ? { ...p, ...patch } : p))
+      );
+      setActivePost((prev) =>
+        prev ? { ...prev, ...patch } : prev
+      );
+      toast.success(userId ? 'Post assigned' : 'Post unassigned');
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to update assignment'
+      );
+    }
+  };
+
+  const handleToggleSelect = (postId: string) => {
+    setSelectedPostIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(postId)) next.delete(postId);
+      else next.add(postId);
+      return next;
+    });
+  };
+
+  const handleBulkMarkRead = async () => {
+    if (!accountId || selectedPostIds.size === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const ids = [...selectedPostIds];
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('linkedin_posts')
+        .update({ unread_count: 0, updated_at: new Date().toISOString() })
+        .in('id', ids)
+        .eq('account_id', accountId);
+      if (error) throw new Error(error.message);
+      setPosts((prev) =>
+        prev.map((p) =>
+          selectedPostIds.has(p.id) ? { ...p, unread_count: 0 } : p
+        )
+      );
+      setActivePost((prev) =>
+        prev && selectedPostIds.has(prev.id)
+          ? { ...prev, unread_count: 0 }
+          : prev
+      );
+      setSelectedPostIds(new Set());
+      toast.success(`Marked ${ids.length} post(s) as read`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to mark posts as read'
+      );
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkAssign = async (userId: string | null) => {
+    if (!accountId || selectedPostIds.size === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const ids = [...selectedPostIds];
+      const now = new Date().toISOString();
+      const patch = {
+        assigned_to_user_id: userId,
+        assigned_at: userId ? now : null,
+        updated_at: now,
+      };
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('linkedin_posts')
+        .update(patch)
+        .in('id', ids)
+        .eq('account_id', accountId);
+      if (error) throw new Error(error.message);
+      setPosts((prev) =>
+        prev.map((p) => (selectedPostIds.has(p.id) ? { ...p, ...patch } : p))
+      );
+      setActivePost((prev) =>
+        prev && selectedPostIds.has(prev.id) ? { ...prev, ...patch } : prev
+      );
+      setSelectedPostIds(new Set());
+      toast.success(userId ? 'Posts assigned' : 'Posts unassigned');
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to update assignment'
+      );
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleNoteAdded = (note: LinkedInPostNote) => {
+    setNotes((prev) =>
+      prev.some((n) => n.id === note.id) ? prev : [...prev, note]
+    );
+  };
+
+  const handleNoteDeleted = (noteId: string) => {
+    setNotes((prev) => prev.filter((n) => n.id !== noteId));
   };
 
   const handleReplySent = (comment: LinkedInComment) => {
@@ -398,7 +584,7 @@ export default function LinkedInPage() {
 
       <div className="border-border border-b p-2">
         <div className="bg-muted inline-flex rounded-md p-0.5 text-xs">
-          {(['comments', 'publish'] as const).map((t) => (
+          {(['comments', 'publish', 'analytics'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -429,6 +615,15 @@ export default function LinkedInPage() {
               activeId={activePost?.id ?? null}
               onSelect={handleSelectPost}
               loading={postsLoading}
+              members={members}
+              currentUserId={user?.id ?? null}
+              canManageInbox={canReply || canManage}
+              selectedIds={selectedPostIds}
+              onToggleSelect={handleToggleSelect}
+              onClearSelection={() => setSelectedPostIds(new Set())}
+              onBulkMarkRead={() => void handleBulkMarkRead()}
+              onBulkAssign={(userId) => void handleBulkAssign(userId)}
+              bulkBusy={bulkBusy}
             />
           </div>
 
@@ -443,10 +638,18 @@ export default function LinkedInPage() {
                 post={activePost}
                 comments={comments}
                 canReply={canReply}
+                canManageInbox={canReply || canManage}
+                canManageConnection={canManage}
                 isConnected={isConnected}
                 loading={commentsLoading}
                 onBack={() => setActivePost(null)}
                 onReplySent={handleReplySent}
+                members={members}
+                currentUserId={user?.id ?? null}
+                notes={notes}
+                onAssignChange={(userId) => void handleAssignPost(userId)}
+                onNoteAdded={handleNoteAdded}
+                onNoteDeleted={handleNoteDeleted}
               />
             ) : (
               <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 text-sm">
@@ -456,7 +659,7 @@ export default function LinkedInPage() {
             )}
           </div>
         </div>
-      ) : (
+      ) : tab === 'publish' ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="mx-auto max-w-3xl space-y-6">
             <LinkedInComposer
@@ -531,6 +734,10 @@ export default function LinkedInPage() {
               )}
             </div>
           </div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <LinkedInAnalytics refreshKey={analyticsVersion} />
         </div>
       )}
     </div>

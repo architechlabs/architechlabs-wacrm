@@ -20,6 +20,7 @@ export interface LinkedInStoredConfig {
   last_error?: string | null;
   scopes?: string[];
   last_synced_at?: string | null;
+  last_analytics_synced_at?: string | null;
 }
 
 export class LinkedInReauthRequiredError extends Error {
