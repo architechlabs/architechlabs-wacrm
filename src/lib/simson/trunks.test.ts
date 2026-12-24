@@ -55,6 +55,13 @@ describe('canBuyNumbers', () => {
     expect(canBuyNumbers('acc-2', 'owner', list)).toBe(false);
     expect(canBuyNumbers('acc', 'owner', list)).toBe(false);
   });
+
+  it('opens buying to the admins of every account with *', () => {
+    expect(canBuyNumbers('acc-2', 'owner', '*')).toBe(true);
+    expect(canBuyNumbers('acc-2', 'admin', ' * ')).toBe(true);
+    expect(canBuyNumbers('acc-2', 'agent', '*')).toBe(false);
+    expect(canBuyNumbers('acc-2', 'viewer', '*')).toBe(false);
+  });
 });
 
 describe('commandKey', () => {

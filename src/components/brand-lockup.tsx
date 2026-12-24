@@ -37,7 +37,7 @@ export function BrandLockup({
       <span className="flex min-w-0 flex-col">
         <span
           className={cn(
-            "truncate font-semibold uppercase leading-none tracking-[0.12em] text-foreground",
+            "truncate font-semibold uppercase leading-tight tracking-[0.12em] text-foreground",
             compact ? "text-xs" : "text-[13px]",
           )}
         >
@@ -45,7 +45,7 @@ export function BrandLockup({
         </span>
         <span
           className={cn(
-            "mt-1 truncate font-medium leading-none text-muted-foreground",
+            "mt-0.5 truncate font-medium leading-normal text-muted-foreground",
             compact ? "text-[10px]" : "text-[11px]",
           )}
         >
