@@ -71,6 +71,7 @@ export interface LinkedInPost {
   unread_count: number;
   assigned_to_user_id: string | null;
   assigned_at: string | null;
+  deleted_at: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -30,7 +30,7 @@ export async function GET() {
       supabase
         .from('linkedin_post_metrics')
         .select(
-          '*, post:linkedin_posts(id, post_urn, commentary, permalink, published_at, content_type, source)'
+          '*, post:linkedin_posts(id, post_urn, commentary, permalink, published_at, content_type, source, deleted_at)'
         )
         .eq('account_id', accountId)
         .order('impressions', { ascending: false })
@@ -55,9 +55,14 @@ export async function GET() {
       );
     }
 
+    const posts = (postMetricsRes.data ?? []).filter((row) => {
+      const post = row.post as { deleted_at: string | null } | null;
+      return !post?.deleted_at;
+    });
+
     return NextResponse.json({
       daily: dailyRes.data ?? [],
-      posts: postMetricsRes.data ?? [],
+      posts,
       last_analytics_synced_at:
         configRes.data?.last_analytics_synced_at ?? null,
     });

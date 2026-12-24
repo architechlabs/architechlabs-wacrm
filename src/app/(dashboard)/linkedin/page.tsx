@@ -100,6 +100,7 @@ export default function LinkedInPage() {
         .from('linkedin_posts')
         .select('*')
         .eq('account_id', accountId)
+        .is('deleted_at', null)
         .order('published_at', { ascending: false, nullsFirst: false })
         .limit(100);
       if (error) throw error;
