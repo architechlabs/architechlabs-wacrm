@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   LinkedInApiError,
+  applyLinkedInBoldMarkup,
   buildLinkedInAuthUrl,
   createOrganizationComment,
   createOrganizationPost,
@@ -395,6 +396,25 @@ describe('LinkedIn post and comment parsing', () => {
   });
 });
 
+describe('applyLinkedInBoldMarkup', () => {
+  it('converts double-asterisk segments to unicode bold', () => {
+    expect(applyLinkedInBoldMarkup('**Bold** text')).toBe('𝗕𝗼𝗹𝗱 text');
+  });
+
+  it('converts digits and uppercase inside bold segments', () => {
+    expect(applyLinkedInBoldMarkup('**ABC 123**')).toBe('𝗔𝗕𝗖 𝟭𝟮𝟯');
+  });
+
+  it('leaves unpaired asterisks and empty segments untouched', () => {
+    expect(applyLinkedInBoldMarkup('**unclosed')).toBe('**unclosed');
+    expect(applyLinkedInBoldMarkup('****')).toBe('****');
+  });
+
+  it('leaves multiline segments untouched', () => {
+    expect(applyLinkedInBoldMarkup('**one\ntwo**')).toBe('**one\ntwo**');
+  });
+});
+
 describe('LinkedIn write helpers', () => {
   it('creates an organization post and escapes commentary', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () =>
@@ -425,6 +445,27 @@ describe('LinkedIn write helpers', () => {
     expect(body.visibility).toBe('PUBLIC');
     expect(body.lifecycleState).toBe('PUBLISHED');
     expect(body.content).toEqual({ media: { id: 'urn:li:image:abc' } });
+  });
+
+  it('converts markdown bold in post commentary before escaping', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(null, {
+        status: 201,
+        headers: { 'x-restli-id': 'urn:li:share:999' },
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await createOrganizationPost({
+      organizationUrn: 'urn:li:organization:111',
+      commentary: 'Welcome **Home Automation** today',
+      accessToken: 'token',
+    });
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(body.commentary).toBe('Welcome 𝗛𝗼𝗺𝗲 𝗔𝘂𝘁𝗼𝗺𝗮𝘁𝗶𝗼𝗻 today');
+    expect(String(body.commentary)).not.toContain('**');
   });
 
   it('initializes and uploads an image', async () => {

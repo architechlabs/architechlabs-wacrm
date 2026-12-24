@@ -713,6 +713,33 @@ export function escapeLittleText(text: string): string {
   return text.replace(/([\\()\[\]{}<>@#*_~|])/g, '\\$1');
 }
 
+const BOLD_SANS_UPPER_A = 0x1d5d4;
+const BOLD_SANS_LOWER_A = 0x1d5ee;
+const BOLD_SANS_DIGIT_ZERO = 0x1d7ec;
+
+function toSansSerifBold(text: string): string {
+  let out = '';
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code >= 65 && code <= 90) {
+      out += String.fromCodePoint(BOLD_SANS_UPPER_A + code - 65);
+    } else if (code >= 97 && code <= 122) {
+      out += String.fromCodePoint(BOLD_SANS_LOWER_A + code - 97);
+    } else if (code >= 48 && code <= 57) {
+      out += String.fromCodePoint(BOLD_SANS_DIGIT_ZERO + code - 48);
+    } else {
+      out += char;
+    }
+  }
+  return out;
+}
+
+export function applyLinkedInBoldMarkup(text: string): string {
+  return text.replace(/\*\*([^*\n]+)\*\*/g, (_match, inner: string) =>
+    toSansSerifBold(inner)
+  );
+}
+
 export async function createOrganizationPost(params: {
   organizationUrn: string;
   commentary: string;
@@ -721,7 +748,7 @@ export async function createOrganizationPost(params: {
 }): Promise<{ postUrn: string }> {
   const body: Record<string, unknown> = {
     author: params.organizationUrn,
-    commentary: escapeLittleText(params.commentary),
+    commentary: escapeLittleText(applyLinkedInBoldMarkup(params.commentary)),
     visibility: 'PUBLIC',
     distribution: {
       feedDistribution: 'MAIN_FEED',

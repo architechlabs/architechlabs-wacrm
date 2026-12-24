@@ -120,6 +120,10 @@ export function LinkedInComposer({
           placeholder="What do you want to share on your LinkedIn page?"
           className="border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring w-full resize-y rounded-md border px-3 py-2 text-sm focus-visible:ring-1 focus-visible:outline-none"
         />
+        <p className="text-muted-foreground text-[11px]">
+          Wrap text in **double asterisks** for bold. Hashtags like
+          #example become clickable automatically.
+        </p>
 
         {imagePreview && (
           <div className="relative inline-block">
