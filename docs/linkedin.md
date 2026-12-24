@@ -57,8 +57,12 @@ npm run setup:production
 - `supabase/migrations/102_linkedin_permissions.sql` — `linkedin.view`,
   `linkedin.comments`, `linkedin.publish`, `linkedin.manage`, plus the Viewer
   preset extension.
+- `supabase/migrations/103_linkedin_analytics_inbox.sql` — post assignment
+  columns, internal notes (`linkedin_post_notes`), analytics snapshots
+  (`linkedin_metrics_daily`, `linkedin_post_metrics`), and widened inbox
+  read/update policies for commenters.
 
-Apply both migrations to the target Supabase project, then regenerate the
+Apply these migrations to the target Supabase project, then regenerate the
 Drizzle schema:
 
 ```bash
@@ -88,9 +92,24 @@ npm run db:pull
   LinkedIn's "little text" format so user text renders verbatim.
 - **Replies**: `POST /api/linkedin/comments/reply` posts a public comment reply
   (≤ 1,250 chars) as the page and stores the reply locally.
-- **Permissions**: `linkedin.view` (page, posts, comments), `linkedin.comments`
-  (reply), `linkedin.publish` (publish), `linkedin.manage` (connect, disconnect,
-  select page).
+- **Comments inbox**: posts can be assigned to teammates, filtered
+  (All / Unassigned / Mine / Unread), bulk-marked read or assigned, and carry
+  team-only internal notes (`linkedin_post_notes`) that are never posted to
+  LinkedIn. The reply box includes a picker for text quick replies (reuses the
+  account's `quick_replies` table via `GET /api/linkedin/quick-replies`).
+- **Analytics**: `GET /api/linkedin/analytics` returns daily follower gains,
+  page views, impressions/clicks/likes/comments/shares, and per-post metrics.
+  `POST /api/linkedin/analytics/refresh` (or the first sync after 30 minutes)
+  fetches follower/page/share/post statistics from LinkedIn using
+  `rw_organization_admin` + `r_organization_social`, stores snapshots in
+  `linkedin_metrics_daily` / `linkedin_post_metrics`, and updates
+  `linkedin_config.last_analytics_synced_at`. Refresh is rate-limited and
+  throttled to protect the Development-tier quota. LinkedIn metrics can lag up
+  to 2 days.
+- **Permissions**: `linkedin.view` (page, posts, comments, analytics),
+  `linkedin.comments` (reply, assign, internal notes, quick replies),
+  `linkedin.publish` (publish), `linkedin.manage` (connect, disconnect, select
+  page).
 
 ## Development tier limits
 
@@ -122,6 +141,11 @@ also send `X-RestLi-Method: FINDER`.
 | Image upload | `POST /rest/images?action=initializeUpload`, then `PUT` bytes to `uploadUrl` |
 | List comments / replies | `GET /rest/socialActions/{encodedUrn}/comments` |
 | Create comment / reply | `POST /rest/socialActions/{encodedPostUrn}/comments` (`actor`, `object`, `message.text`, optional `parentComment`) |
+| Total followers | `GET /v2/networkSizes/{orgUrn}?edgeType=CompanyFollowedByMember` |
+| Follower gains (daily) | `GET /rest/organizationalEntityFollowerStatistics?q=organizationalEntity&organizationalEntity=...&timeIntervals=(...)` |
+| Page views (daily) | `GET /rest/organizationPageStatistics?q=organization&organization=...&timeIntervals=(...)` |
+| Share stats (daily) | `GET /rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=...&timeIntervals=(...)` |
+| Post stats (lifetime) | `GET /rest/organizationalEntityShareStatistics?...&shares=List(...)` / `ugcPosts=List(...)` |
 
 ## Troubleshooting
 

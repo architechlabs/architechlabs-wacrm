@@ -12,6 +12,7 @@ import {
   withValidLinkedInToken,
   type LinkedInStoredConfig,
 } from './tokens';
+import { analyticsIsDue, runLinkedInAnalyticsSync } from './analytics';
 
 /**
  * Conservative per-sync caps for the LinkedIn Development tier
@@ -309,6 +310,17 @@ export async function runLinkedInSync(
     .eq('id', config.id);
   if (configError) {
     throw new Error(`Could not update LinkedIn sync state: ${configError.message}`);
+  }
+
+  if (analyticsIsDue(config)) {
+    try {
+      await runLinkedInAnalyticsSync(admin, config, accessToken);
+    } catch (err) {
+      console.warn(
+        '[linkedin-sync] analytics refresh failed:',
+        err instanceof Error ? err.message : 'unknown'
+      );
+    }
   }
 
   return { success: true, syncedPosts, syncedComments };

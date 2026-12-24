@@ -6,7 +6,7 @@ import {
 } from '@/lib/auth/account';
 
 const PUBLIC_CONFIG_COLUMNS =
-  'id, account_id, connected_by_user_id, member_urn, member_name, member_email, organization_urn, organization_id, page_name, vanity_name, logo_url, scopes, available_pages, status, token_expires_at, refresh_token_expires_at, last_synced_at, last_error, connected_at, created_at, updated_at';
+  'id, account_id, connected_by_user_id, member_urn, member_name, member_email, organization_urn, organization_id, page_name, vanity_name, logo_url, scopes, available_pages, status, token_expires_at, refresh_token_expires_at, last_synced_at, last_analytics_synced_at, last_error, connected_at, created_at, updated_at';
 
 export async function GET() {
   try {

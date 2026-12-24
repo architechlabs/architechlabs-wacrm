@@ -24,11 +24,18 @@ const postA = id(41),
   postB = id(42);
 const commentA = id(51),
   commentB = id(52);
+const noteA = id(61),
+  noteB = id(62),
+  noteA2 = id(63);
+const metricA = id(71),
+  metricB = id(72),
+  postMetricA = id(73),
+  postMetricB = id(74);
 
 const ORG_A_URN = 'urn:li:organization:111';
 const ORG_B_URN = 'urn:li:organization:222';
 
-describe('LinkedIn migrations 101-102: permissions, constraints and RLS', () => {
+describe('LinkedIn migrations 101-103: permissions, constraints and RLS', () => {
   let db: PGlite;
 
   async function fails(run: () => Promise<unknown>, code?: string) {
@@ -110,6 +117,7 @@ describe('LinkedIn migrations 101-102: permissions, constraints and RLS', () => 
       '063_rbac_membership_grants.sql',
       '101_linkedin_integration.sql',
       '102_linkedin_permissions.sql',
+      '103_linkedin_analytics_inbox.sql',
     ]) {
       await db.exec(await readFile(`supabase/migrations/${file}`, 'utf8'));
     }
@@ -178,6 +186,25 @@ describe('LinkedIn migrations 101-102: permissions, constraints and RLS', () => 
        ($1, $3, $5, $7, 'urn:li:comment:a', 'Comment A'),
        ($2, $4, $6, $8, 'urn:li:comment:b', 'Comment B')`,
       [commentA, commentB, orgA, orgB, configA, configB, postA, postB]
+    );
+    await db.query(
+      `INSERT INTO linkedin_post_notes(id, account_id, post_id, author_user_id, body) VALUES
+       ($1, $4, $6, $7, 'Note A'),
+       ($2, $5, $8, $9, 'Note B'),
+       ($3, $4, $6, $10, 'Viewer note')`,
+      [noteA, noteB, noteA2, orgA, orgB, postA, commenterA, postB, adminB, viewerA]
+    );
+    await db.query(
+      `INSERT INTO linkedin_metrics_daily(id, account_id, linkedin_config_id, metric_date, impressions) VALUES
+       ($1, $3, $5, '2026-12-01', 100),
+       ($2, $4, $6, '2026-12-01', 50)`,
+      [metricA, metricB, orgA, orgB, configA, configB]
+    );
+    await db.query(
+      `INSERT INTO linkedin_post_metrics(id, account_id, linkedin_config_id, post_id, impressions) VALUES
+       ($1, $3, $5, $7, 40),
+       ($2, $4, $6, $8, 20)`,
+      [postMetricA, postMetricB, orgA, orgB, configA, configB, postA, postB]
     );
   }, 30000);
 
@@ -453,6 +480,135 @@ describe('LinkedIn migrations 101-102: permissions, constraints and RLS', () => 
         [commentA]
       );
       expect(deleted.rows).toEqual([{ id: commentA }]);
+    });
+  });
+
+  it('lets commenters assign posts and update read state within their account only', async () => {
+    await asUser(commenterA, async () => {
+      const assigned = await db.query<{ id: string }>(
+        'UPDATE linkedin_posts SET assigned_to_user_id = $2, assigned_at = now() WHERE id = $1 RETURNING id',
+        [postA, commenterA]
+      );
+      expect(assigned.rows).toEqual([{ id: postA }]);
+
+      const crossAccount = await db.query<{ id: string }>(
+        'UPDATE linkedin_posts SET unread_count = 0 WHERE id = $1 RETURNING id',
+        [postB]
+      );
+      expect(crossAccount.rows).toEqual([]);
+    });
+
+    await asUser(viewerA, async () => {
+      const viewerUpdate = await db.query<{ id: string }>(
+        'UPDATE linkedin_posts SET unread_count = 0 WHERE id = $1 RETURNING id',
+        [postA]
+      );
+      expect(viewerUpdate.rows).toEqual([]);
+    });
+  });
+
+  it('enforces internal note permissions', async () => {
+    await asUser(viewerA, async () => {
+      const visible = await db.query<{ id: string }>(
+        'SELECT id FROM linkedin_post_notes ORDER BY id'
+      );
+      expect(visible.rows.map((r) => r.id).sort()).toEqual(
+        [noteA, noteA2].sort()
+      );
+
+      await fails(
+        () =>
+          db.query(
+            `INSERT INTO linkedin_post_notes(account_id, post_id, author_user_id, body)
+             VALUES ($1, $2, $3, 'Viewer note')`,
+            [orgA, postA, viewerA]
+          ),
+        '42501'
+      );
+
+      const deleted = await db.query<{ id: string }>(
+        'DELETE FROM linkedin_post_notes WHERE id = $1 RETURNING id',
+        [noteA]
+      );
+      expect(deleted.rows).toEqual([]);
+    });
+
+    await asUser(commenterA, async () => {
+      const inserted = await db.query<{ id: string }>(
+        `INSERT INTO linkedin_post_notes(account_id, post_id, author_user_id, body)
+         VALUES ($1, $2, $3, 'Agent note') RETURNING id`,
+        [orgA, postA, commenterA]
+      );
+      expect(inserted.rows).toHaveLength(1);
+
+      await fails(
+        () =>
+          db.query(
+            `INSERT INTO linkedin_post_notes(account_id, post_id, author_user_id, body)
+             VALUES ($1, $2, $3, 'Spoofed note')`,
+            [orgA, postA, viewerA]
+          ),
+        '42501'
+      );
+
+      const deletedOwn = await db.query<{ id: string }>(
+        'DELETE FROM linkedin_post_notes WHERE id = $1 RETURNING id',
+        [noteA]
+      );
+      expect(deletedOwn.rows).toEqual([{ id: noteA }]);
+
+      const deletedOther = await db.query<{ id: string }>(
+        'DELETE FROM linkedin_post_notes WHERE id = $1 RETURNING id',
+        [noteA2]
+      );
+      expect(deletedOther.rows).toEqual([]);
+    });
+
+    await asUser(managerA, async () => {
+      const deletedAny = await db.query<{ id: string }>(
+        'DELETE FROM linkedin_post_notes WHERE id = $1 RETURNING id',
+        [noteA2]
+      );
+      expect(deletedAny.rows).toEqual([{ id: noteA2 }]);
+
+      const crossAccount = await db.query<{ id: string }>(
+        'DELETE FROM linkedin_post_notes WHERE id = $1 RETURNING id',
+        [noteB]
+      );
+      expect(crossAccount.rows).toEqual([]);
+    });
+  });
+
+  it('keeps analytics snapshots read-only and account-scoped', async () => {
+    await asUser(viewerA, async () => {
+      const daily = await db.query<{ id: string }>(
+        'SELECT id FROM linkedin_metrics_daily ORDER BY id'
+      );
+      expect(daily.rows).toEqual([{ id: metricA }]);
+
+      const postMetrics = await db.query<{ id: string }>(
+        'SELECT id FROM linkedin_post_metrics ORDER BY id'
+      );
+      expect(postMetrics.rows).toEqual([{ id: postMetricA }]);
+
+      await fails(
+        () =>
+          db.query(
+            `INSERT INTO linkedin_metrics_daily(account_id, linkedin_config_id, metric_date, impressions)
+             VALUES ($1, $2, '2026-12-02', 10)`,
+            [orgA, configA]
+          ),
+        '42501'
+      );
+      await fails(
+        () =>
+          db.query(
+            `INSERT INTO linkedin_post_metrics(account_id, linkedin_config_id, post_id, impressions)
+             VALUES ($1, $2, $3, 10)`,
+            [orgA, configA, postA]
+          ),
+        '42501'
+      );
     });
   });
 });
