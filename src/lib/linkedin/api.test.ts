@@ -443,7 +443,6 @@ describe('LinkedIn write helpers', () => {
 
     const upload = await initializeImageUpload({
       organizationUrn: 'urn:li:organization:111',
-      fileSizeBytes: 1234,
       accessToken: 'token',
     });
     expect(upload).toEqual({
