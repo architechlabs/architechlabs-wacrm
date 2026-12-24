@@ -22,6 +22,52 @@ import { analyticsIsDue, runLinkedInAnalyticsSync } from './analytics';
 export const LINKEDIN_SYNC_MAX_POSTS = 10;
 export const LINKEDIN_SYNC_MAX_COMMENTS_PER_POST = 50;
 export const LINKEDIN_SYNC_MAX_REPLY_THREADS = 5;
+export const LINKEDIN_DELETION_GRACE_MS = 15 * 60 * 1000;
+
+export function reconcileDeletedPostIds(params: {
+  fetchedPosts: LinkedInApiPost[];
+  existingRows: Array<{
+    id: string;
+    post_urn: string;
+    published_at: string | null;
+  }>;
+  maxPosts: number;
+  nowMs?: number;
+}): string[] {
+  const nowMs = params.nowMs ?? Date.now();
+  const fetchedUrns = new Set(params.fetchedPosts.map((post) => post.urn));
+  const exhaustive = params.fetchedPosts.length < params.maxPosts;
+  let windowStart: number | null = null;
+  if (!exhaustive) {
+    const times = params.fetchedPosts
+      .map((post) =>
+        post.publishedAt ? Date.parse(post.publishedAt) : null
+      )
+      .filter(
+        (value): value is number =>
+          typeof value === 'number' && Number.isFinite(value)
+      );
+    windowStart = times.length > 0 ? Math.min(...times) : null;
+  }
+
+  return params.existingRows
+    .filter((row) => {
+      if (fetchedUrns.has(row.post_urn)) return false;
+      if (row.published_at) {
+        const publishedMs = Date.parse(row.published_at);
+        if (
+          Number.isFinite(publishedMs) &&
+          nowMs - publishedMs < LINKEDIN_DELETION_GRACE_MS
+        ) {
+          return false;
+        }
+      }
+      if (exhaustive) return true;
+      if (windowStart === null || !row.published_at) return false;
+      return Date.parse(row.published_at) >= windowStart;
+    })
+    .map((row) => row.id);
+}
 
 export interface LinkedInSyncResult {
   success: true;
@@ -110,6 +156,7 @@ export function buildPostRow(
     media_urn: post.mediaUrn,
     lifecycle_state: post.lifecycleState,
     published_at: post.publishedAt,
+    deleted_at: null,
     updated_at: new Date().toISOString(),
   };
 }
@@ -300,6 +347,41 @@ export async function runLinkedInSync(
       throw new Error(
         `Could not update LinkedIn post: ${updateError.message}`
       );
+    }
+  }
+
+  const { data: existingPostRows, error: existingPostsError } = await admin
+    .from('linkedin_posts')
+    .select('id, post_urn, published_at')
+    .eq('linkedin_config_id', config.id)
+    .is('deleted_at', null);
+  if (existingPostsError) {
+    console.warn(
+      '[linkedin-sync] could not read posts for deletion reconcile:',
+      existingPostsError.message
+    );
+  } else {
+    const idsToDelete = reconcileDeletedPostIds({
+      fetchedPosts: posts,
+      existingRows: (existingPostRows ?? []) as Array<{
+        id: string;
+        post_urn: string;
+        published_at: string | null;
+      }>,
+      maxPosts: LINKEDIN_SYNC_MAX_POSTS,
+    });
+    if (idsToDelete.length > 0) {
+      const deleteNow = new Date().toISOString();
+      const { error: deleteError } = await admin
+        .from('linkedin_posts')
+        .update({ deleted_at: deleteNow, updated_at: deleteNow })
+        .in('id', idsToDelete);
+      if (deleteError) {
+        console.warn(
+          '[linkedin-sync] failed to mark deleted posts:',
+          deleteError.message
+        );
+      }
     }
   }
 

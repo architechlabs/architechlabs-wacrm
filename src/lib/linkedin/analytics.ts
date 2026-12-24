@@ -207,6 +207,7 @@ export async function runLinkedInAnalyticsSync(
         .select('id, post_urn')
         .eq('linkedin_config_id', config.id)
         .eq('account_id', config.account_id)
+        .is('deleted_at', null)
         .order('published_at', { ascending: false, nullsFirst: false })
         .limit(LINKEDIN_ANALYTICS_MAX_POSTS);
       if (error) throw new Error(error.message);

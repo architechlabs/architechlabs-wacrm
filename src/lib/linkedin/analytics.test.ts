@@ -40,6 +40,7 @@ function fakeAdmin(state: FakeState): SupabaseClient {
     const chain = {
       eq: () => chain,
       gte: () => chain,
+      is: () => chain,
       order: () => chain,
       limit: () => chain,
       then: (

@@ -27,6 +27,7 @@ import {
   dedupeComments,
   isOwnActor,
   latestComment,
+  reconcileDeletedPostIds,
   replyThreadCandidates,
   runLinkedInSync,
 } from './sync';
@@ -72,6 +73,8 @@ interface FakeState {
   postUpdates: Array<{ id: string; update: Record<string, unknown> }>;
   commentUpserts: Array<Record<string, unknown>>;
   configUpdates: Array<Record<string, unknown>>;
+  activePosts?: Array<{ id: string; post_urn: string; published_at: string | null }>;
+  postDeleteUpdates?: Array<{ ids: string[]; update: Record<string, unknown> }>;
 }
 
 function fakeAdmin(state: FakeState): SupabaseClient {
@@ -103,16 +106,25 @@ function fakeAdmin(state: FakeState): SupabaseClient {
       return Promise.resolve({ error: null });
     },
     select: () => ({
-      eq: async (column: string, value: string) => {
-        if (table === 'linkedin_comments' && column === 'post_id') {
-          return {
-            data: (state.existingComments[value] ?? []).map(
-              (comment_urn) => ({ comment_urn })
-            ),
+      eq: (column: string, value: string) => {
+        const direct =
+          table === 'linkedin_comments' && column === 'post_id'
+            ? {
+                data: (state.existingComments[value] ?? []).map(
+                  (comment_urn) => ({ comment_urn })
+                ),
+                error: null,
+              }
+            : { data: [], error: null };
+        return {
+          is: async () => ({
+            data:
+              table === 'linkedin_posts' ? (state.activePosts ?? []) : [],
             error: null,
-          };
-        }
-        return { data: [], error: null };
+          }),
+          then: (resolve: (value: typeof direct) => unknown) =>
+            Promise.resolve(direct).then(resolve),
+        };
       },
     }),
     update: (update: Record<string, unknown>) => ({
@@ -122,6 +134,16 @@ function fakeAdmin(state: FakeState): SupabaseClient {
         }
         if (table === 'linkedin_config') {
           state.configUpdates.push(update);
+        }
+        return { error: null };
+      },
+      in: async (_column: string, values: unknown[]) => {
+        if (table === 'linkedin_posts') {
+          state.postDeleteUpdates = state.postDeleteUpdates ?? [];
+          state.postDeleteUpdates.push({
+            ids: values.map((value) => String(value)),
+            update,
+          });
         }
         return { error: null };
       },
@@ -347,5 +369,141 @@ describe('runLinkedInSync', () => {
       runLinkedInSync(admin, config(), 'token')
     ).rejects.toMatchObject({ status: 403 });
     expect(state.configUpdates).toHaveLength(0);
+  });
+});
+
+describe('reconcileDeletedPostIds', () => {
+  const nowMs = Date.parse('2026-12-24T12:00:00.000Z');
+  const row = (
+    id: string,
+    postUrn: string,
+    publishedAt: string | null
+  ): { id: string; post_urn: string; published_at: string | null } => ({
+    id,
+    post_urn: postUrn,
+    published_at: publishedAt,
+  });
+
+  it('marks every missing post when results are exhaustive', () => {
+    const fetched = [apiPost({ urn: 'urn:li:share:1' })];
+    const ids = reconcileDeletedPostIds({
+      fetchedPosts: fetched,
+      existingRows: [
+        row('a', 'urn:li:share:1', '2026-12-01T10:00:00.000Z'),
+        row('b', 'urn:li:share:2', '2026-12-02T10:00:00.000Z'),
+      ],
+      maxPosts: 10,
+      nowMs,
+    });
+    expect(ids).toEqual(['b']);
+  });
+
+  it('treats an empty result as exhaustive and marks all missing posts', () => {
+    const ids = reconcileDeletedPostIds({
+      fetchedPosts: [],
+      existingRows: [
+        row('a', 'urn:li:share:1', '2026-12-01T10:00:00.000Z'),
+        row('b', 'urn:li:share:2', null),
+      ],
+      maxPosts: 10,
+      nowMs,
+    });
+    expect(ids).toEqual(['a', 'b']);
+  });
+
+  it('only reconciles inside the window when the page is full', () => {
+    const fetched = Array.from({ length: 10 }, (_, index) =>
+      apiPost({
+        urn: `urn:li:share:${index + 1}`,
+        publishedAt: `2026-12-${String(20 - index).padStart(2, '0')}T10:00:00.000Z`,
+      })
+    );
+    const ids = reconcileDeletedPostIds({
+      fetchedPosts: fetched,
+      existingRows: [
+        row('in-window-missing', 'urn:li:share:99', '2026-12-15T10:00:00.000Z'),
+        row('before-window', 'urn:li:share:98', '2026-11-01T10:00:00.000Z'),
+        row('in-window-present', 'urn:li:share:1', '2026-12-20T10:00:00.000Z'),
+      ],
+      maxPosts: 10,
+      nowMs,
+    });
+    expect(ids).toEqual(['in-window-missing']);
+  });
+
+  it('exempts freshly published posts inside the grace period', () => {
+    const ids = reconcileDeletedPostIds({
+      fetchedPosts: [],
+      existingRows: [
+        row('fresh', 'urn:li:share:1', '2026-12-24T11:50:00.000Z'),
+        row('old', 'urn:li:share:2', '2026-12-01T10:00:00.000Z'),
+      ],
+      maxPosts: 10,
+      nowMs,
+    });
+    expect(ids).toEqual(['old']);
+  });
+});
+
+describe('runLinkedInSync deletion reconciliation', () => {
+  it('marks posts missing from the page as deleted', async () => {
+    const state: FakeState = {
+      existingComments: {},
+      unreadByPostId: {},
+      postUpserts: [],
+      postUpdates: [],
+      commentUpserts: [],
+      configUpdates: [],
+      activePosts: [
+        {
+          id: 'row-1',
+          post_urn: 'urn:li:share:1',
+          published_at: '2026-12-01T10:00:00.000Z',
+        },
+        {
+          id: 'row-2',
+          post_urn: 'urn:li:share:2',
+          published_at: '2026-12-02T10:00:00.000Z',
+        },
+      ],
+    };
+    const admin = fakeAdmin(state);
+
+    vi.mocked(listOrganizationPosts).mockResolvedValue([apiPost()]);
+    vi.mocked(listPostComments).mockResolvedValue([]);
+
+    await runLinkedInSync(admin, config(), 'token');
+
+    expect(state.postDeleteUpdates).toHaveLength(1);
+    expect(state.postDeleteUpdates?.[0].ids).toEqual(['row-2']);
+    expect(state.postDeleteUpdates?.[0].update.deleted_at).toEqual(
+      expect.any(String)
+    );
+  });
+
+  it('does not mark posts that are still on the page', async () => {
+    const state: FakeState = {
+      existingComments: {},
+      unreadByPostId: {},
+      postUpserts: [],
+      postUpdates: [],
+      commentUpserts: [],
+      configUpdates: [],
+      activePosts: [
+        {
+          id: 'row-1',
+          post_urn: 'urn:li:share:1',
+          published_at: '2026-12-01T10:00:00.000Z',
+        },
+      ],
+    };
+    const admin = fakeAdmin(state);
+
+    vi.mocked(listOrganizationPosts).mockResolvedValue([apiPost()]);
+    vi.mocked(listPostComments).mockResolvedValue([]);
+
+    await runLinkedInSync(admin, config(), 'token');
+
+    expect(state.postDeleteUpdates ?? []).toHaveLength(0);
   });
 });

@@ -209,6 +209,13 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'linkedin_posts.assigned_to_user_id is missing — migration 103 did not apply';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'linkedin_posts'
+      AND column_name = 'deleted_at'
+  ) THEN
+    RAISE EXCEPTION 'linkedin_posts.deleted_at is missing — migration 104 did not apply';
+  END IF;
 
   RAISE NOTICE 'schema verification passed';
 END

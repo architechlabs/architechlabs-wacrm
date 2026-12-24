@@ -85,11 +85,20 @@ npm run db:pull
   up to 5 reply threads per sync. The first sync does not mark comments unread;
   later syncs increment the post's unread count for new inbound comments. A
   30-second minimum interval and rate limit protect the Development-tier quota.
+  Posts deleted directly on LinkedIn are soft-deleted in the CRM
+  (`linkedin_posts.deleted_at`) during sync reconciliation: when the fetched
+  page is exhaustive (fewer than 10 posts) every missing row is marked, and
+  when the page is full only rows inside the fetched window are — posts
+  published in the last 15 minutes are exempt to tolerate indexing lag.
+  Deleted posts are hidden from the inbox, publish lists, and the per-post
+  analytics table; their metrics rows are retained in the database.
 - **Publishing**: `POST /api/linkedin/posts` accepts `multipart/form-data`
   (`commentary` ≤ 3,000 chars; optional `image` JPG/PNG/GIF ≤ 5 MB). Images use
   LinkedIn's Images API (`initializeUpload` → PUT bytes → image URN). Posts are
   published immediately as the Company Page. Commentary is escaped for
-  LinkedIn's "little text" format so user text renders verbatim.
+  LinkedIn's "little text" format so user text renders verbatim; paired
+  `**segments**` are converted to unicode bold characters first (LinkedIn
+  has no native bold formatting).
 - **Replies**: `POST /api/linkedin/comments/reply` posts a public comment reply
   (≤ 1,250 chars) as the page and stores the reply locally.
 - **Comments inbox**: posts can be assigned to teammates, filtered
