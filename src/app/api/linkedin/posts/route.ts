@@ -116,7 +116,6 @@ export async function POST(request: Request) {
         if (imageBytes && imageMimeType) {
           const upload = await initializeImageUpload({
             organizationUrn,
-            fileSizeBytes: imageBytes.byteLength,
             accessToken,
           });
           await uploadImageBytes({

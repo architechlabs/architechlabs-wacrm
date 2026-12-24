@@ -753,7 +753,6 @@ export async function createOrganizationPost(params: {
 
 export async function initializeImageUpload(params: {
   organizationUrn: string;
-  fileSizeBytes: number;
   accessToken: string;
 }): Promise<{ uploadUrl: string; imageUrn: string }> {
   const data = await linkedinJson<{
@@ -769,7 +768,6 @@ export async function initializeImageUpload(params: {
     body: JSON.stringify({
       initializeUploadRequest: {
         owner: params.organizationUrn,
-        fileSizeBytes: params.fileSizeBytes,
       },
     }),
   });
