@@ -28,7 +28,9 @@ export type SimsonFailureCode =
   | 'no_answer'
   | 'line_unavailable'
   | 'destination_not_connected'
-  | 'submission_uncertain';
+  | 'submission_uncertain'
+  | 'whatsapp_permission_required'
+  | 'whatsapp_payment_issue';
 
 export interface SimsonRun {
   id: string;

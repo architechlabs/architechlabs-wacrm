@@ -23,6 +23,13 @@ function formatDuration(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+// The status line is one truncated row; the full sentence goes in the toast.
+const shortFailures: Record<string, string> = {
+  call_rejected: 'Could not connect',
+  whatsapp_permission_required: 'Calls not allowed by this person',
+  whatsapp_payment_issue: 'Meta payment problem',
+};
+
 function statusLabel(call: ActiveVoiceCall, elapsedSeconds: number): string {
   switch (call.state) {
     case 'connecting':
@@ -38,14 +45,16 @@ function statusLabel(call: ActiveVoiceCall, elapsedSeconds: number): string {
     case 'active':
       return formatDuration(elapsedSeconds);
     case 'ended':
-      if (call.failureCode === 'call_rejected') return 'Could not connect';
+      if (call.failureCode && shortFailures[call.failureCode])
+        return shortFailures[call.failureCode];
       return call.failureCode
         ? `Ended (${voiceFailureLabel(call.failureCode)})`
         : 'Call ended';
     case 'cancelled':
       return 'Call cancelled';
     case 'rejected':
-      if (call.failureCode === 'call_rejected') return 'Could not connect';
+      if (call.failureCode && shortFailures[call.failureCode])
+        return shortFailures[call.failureCode];
       return call.failureCode
         ? `Failed (${voiceFailureLabel(call.failureCode)})`
         : 'Call rejected';

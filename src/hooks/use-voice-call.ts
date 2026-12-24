@@ -782,6 +782,10 @@ export function voiceFailureLabel(code: string) {
   if (code === 'browser_audio_not_configured')
     return 'This number is not set up for browser calling yet.';
   if (code === 'submission_not_found') return 'Simson did not receive this call. The recipient was not dialed.';
+  if (code === 'whatsapp_permission_required')
+    return 'This person has not allowed calls from this WhatsApp number yet, so the call was not placed.';
+  if (code === 'whatsapp_payment_issue')
+    return 'Meta refused the call because of a payment problem. Fix billing for this number in WhatsApp Manager.';
   if (code === 'call_rejected')
     return 'The call was rejected before pickup. Check this sender in Simson Call activity for the reason.';
   return String(code).replaceAll('_', ' ');
