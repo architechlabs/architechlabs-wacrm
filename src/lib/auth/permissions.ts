@@ -2,7 +2,7 @@ import { createClient } from '@/lib/supabase/server';
 import {
   ForbiddenError,
   getCurrentAccount,
-  UnauthorizedError,
+  resolveUserId,
   type AccountContext,
 } from './account';
 import { hasSessionPermission, type RbacSession } from './permission-model';
@@ -49,24 +49,16 @@ export async function requireConversation(
 
 export async function requirePlatformOwner() {
   const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-  if (authError || !user) throw new UnauthorizedError();
+  const userId = await resolveUserId(supabase);
   const { data, error } = await supabase.rpc('is_platform_owner');
   if (error || data !== true)
     throw new ForbiddenError('Platform Owner required');
-  return { supabase, userId: user.id };
+  return { supabase, userId };
 }
 
 export async function loadSessionAccess(): Promise<RbacSession> {
   const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-  if (authError || !user) throw new UnauthorizedError();
+  await resolveUserId(supabase);
   const { data, error } = await supabase.rpc('get_rbac_context');
   if (error || !data) throw new ForbiddenError('Could not load access');
   return data as RbacSession;

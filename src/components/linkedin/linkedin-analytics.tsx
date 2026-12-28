@@ -12,7 +12,7 @@ import {
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { MetricCard } from '@/components/dashboard/metric-card';
-import { BarChart } from '@/components/tremor/bar-chart';
+import { LazyBarChart as BarChart } from '@/components/tremor/bar-chart-lazy';
 import { cn } from '@/lib/utils';
 import type {
   LinkedInAnalyticsDaily,

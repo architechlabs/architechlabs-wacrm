@@ -253,12 +253,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
 
             if (data) {
-              // Fired in parallel with the profile fetch above — by
-              // now it has usually already resolved.
-              const resolved = await rbacPromise;
-              if (resolved.error || !resolved.data)
-                throw new Error('Could not load access');
-              const sessionAccess = resolved.data as RbacSession;
               // Load the account with a plain lookup by id instead of an
               // embedded FK join. The embed (`account:accounts!inner(...)`)
               // forces PostgREST to resolve the profiles.account_id →
@@ -269,27 +263,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               // lookup by id needs no relationship inference, so the profile
               // (with account_id / account_role) still resolves even if the
               // account name lookup itself can't.
+              //
+              // The lookup fires NOW, keyed on the profile's own account_id,
+              // in parallel with the rbac RPC — instead of behind it. The
+              // rbac context resolves to this same account for every normal
+              // (non-impersonated) session, so the row is usually already
+              // loaded when rbac settles: one less serial roundtrip on the
+              // startup critical path. Platform-owner impersonation resolves
+              // to a different account and falls through to a second lookup
+              // below, exactly as before. The internal .catch means the
+              // promise never rejects, so discarding it is safe.
+              const loadAccountRow = (accountId: string) =>
+                readWithTimeout((signal) =>
+                  supabase
+                    .from('accounts')
+                    // default_currency added in migration 021; narrowed to the
+                    // USD fallback below for older schemas where it reads null.
+                    .select('id, name, default_currency')
+                    .eq('id', accountId)
+                    .abortSignal(signal)
+                    .maybeSingle()
+                ).catch(() => ({
+                  data: null,
+                  error: {
+                    message: 'Account summary could not be loaded',
+                    details: '',
+                    hint: '',
+                    code: 'READ_FAILED',
+                  },
+                }));
+              const earlyAccountPromise = data.account_id
+                ? loadAccountRow(data.account_id)
+                : null;
+
+              // Fired in parallel with the profile fetch above — by
+              // now it has usually already resolved.
+              const resolved = await rbacPromise;
+              if (resolved.error || !resolved.data)
+                throw new Error('Could not load access');
+              const sessionAccess = resolved.data as RbacSession;
               let accountRow: AccountSummary | null = null;
               if (sessionAccess.account) {
-                const { data: account, error: accountErr } =
-                  await readWithTimeout((signal) =>
-                    supabase
-                      .from('accounts')
-                      // default_currency added in migration 021; narrowed to the
-                      // USD fallback below for older schemas where it reads null.
-                      .select('id, name, default_currency')
-                      .eq('id', sessionAccess.account!.id)
-                      .abortSignal(signal)
-                      .maybeSingle()
-                  ).catch(() => ({
-                    data: null,
-                    error: {
-                      message: 'Account summary could not be loaded',
-                      details: '',
-                      hint: '',
-                      code: 'READ_FAILED',
-                    },
-                  }));
+                const wantedId = sessionAccess.account.id;
+                const accountResult = await (
+                  earlyAccountPromise && wantedId === data.account_id
+                    ? earlyAccountPromise
+                    : loadAccountRow(wantedId)
+                );
+                const account = accountResult.data;
+                const accountErr = accountResult.error;
                 if (accountErr) {
                   console.error('[AuthProvider] fetchAccount error:', {
                     message: accountErr.message,

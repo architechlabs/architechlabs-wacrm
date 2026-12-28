@@ -50,11 +50,12 @@ function makeClient(opts: {
     calls,
     client: {
       auth: {
-        getUser: () =>
+        getUser: vi.fn(() =>
           Promise.resolve({
             data: { user: opts.user },
             error: opts.userErr ?? null,
-          }),
+          })
+        ),
       },
       from,
       rpc: vi.fn(async () => {
@@ -108,11 +109,24 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: () => createClient(),
 }));
 
+// The middleware-verified user id header. Null means "no header" — the
+// fallback-to-getUser path every pre-existing test exercises.
+const { mockVerifiedUser } = vi.hoisted(() => ({
+  mockVerifiedUser: { value: null as string | null },
+}));
+vi.mock('next/headers', () => ({
+  headers: async () => ({
+    get: (name: string) =>
+      name === 'x-wacrm-user-id' ? mockVerifiedUser.value : null,
+  }),
+}));
+
 const { getCurrentAccount, UnauthorizedError, ForbiddenError } =
   await import('./account');
 
 afterEach(() => {
   vi.clearAllMocks();
+  mockVerifiedUser.value = null;
 });
 
 describe('getCurrentAccount', () => {
@@ -211,5 +225,71 @@ describe('getCurrentAccount', () => {
     await expect(getCurrentAccount()).rejects.toThrow(
       'Waiting for an organization invitation'
     );
+  });
+
+  it('trusts the middleware-verified user header and skips the duplicate getUser call', async () => {
+    const verifiedId = '11111111-2222-3333-4444-555555555555';
+    mockVerifiedUser.value = verifiedId;
+    const { client } = makeClient({
+      // opts.user drives the rpc membership shape; the header id is
+      // what the context must resolve to. They match here, as they
+      // always do on a real request (both derive from the same JWT).
+      user: { id: verifiedId },
+      byTable: {
+        profiles: {
+          data: { account_id: 'acct-1', account_role: 'owner' },
+          error: null,
+        },
+        accounts: { data: { id: 'acct-1', name: 'Acme' }, error: null },
+      },
+    });
+    createClient.mockReturnValue(client);
+
+    const ctx = await getCurrentAccount();
+
+    expect(ctx.userId).toBe(verifiedId);
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+    expect(client.rpc).toHaveBeenCalledWith('get_rbac_context');
+  });
+
+  it('ignores a malformed verified-user header and falls back to getUser', async () => {
+    mockVerifiedUser.value = 'not-a-uuid';
+    const { client } = makeClient({
+      user: { id: 'user-1' },
+      byTable: {
+        profiles: {
+          data: { account_id: 'acct-1', account_role: 'owner' },
+          error: null,
+        },
+        accounts: { data: { id: 'acct-1', name: 'Acme' }, error: null },
+      },
+    });
+    createClient.mockReturnValue(client);
+
+    const ctx = await getCurrentAccount();
+
+    expect(ctx.userId).toBe('user-1');
+    expect(client.auth.getUser).toHaveBeenCalled();
+  });
+
+  it('fails closed when the verified-user header does not match the rbac membership', async () => {
+    // Defense-in-depth: even if the header were somehow wrong, the
+    // cross-check against the JWT-derived membership rejects it.
+    mockVerifiedUser.value = '11111111-2222-3333-4444-555555555555';
+    const { client } = makeClient({
+      user: { id: 'a-different-user' },
+      byTable: {
+        profiles: {
+          data: { account_id: 'acct-1', account_role: 'owner' },
+          error: null,
+        },
+        accounts: { data: { id: 'acct-1', name: 'Acme' }, error: null },
+      },
+    });
+    createClient.mockReturnValue(client);
+
+    const err = await getCurrentAccount().catch((e) => e);
+    expect(err).toBeInstanceOf(ForbiddenError);
+    expect(err.message).toBe('Invalid membership context');
   });
 });

@@ -26,9 +26,11 @@
 // ============================================================
 
 import { NextResponse } from 'next/server';
+import { headers } from 'next/headers';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { createClient } from '@/lib/supabase/server';
+import { VERIFIED_USER_HEADER } from '@/lib/http/request-policy';
 import { hasMinRole, type AccountRole } from './roles';
 import {
   hasSessionPermission,
@@ -110,8 +112,35 @@ export interface AccountContext {
  * Use `requireRole(min)` instead when the route also needs a
  * minimum-role check — it's a thin wrapper over this.
  */
-export async function getCurrentAccount(): Promise<AccountContext> {
-  const supabase = await createClient();
+const UUID_SHAPE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Resolve the caller's user id, preferring the middleware-verified
+ * header over a duplicate auth-server round trip.
+ *
+ * The proxy layer runs `supabase.auth.getUser()` on every request
+ * already (inbound copies of the header are stripped there before
+ * verification, so it cannot be spoofed) — trusting it here removes
+ * one worker→Supabase round trip from EVERY API request. When the
+ * header is absent (`/auth/callback`, tests, or any execution path
+ * middleware doesn't cover) we verify directly, exactly as before.
+ *
+ * Either way the result is cross-checked below against the
+ * `get_rbac_context` membership, which derives from the request's
+ * real JWT — a mismatched context still fails closed with 403.
+ */
+export async function resolveUserId(supabase: SupabaseClient): Promise<string> {
+  let verified: string | null = null;
+  try {
+    verified = (await headers()).get(VERIFIED_USER_HEADER);
+  } catch {
+    // headers() throws outside a request scope (tests, scripts). That's
+    // exactly the "not verified" case — fall through to direct auth.
+  }
+  if (verified && UUID_SHAPE.test(verified)) {
+    return verified;
+  }
 
   const {
     data: { user },
@@ -120,6 +149,13 @@ export async function getCurrentAccount(): Promise<AccountContext> {
   if (userErr || !user) {
     throw new UnauthorizedError();
   }
+  return user.id;
+}
+
+export async function getCurrentAccount(): Promise<AccountContext> {
+  const supabase = await createClient();
+
+  const userId = await resolveUserId(supabase);
 
   const { data, error } = await supabase.rpc('get_rbac_context');
   if (error || !data)
@@ -138,7 +174,7 @@ export async function getCurrentAccount(): Promise<AccountContext> {
   if (access.membership.status !== 'active')
     throw new ForbiddenError('Membership is deactivated');
   if (
-    access.membership.user_id !== user.id ||
+    access.membership.user_id !== userId ||
     access.membership.account_id !== access.account.id
   ) {
     throw new ForbiddenError('Invalid membership context');
@@ -147,7 +183,7 @@ export async function getCurrentAccount(): Promise<AccountContext> {
   if (!role) throw new ForbiddenError('Could not load account context');
   return {
     supabase,
-    userId: user.id,
+    userId,
     accountId: access.account.id,
     role,
     account: { id: access.account.id, name: access.account.name },

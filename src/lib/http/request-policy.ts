@@ -12,6 +12,17 @@ export const ROOT_REDIRECT = {
 
 export const PRIVATE_CACHE_CONTROL = 'private, no-store, max-age=0';
 export const API_CACHE_CONTROL = 'no-store';
+
+/**
+ * Carries the middleware-verified Supabase user id upstream to route
+ * handlers, so `getCurrentAccount()` can skip a second `auth.getUser()`
+ * network round trip per API request. Middleware DELETES this header
+ * from every inbound request before anything else runs, then sets it
+ * only after `getUser()` resolves — a client can never spoof it past
+ * the proxy layer. Handlers must treat its absence as "not verified"
+ * and fall back to verifying themselves.
+ */
+export const VERIFIED_USER_HEADER = 'x-wacrm-user-id';
 export const PUBLIC_SHELL_CACHE_CONTROL =
   'public, max-age=0, s-maxage=300, stale-while-revalidate=86400';
 

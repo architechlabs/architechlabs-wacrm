@@ -5,6 +5,7 @@ import {
   API_CACHE_CONTROL,
   isPrivateAppPathname,
   PRIVATE_CACHE_CONTROL,
+  VERIFIED_USER_HEADER,
 } from '@/lib/http/request-policy';
 
 const MAX_AUTH_ERROR_MESSAGE_LENGTH = 300;
@@ -58,7 +59,32 @@ function logAuthError(
 }
 
 export async function middleware(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({ request });
+  // Headers forwarded upstream to the route handler. Next serializes
+  // them into the response at NextResponse.next() construction time
+  // (x-middleware-request-*), so any mutation must land BEFORE the
+  // final pass-through response is built — see the rebuild after auth
+  // resolution below.
+  //
+  // The verified-user header is deleted unconditionally first: clients
+  // can send arbitrary headers, and a forged one must never survive the
+  // proxy layer. It is re-added only after supabase.auth.getUser()
+  // verifies the session, which lets route handlers skip their own
+  // duplicate getUser() network round trip.
+  const forwardedHeaders = new Headers(request.headers);
+  forwardedHeaders.delete(VERIFIED_USER_HEADER);
+  // `request.cookies.set/delete` (the token-refresh rotation in setAll)
+  // writes through to the ORIGINAL request headers object, not to this
+  // copy — so the rotated session cookie must be re-synced into the
+  // forwarded headers before each pass-through response is built, or
+  // upstream handlers would keep seeing the consumed token.
+  const syncForwardedCookies = () => {
+    const cookie = request.headers.get('cookie');
+    if (cookie) forwardedHeaders.set('cookie', cookie);
+    else forwardedHeaders.delete('cookie');
+  };
+  let supabaseResponse = NextResponse.next({
+    request: { headers: forwardedHeaders },
+  });
   // PKCE callback authenticates by exchanging a one-use code, not by an
   // existing session. Preserve its verifier cookie for the route handler.
   if (request.nextUrl.pathname === '/auth/callback') {
@@ -91,7 +117,10 @@ export async function middleware(request: NextRequest) {
           cookiesToSet.forEach(({ name, value }) =>
             request.cookies.set(name, value)
           );
-          supabaseResponse = NextResponse.next({ request });
+          syncForwardedCookies();
+          supabaseResponse = NextResponse.next({
+            request: { headers: forwardedHeaders },
+          });
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
           );
@@ -159,6 +188,27 @@ export async function middleware(request: NextRequest) {
     response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
     return response;
   };
+
+  // Auth has settled. Hand the verified user id to route handlers so
+  // they can skip their own duplicate auth.getUser() round trip. Next
+  // copies forwarded request headers into x-middleware-request-* only
+  // when NextResponse.next() is constructed, and any setAll() rebuild
+  // already happened inside getUser() — so the pass-through response
+  // must be rebuilt NOW, after the header lands, carrying over the
+  // rotated auth cookies exactly like withRefreshedCookies does for
+  // redirect branches. Unauthenticated requests simply omit the header;
+  // handlers then fall back to verifying themselves.
+  if (user) {
+    forwardedHeaders.set(VERIFIED_USER_HEADER, user.id);
+    syncForwardedCookies();
+    const rebuilt = NextResponse.next({
+      request: { headers: forwardedHeaders },
+    });
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      rebuilt.cookies.set(cookie);
+    });
+    supabaseResponse = rebuilt;
+  }
 
   // Protect both HTML and RSC pass-through responses. setAll() can replace
   // supabaseResponse during getUser(), so apply this only after auth settles.
