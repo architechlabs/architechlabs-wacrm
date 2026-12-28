@@ -627,25 +627,6 @@ export async function GET(request: Request) {
         href: '/inbox',
       });
     }
-    if (overdue > 0) {
-      alerts.push({
-        id: 'overdue-replies',
-        severity: overdue >= 5 ? 'critical' : 'warning',
-        title: `${overdue} overdue unreplied ${overdue === 1 ? 'conversation' : 'conversations'}`,
-        detail: `Customers waiting more than ${OVERDUE_MINUTES} minutes without a reply.`,
-        href: '/inbox',
-      });
-    }
-    if (unassignedCount >= 5) {
-      alerts.push({
-        id: 'unassigned-backlog',
-        severity: 'info',
-        title: `${unassignedCount} unassigned open conversations`,
-        detail:
-          'Assign conversations to agents to keep response times within SLA.',
-        href: '/inbox',
-      });
-    }
 
     const overview: DashboardOverview = {
       metrics: {
