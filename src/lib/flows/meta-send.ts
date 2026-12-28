@@ -85,6 +85,11 @@ export async function engineSendText(
 
   const config = await resolveWhatsAppConfig(db, {
     accountId: args.accountId,
+    // The conversation's line must win: the customer's 24h window is
+    // open on the line they actually messaged, not whichever line the
+    // contact record happens to point at. Sending from any other line
+    // fails async with Meta error 131047 (re-engagement).
+    conversationId: args.conversationId,
     contactId: args.contactId,
   }).catch(() => null)
   if (!config) {
@@ -194,6 +199,11 @@ export async function engineSendMedia(
 
   const config = await resolveWhatsAppConfig(db, {
     accountId: args.accountId,
+    // The conversation's line must win: the customer's 24h window is
+    // open on the line they actually messaged, not whichever line the
+    // contact record happens to point at. Sending from any other line
+    // fails async with Meta error 131047 (re-engagement).
+    conversationId: args.conversationId,
     contactId: args.contactId,
   }).catch(() => null)
   if (!config) {
@@ -345,6 +355,8 @@ async function sendInteractiveViaMeta(
 
   const config = await resolveWhatsAppConfig(db, {
     accountId: input.accountId,
+    // See engineSendText — conversation line must win (Meta 131047).
+    conversationId: input.conversationId,
     contactId: input.contactId,
   }).catch(() => null)
   if (!config) {

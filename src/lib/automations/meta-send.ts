@@ -138,6 +138,8 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
 
   const config = await resolveWhatsAppConfig(db, {
     accountId: input.accountId,
+    // See engineSendText — conversation line must win (Meta 131047).
+    conversationId: input.conversationId,
     contactId: input.contactId,
   }).catch(() => null)
   if (!config) {
