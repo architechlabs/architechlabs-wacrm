@@ -14,6 +14,30 @@ async function processQueues(batch, env) {
   return processBroadcastQueue(batch, env);
 }
 
+// Ping the automation/flow cron endpoints on every scheduled tick.
+// Both are plain HTTP routes inside the Next.js app; the worker is its
+// own pinger so no external scheduler is needed. The shared secret
+// (AUTOMATION_CRON_SECRET worker secret) authenticates the calls.
+async function pingAutomationCrons(env) {
+  const secret = env.AUTOMATION_CRON_SECRET;
+  if (!secret) {
+    console.warn('[cron] AUTOMATION_CRON_SECRET not set — skipping automation/flow sweeps');
+    return;
+  }
+  for (const path of ['/api/automations/cron', '/api/flows/cron']) {
+    try {
+      const res = await fetch(`https://whatsapp.architechlabs.in${path}`, {
+        headers: { 'x-cron-secret': secret },
+      });
+      // Heartbeat log on every tick: proves the sweep is alive in `wrangler
+      // tail` and surfaces non-200s in one place.
+      console.info(`[cron] ${path} -> ${res.status}`);
+    } catch (err) {
+      console.warn(`[cron] ${path} fetch failed`, err);
+    }
+  }
+}
+
 export default {
   ...openNextWorker,
   async fetch(request, env, ctx) {
@@ -66,6 +90,14 @@ export default {
     ctx.waitUntil(
       sweepPendingRecordingExports(env).catch((err) =>
         console.warn('[recording-export-sweep]', err)
+      )
+    );
+    // Drain automation wait-step executions and sweep stale flow runs.
+    // Independent of everything above — a failure here must not skip
+    // anything, and vice versa.
+    ctx.waitUntil(
+      pingAutomationCrons(env).catch((err) =>
+        console.warn('[cron] sweep failed', err)
       )
     );
   },

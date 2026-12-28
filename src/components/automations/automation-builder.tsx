@@ -138,6 +138,10 @@ const ADDABLE_STEPS: AutomationStepType[] = [
   "close_conversation",
 ]
 
+// NOTE: "time_based" is intentionally not offered — no scheduler ever
+// evaluates its schedule config, so selecting it would produce an
+// automation that silently never fires. Re-add here when the engine
+// support lands.
 const TRIGGER_OPTIONS: { value: AutomationTriggerType }[] = [
   { value: "new_message_received" },
   { value: "first_inbound_message" },
@@ -146,7 +150,6 @@ const TRIGGER_OPTIONS: { value: AutomationTriggerType }[] = [
   { value: "new_contact_created" },
   { value: "conversation_assigned" },
   { value: "tag_added" },
-  { value: "time_based" },
 ]
 
 function cid(): string {

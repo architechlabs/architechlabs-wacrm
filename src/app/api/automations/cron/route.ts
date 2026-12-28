@@ -1,9 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
-import { and, asc, eq, lte } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
-import { automation_pending_executions as pending } from '@/db/schema'
 import { supabaseAdmin } from '@/lib/automations/admin-client'
-import { withDb } from '@/lib/db'
 import { resumePendingExecution } from '@/lib/automations/engine'
 import type { AutomationContext } from '@/lib/automations/engine'
 
@@ -33,26 +30,25 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const due = await withDb((db) =>
-    db
-      .select()
-      .from(pending)
-      .where(
-        and(
-          eq(pending.status, 'pending'),
-          lte(pending.run_at, new Date().toISOString())
-        )
-      )
-      .orderBy(asc(pending.run_at))
-      .limit(50)
-  ).catch((err: Error) => err)
-
-  if (due instanceof Error) {
-    return NextResponse.json({ error: due.message }, { status: 500 })
-  }
-  if (due.length === 0) return NextResponse.json({ processed: 0 })
-
   const admin = supabaseAdmin()
+
+  // Selected through the service-role REST client rather than Drizzle:
+  // postgres.js cannot open a direct TCP connection from the Workers
+  // runtime (nodejs_compat TLS limitation), so `withDb()` never succeeds
+  // in production. The table is service-role-only either way.
+  const { data: due, error } = await admin
+    .from('automation_pending_executions')
+    .select('*')
+    .eq('status', 'pending')
+    .lte('run_at', new Date().toISOString())
+    .order('run_at', { ascending: true })
+    .limit(50)
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+  if (!due || due.length === 0) return NextResponse.json({ processed: 0 })
+
   let processed = 0
   for (const row of due) {
     const { data: claim } = await admin

@@ -70,7 +70,19 @@ inside one `withDb()` callback rather than calling it in a loop. If
 connection setup becomes a bottleneck, switch to a Hyperdrive binding on the
 `architech-wacrm` Worker.
 
+## Workers-runtime limitation (verified 2026-12)
+
+postgres.js **cannot open a direct TCP connection from the Cloudflare Workers
+runtime** in this deployment — the same query succeeds locally in Node but
+fails inside the worker (nodejs_compat TLS socket limitation). Server code
+that must run in production on the worker should use the service-role
+REST client (`supabaseAdmin`) instead of `withDb()`, or the connection
+must go through a Hyperdrive binding (not yet provisioned). `withDb()`
+remains fine for local scripts, the Docker deployment, and `db:pull`/
+`db:studio` tooling.
+
 ## Current usage
 
-- `GET /api/automations/cron` reads due `automation_pending_executions` rows
-  through Drizzle (service-role-only table, no user RLS policies).
+- Nothing in the production worker path. `GET /api/automations/cron` used
+  to read due `automation_pending_executions` rows through Drizzle; it now
+  uses the service-role REST client because of the limitation above.
