@@ -3,7 +3,7 @@
 import { Clock } from 'lucide-react'
 import { DOW_SHORT_MON_FIRST } from '@/lib/dashboard/date-utils'
 import type { ResponseTimeSummary, SlaSummary } from '@/lib/dashboard/types'
-import { BarChart } from '@/components/tremor/bar-chart'
+import { LazyBarChart as BarChart } from '@/components/tremor/bar-chart-lazy'
 import { EmptyState } from './empty-state'
 import { Skeleton } from './skeleton'
 

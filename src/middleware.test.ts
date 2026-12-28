@@ -146,6 +146,69 @@ describe('middleware — refreshed auth cookies survive redirects', () => {
   });
 });
 
+describe('middleware — verified user header handoff', () => {
+  it('forwards the verified user id upstream after a successful getUser', async () => {
+    mockUser = { id: 'user-1' };
+    refreshedCookies = [ROTATED];
+
+    const res = await middleware(new NextRequest('https://app.test/dashboard'));
+
+    // Next serializes forwarded request headers as x-middleware-request-*.
+    // Critically this must survive the post-auth rebuild even though the
+    // header is only set after getUser() — and the rotated auth cookie
+    // must come along too.
+    expect(res.headers.get('x-middleware-request-x-wacrm-user-id')).toBe(
+      'user-1'
+    );
+    expect(res.cookies.get(ROTATED.name)?.value).toBe(ROTATED.value);
+  });
+
+  it('overwrites a forged inbound header with the verified id', async () => {
+    mockUser = { id: 'user-1' };
+
+    const res = await middleware(
+      new NextRequest('https://app.test/dashboard', {
+        headers: { 'x-wacrm-user-id': 'forged-user' },
+      })
+    );
+
+    expect(res.headers.get('x-middleware-request-x-wacrm-user-id')).toBe(
+      'user-1'
+    );
+  });
+
+  it('strips a forged inbound header when there is no valid session', async () => {
+    mockUser = null;
+
+    const res = await middleware(
+      new NextRequest('https://app.test/api/linkedin/sync', {
+        method: 'POST',
+        headers: { 'x-wacrm-user-id': 'forged-user' },
+      })
+    );
+
+    expect(res.headers.get('x-middleware-request-x-wacrm-user-id')).toBeNull();
+  });
+
+  it('forwards the rotated session cookie upstream, not the consumed one', async () => {
+    mockUser = { id: 'user-1' };
+    refreshedCookies = [ROTATED];
+
+    const res = await middleware(
+      new NextRequest('https://app.test/dashboard', {
+        headers: { cookie: 'sb-test-auth-token=consumed-token' },
+      })
+    );
+
+    // request.cookies.set() writes through to the ORIGINAL request
+    // headers, not to the forwarded copy — the sync inside middleware
+    // must re-copy it so upstream handlers read the rotated session.
+    const upstreamCookie = res.headers.get('x-middleware-request-cookie');
+    expect(upstreamCookie).toContain('sb-test-auth-token=rotated-refresh-token');
+    expect(upstreamCookie).not.toContain('consumed-token');
+  });
+});
+
 describe('root redirect avoids duplicate middleware auth', () => {
   const nextConfig = {
     async redirects() {

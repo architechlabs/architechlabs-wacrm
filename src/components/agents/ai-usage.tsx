@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/dashboard/skeleton';
-import { BarChart } from '@/components/tremor/bar-chart';
+import { LazyBarChart as BarChart } from '@/components/tremor/bar-chart-lazy';
 import { formatCompactNumber } from '@/lib/currency';
 import { format, parseISO } from 'date-fns';
 

@@ -102,6 +102,22 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        {/* Warm the Supabase origin while the JS bundles download —
+            the auth bootstrap fires 3+ sequential requests there once
+            hydrated, so TCP+TLS setup must not sit inside that cascade. */}
+        {process.env.NEXT_PUBLIC_SUPABASE_URL ? (
+          <>
+            <link
+              rel="preconnect"
+              href={process.env.NEXT_PUBLIC_SUPABASE_URL}
+              crossOrigin="anonymous"
+            />
+            <link
+              rel="dns-prefetch"
+              href={process.env.NEXT_PUBLIC_SUPABASE_URL}
+            />
+          </>
+        ) : null}
         <Script
           id="theme-boot"
           strategy="beforeInteractive"
