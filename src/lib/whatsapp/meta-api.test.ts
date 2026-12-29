@@ -282,4 +282,19 @@ describe('number discovery pages', () => {
       expect(new URL(request.mock.calls[1][0]).searchParams.get('after')).toBe('abc')
     } finally { vi.unstubAllGlobals() }
   })
+
+  it('works on Cloudflare Workers, which rejects redirect "error"', async () => {
+    const { listWabaPhoneNumbers } = await import('./meta-api')
+    const request = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.redirect === 'error') throw new TypeError('Invalid redirect value')
+      return Response.json({data:[{id:'1'}]})
+    })
+    vi.stubGlobal('fetch', request)
+    try {
+      const lines = await listWabaPhoneNumbers({wabaId:'1234',accessToken:'fixture'})
+      expect(lines.map(x=>x.id)).toEqual(['1'])
+      // The token must still never follow a redirect.
+      expect(request.mock.calls[0][1]?.redirect).toBe('manual')
+    } finally { vi.unstubAllGlobals() }
+  })
 })

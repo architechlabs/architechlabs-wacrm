@@ -1174,7 +1174,8 @@ async function fetchWabaPhones(
     for (let attempt = 0; ; attempt++) {
       const response = await fetch(url.toString(), {
         headers: { Authorization: 'Bearer ' + accessToken },
-        signal: AbortSignal.timeout(10000), redirect: 'error', cache: 'no-store',
+        // Workers rejects redirect:'error'. A manual 3xx is not ok, so it fails below.
+        signal: AbortSignal.timeout(10000), redirect: 'manual', cache: 'no-store',
       })
       if (!attempt && response.status >= 500) {
         await response.body?.cancel()
