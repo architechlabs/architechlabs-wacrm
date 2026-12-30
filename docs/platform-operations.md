@@ -90,6 +90,46 @@ Operational notes:
   (`create_organization`) still exists behind the details toggle for recovery
   scenarios.
 
+## Assigning a signed-up user to an existing organization
+
+Signing up at `/signup` only creates a profile row — no organization or
+membership. Such users land on `/waiting` ("Waiting for your organization")
+and show up in the console's **Pending users** read model.
+
+To allot a pending user to an organization that already exists:
+
+1. Platform console → **Pending users**.
+2. On the user's row, pick the **organization** and the **access** level:
+   - **Organization Admin** — full admin of the organization;
+   - **User (no permissions)** — a regular member on the organization's
+     baseline `User` role (zero permissions until the org's admin grants
+     more in Settings → Organization Access).
+3. Click **Assign** and confirm.
+
+What happens under the hood (`platform_manage('assign_member')`, migration
+106):
+
+- inserts the `account_members` row; the membership triggers compute
+  `effective_permissions` and sync `profiles.account_id`;
+- emits an audited `platform.assign_member` event (the audit trail resolves
+  the user as the target);
+- the user disappears from **Pending users** and appears in the
+  organization's **Members** list.
+
+The user picks up the new organization on their next sign-in (or by clicking
+**Check membership** on `/waiting`). Notes:
+
+- A user can belong to only one organization (`account_members.user_id` is
+  unique): assigning someone who already belongs to another organization is
+  rejected (`User belongs to another organization`), as is re-assigning a
+  current member.
+- Line grants are not set here — an organization admin grants WhatsApp lines
+  in Settings → Organization Access.
+- Users who signed up but have not verified their email can be assigned, but
+  can only sign in after verifying.
+- The Members tab's **Appoint an organization Admin** card remains for
+  upgrading an existing member to Admin.
+
 ## Centralized line control
 
 - **Connect on behalf**: enter the client's workspace, then use the normal

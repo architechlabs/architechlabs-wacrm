@@ -1088,5 +1088,168 @@ describe('platform workspace access and bootstrap invitations', () => {
         ).rejects.toThrow(/retain at least one active Admin/);
       });
     });
+
+    it('assigns a pending signup to an existing organization', async () => {
+      const PENDING_MEMBER = 'cccc0000-0000-4000-8000-000000000011';
+      const PENDING_ADMIN = 'cccc0000-0000-4000-8000-000000000012';
+      const OTHER_ORG_USER = 'cccc0000-0000-4000-8000-000000000013';
+      await db.query(
+        `INSERT INTO auth.users(id, email, email_confirmed_at) VALUES
+          ($1, 'pending.member@alpha.test', now()),
+          ($2, 'pending.admin@alpha.test', now()),
+          ($3, 'elsewhere@alpha.test', now())`,
+        [PENDING_MEMBER, PENDING_ADMIN, OTHER_ORG_USER]
+      );
+      // The signup trigger creates the profiles rows; give them names so
+      // the audit trail can resolve them as the target.
+      await db.query(
+        `UPDATE public.profiles SET full_name = 'Pending Member' WHERE user_id = $1`,
+        [PENDING_MEMBER]
+      );
+      await db.query(
+        `UPDATE public.profiles SET full_name = 'Pending Admin' WHERE user_id = $1`,
+        [PENDING_ADMIN]
+      );
+
+      const pendingIds = async () =>
+        asUser(OWNER, async () => {
+          const res = await db.query<{ r: { user_id: string }[] }>(
+            `SELECT public.platform_read('pending', NULL, 200, 0) r`
+          );
+          return res.rows[0].r.map((row) => row.user_id);
+        });
+      expect(await pendingIds()).toEqual(
+        expect.arrayContaining([PENDING_MEMBER, PENDING_ADMIN])
+      );
+
+      // Assign one as a regular member → the org's baseline "User" role.
+      await asUser(OWNER, async () => {
+        await db.query(
+          `SELECT public.platform_manage('assign_member', $1, $2, '{"membership_role":"member"}'::jsonb)`,
+          [ALPHA, PENDING_MEMBER]
+        );
+      });
+      const alphaUserRole = (
+        await db.query<{ id: string }>(
+          `SELECT id FROM public.organization_roles
+           WHERE account_id = $1 AND lower(name) = 'user'
+           ORDER BY created_at LIMIT 1`,
+          [ALPHA]
+        )
+      ).rows[0];
+      expect(alphaUserRole?.id).toBeTruthy();
+      const assignedMember = (
+        await db.query<{
+          membership_role: string;
+          status: string;
+          role_id: string | null;
+          effective_permissions: string[];
+        }>(
+          `SELECT membership_role, status, role_id, effective_permissions
+           FROM public.account_members WHERE account_id = $1 AND user_id = $2`,
+          [ALPHA, PENDING_MEMBER]
+        )
+      ).rows[0];
+      expect(assignedMember).toEqual({
+        membership_role: 'member',
+        status: 'active',
+        role_id: alphaUserRole.id,
+        effective_permissions: [],
+      });
+      // profiles.account_id is synced by the membership trigger, so the
+      // assigned user's next get_rbac_context resolves the organization.
+      const syncedProfile = (
+        await db.query<{ account_id: string | null }>(
+          `SELECT account_id FROM public.profiles WHERE user_id = $1`,
+          [PENDING_MEMBER]
+        )
+      ).rows[0];
+      expect(syncedProfile.account_id).toBe(ALPHA);
+
+      // Assign the other as an Organization Admin.
+      await asUser(OWNER, async () => {
+        await db.query(
+          `SELECT public.platform_manage('assign_member', $1, $2, '{"membership_role":"admin"}'::jsonb)`,
+          [ALPHA, PENDING_ADMIN]
+        );
+      });
+      const assignedAdmin = (
+        await db.query<{
+          membership_role: string;
+          role_id: string | null;
+          effective_permissions: string[];
+        }>(
+          `SELECT membership_role, role_id, effective_permissions
+           FROM public.account_members WHERE account_id = $1 AND user_id = $2`,
+          [ALPHA, PENDING_ADMIN]
+        )
+      ).rows[0];
+      expect(assignedAdmin.membership_role).toBe('admin');
+      expect(assignedAdmin.role_id).toBeNull();
+      expect(assignedAdmin.effective_permissions.length).toBeGreaterThan(0);
+
+      // Both users leave the pending list.
+      const remaining = await pendingIds();
+      expect(remaining).not.toContain(PENDING_MEMBER);
+      expect(remaining).not.toContain(PENDING_ADMIN);
+
+      // The audit trail records the assignment with the user resolved as
+      // the target (name + email).
+      const assignedAudit = await auditRead({
+        actions: ['platform.assign_member'],
+      });
+      const memberEvent = assignedAudit.rows.find(
+        (row) => row.target_email === 'pending.member@alpha.test'
+      );
+      expect(memberEvent).toMatchObject({
+        account_id: ALPHA,
+        target_kind: 'user',
+        target_label: 'Pending Member',
+        target_email: 'pending.member@alpha.test',
+        details: expect.objectContaining({
+          membership_role: 'member',
+          role_id: alphaUserRole.id,
+        }),
+      });
+
+      // Re-assigning a current member of the org raises.
+      await asUser(OWNER, async () => {
+        await expect(
+          db.query(
+            `SELECT public.platform_manage('assign_member', $1, $2, '{"membership_role":"member"}'::jsonb)`,
+            [ALPHA, PENDING_MEMBER]
+          )
+        ).rejects.toThrow(/already a member of this organization/);
+      });
+
+      // A user who already belongs to another organization raises 23505.
+      const OTHER_ORG = 'bbbb0000-0000-4000-8000-0000000000d1';
+      await db.query(
+        `INSERT INTO public.accounts(id, name) VALUES ($1, 'Other Org')`,
+        [OTHER_ORG]
+      );
+      await db.query(
+        `INSERT INTO public.account_members(account_id, user_id, membership_role) VALUES ($1, $2, 'admin')`,
+        [OTHER_ORG, OTHER_ORG_USER]
+      );
+      await asUser(OWNER, async () => {
+        await expect(
+          db.query(
+            `SELECT public.platform_manage('assign_member', $1, $2, '{"membership_role":"member"}'::jsonb)`,
+            [ALPHA, OTHER_ORG_USER]
+          )
+        ).rejects.toThrow(/belongs to another organization/);
+      });
+
+      // Only admin or member access is accepted.
+      await asUser(OWNER, async () => {
+        await expect(
+          db.query(
+            `SELECT public.platform_manage('assign_member', $1, $2, '{"membership_role":"owner"}'::jsonb)`,
+            [ALPHA, PENDING_ADMIN]
+          )
+        ).rejects.toThrow(/Invalid membership role/);
+      });
+    });
   });
 }, 120000);

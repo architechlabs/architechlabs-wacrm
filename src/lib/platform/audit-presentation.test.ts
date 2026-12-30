@@ -602,6 +602,38 @@ describe('describeAuditEvent', () => {
     ]);
   });
 
+  it('describes assigning a pending user to an organization', () => {
+    const asMember = describeAuditEvent(
+      event({
+        action: 'platform.assign_member',
+        resource: 'platform',
+        target_label: 'Akshat Krishan',
+        target_email: 'akshat.krishan@architechlabs.in',
+        details: { membership_role: 'member' },
+      }),
+      refs
+    );
+    expect(asMember.headline).toBe(
+      'assigned Akshat Krishan to Architech Labs as a User'
+    );
+    expect(asMember.changes).toEqual([{ kind: 'info', text: 'Role: User' }]);
+    expect(asMember.tone).toBe('positive');
+
+    const asAdmin = describeAuditEvent(
+      event({
+        action: 'platform.assign_member',
+        resource: 'platform',
+        target_label: 'Akshat Krishan',
+        details: { membership_role: 'admin' },
+      }),
+      refs
+    );
+    expect(asAdmin.headline).toBe(
+      'assigned Akshat Krishan to Architech Labs as an organization Admin'
+    );
+    expect(asAdmin.changes).toEqual([{ kind: 'info', text: 'Role: Admin' }]);
+  });
+
   it('describes workspace enter, exit and record writes', () => {
     const enter = describeAuditEvent(
       event({

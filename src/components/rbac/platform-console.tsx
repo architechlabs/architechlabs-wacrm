@@ -707,6 +707,7 @@ export function PlatformConsole() {
   const hasActions = [
     'organizations',
     'members',
+    'pending',
     'lines',
     'waba_onboarding',
     'invitations',
@@ -1528,6 +1529,30 @@ export function PlatformConsole() {
                               </div>
                             </TableCell>
                           ) : null}
+                          {resource === 'pending' ? (
+                            <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
+                              <PendingUserAssignActions
+                                userId={text(row.user_id)}
+                                orgOptions={orgOptions}
+                                busy={actionBusy}
+                                onAssign={(orgId, orgName, role) =>
+                                  void mutate('assign_member', orgId, text(row.user_id), {
+                                    membership_role: role,
+                                  }).then((result) => {
+                                    if (result) {
+                                      setSuccess(
+                                        `User assigned to ${orgName} as ${
+                                          role === 'admin'
+                                            ? 'Organization Admin'
+                                            : 'User (no permissions)'
+                                        }.`
+                                      );
+                                    }
+                                  })
+                                }
+                              />
+                            </TableCell>
+                          ) : null}
                           {resource === 'lines' ? (
                             <TableCell className="bg-card sticky right-0 z-10 text-right shadow-[inset_1px_0_0_var(--border)]">
                               {text(row.status) === 'disconnected' ? (
@@ -1726,6 +1751,77 @@ const WABA_PENDING_STATUSES = new Set([
   'awaiting_number',
   'unassigned',
 ]);
+
+function PendingUserAssignActions({
+  userId,
+  orgOptions,
+  busy,
+  onAssign,
+}: {
+  userId: string;
+  orgOptions: { id: string; name: string }[];
+  busy: boolean;
+  onAssign: (orgId: string, orgName: string, role: 'admin' | 'member') => void;
+}) {
+  const [targetOrg, setTargetOrg] = useState('');
+  const [access, setAccess] = useState<'admin' | 'member'>('member');
+
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <Select
+        value={targetOrg}
+        onValueChange={(value) => setTargetOrg(value ? String(value) : '')}
+      >
+        <SelectTrigger className="h-8 w-40 text-xs">
+          <SelectValue placeholder="Assign to org…" />
+        </SelectTrigger>
+        <SelectContent>
+          {orgOptions.map((org) => (
+            <SelectItem key={org.id} value={org.id}>
+              {org.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        value={access}
+        onValueChange={(value) =>
+          setAccess(value === 'admin' ? 'admin' : 'member')
+        }
+      >
+        <SelectTrigger className="h-8 w-36 text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="member">User (no permissions)</SelectItem>
+          <SelectItem value="admin">Organization Admin</SelectItem>
+        </SelectContent>
+      </Select>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy || !targetOrg || !userId}
+        onClick={() => {
+          const org = orgOptions.find((item) => item.id === targetOrg);
+          if (!org) return;
+          if (
+            window.confirm(
+              `Assign this user to ${org.name} as ${
+                access === 'admin'
+                  ? 'an Organization Admin'
+                  : 'a User (no permissions)'
+              }?`
+            )
+          ) {
+            onAssign(org.id, org.name, access);
+          }
+        }}
+      >
+        Assign
+      </Button>
+    </div>
+  );
+}
 
 function WabaOnboardingActions({
   row,

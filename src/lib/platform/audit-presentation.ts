@@ -186,6 +186,7 @@ const CATEGORY_ACTIONS: Record<
     'transfer_ownership',
     'platform.appoint_admin',
     'platform.admin_status',
+    'platform.assign_member',
     'platform.owner_assigned',
     'platform.owner_transferred',
     'platform.set_platform_permission',
@@ -234,6 +235,7 @@ const ACTION_KEYWORDS: Record<string, string> = {
     'suspended suspend reactivated activated status organization',
   'platform.appoint_admin': 'appointed admin organization',
   'platform.admin_status': 'admin activated deactivated status',
+  'platform.assign_member': 'assigned assign member organization role user access',
   'platform.registry': 'permission registry updated',
   'platform.settings':
     'global setting settings updated maintenance support url',
@@ -575,6 +577,7 @@ function presentationFor(action: string): {
     case 'platform.status':
       return { tone: 'warning', icon: 'organization' };
     case 'platform.appoint_admin':
+    case 'platform.assign_member':
       return { tone: 'positive', icon: 'role' };
     case 'platform.admin_status':
       return { tone: 'warning', icon: 'status' };
@@ -878,6 +881,17 @@ export function describeAuditEvent(
       const target = targetDisplay(row, 'a user');
       const org = orgDisplay(row);
       headline = `appointed ${target} as an organization Admin${org ? ` in ${org}` : ''}`;
+      break;
+    }
+    case 'platform.assign_member': {
+      const target = targetDisplay(row, 'a user');
+      const org = orgDisplay(row) || 'an organization';
+      const isAdmin = asText(details.membership_role) === 'admin';
+      headline = `assigned ${target} to ${org} as ${isAdmin ? 'an organization Admin' : 'a User'}`;
+      changes.push({
+        kind: 'info',
+        text: `Role: ${isAdmin ? 'Admin' : 'User'}`,
+      });
       break;
     }
     case 'platform.admin_status': {
