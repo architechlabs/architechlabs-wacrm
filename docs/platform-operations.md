@@ -66,6 +66,28 @@ Exit is audited (`platform.workspace_exit`), the session row is closed, and
 tenant access ends immediately — verified by the PGlite suite: the owner cannot
 even SELECT tenant rows after exit.
 
+### Managing organization permissions
+
+Inside an active workspace the Platform Owner can manage the organization's
+permissions from Settings → User Permissions and Settings → Members, at the
+same tier as the organization Owner:
+
+- per-user permission overrides (grant / deny) and WhatsApp line grants
+- role changes (`role`), role editing (`save_role`, `delete_role`), ownership
+  transfer (`transfer_ownership`)
+- member rename / deactivate / remove, and member invitations (`invite`,
+  `revoke_invitation`) — invitations created by the Platform Owner are
+  redeemable by the invitee
+
+These go through `rbac_manage` (migration 109 adds the Platform Owner branch
+in `rbac_private.can_delegate` and Owner-tier handling in `rbac_manage`) and
+the audit row records `actor_kind = 'platform_owner'`. `platform_only` and
+`platform_controlled` permissions (`calls.delete_recordings`) are still
+rejected by `can_delegate` — those stay on their dedicated platform paths
+(`platform_manage('set_platform_permission')` in the same matrix). Without an
+active workspace `has_permission` denies every `rbac_manage` call for the
+Platform Owner.
+
 ### What is audited
 
 - Workspace entry and exit (who, when, which org).

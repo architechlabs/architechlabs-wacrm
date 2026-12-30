@@ -1252,4 +1252,211 @@ describe('platform workspace access and bootstrap invitations', () => {
       });
     });
   });
+
+  describe('platform owner organization permission management', () => {
+    const PLATFORM_MEMBER = 'cccc0000-0000-4000-8000-000000000021';
+    const PLATFORM_ADMIN = 'cccc0000-0000-4000-8000-000000000022';
+    const PLATFORM_INVITEE = 'cccc0000-0000-4000-8000-000000000023';
+    const PLATFORM_LINE = 'cccc0000-0000-4000-8000-000000000024';
+    const FOREIGN_LINE = 'cccc0000-0000-4000-8000-000000000025';
+
+    const baselineRoleId = async () => {
+      const row = await db.query<{ id: string }>(
+        `SELECT id FROM public.organization_roles
+         WHERE account_id = $1 AND lower(name) = 'user'
+         ORDER BY created_at LIMIT 1`,
+        [ALPHA]
+      );
+      if (row.rows[0]) return row.rows[0].id;
+      const created = await db.query<{ id: string }>(
+        `INSERT INTO public.organization_roles(account_id, name, description, created_by)
+         VALUES ($1, 'User', 'Baseline user role', $2) RETURNING id`,
+        [ALPHA, MEMBER]
+      );
+      return created.rows[0].id;
+    };
+
+    beforeAll(async () => {
+      await db.query(
+        `INSERT INTO auth.users(id, email, email_confirmed_at) VALUES
+          ($1, 'platform.member@alpha.test', now()),
+          ($2, 'platform.admin@alpha.test', now()),
+          ($3, 'platform.invitee@alpha.test', now())`,
+        [PLATFORM_MEMBER, PLATFORM_ADMIN, PLATFORM_INVITEE]
+      );
+      const role = await baselineRoleId();
+      await db.query(
+        `INSERT INTO public.account_members(account_id, user_id, membership_role, role_id) VALUES
+          ($1, $2, 'member', $4), ($1, $3, 'admin', NULL)`,
+        [ALPHA, PLATFORM_MEMBER, PLATFORM_ADMIN, role]
+      );
+      await db.query(
+        `INSERT INTO public.whatsapp_config(
+           id, account_id, user_id, phone_number_id, access_token, verify_token,
+           display_phone_number, verified_name, status
+         ) VALUES ($1, $2, $3, 'platform-phone-1', 'secret-access-token', 'secret-verify-token',
+           '+91 90000 22222', 'Alpha Platform Line', 'connected')`,
+        [PLATFORM_LINE, ALPHA, MEMBER]
+      );
+      await db.query(
+        `INSERT INTO public.whatsapp_config(
+           id, account_id, user_id, phone_number_id, access_token, verify_token,
+           display_phone_number, verified_name, status
+         ) VALUES ($1, $2, $3, 'platform-phone-2', 'secret-access-token', 'secret-verify-token',
+           '+91 90000 33333', 'Beta Line', 'connected')`,
+        [FOREIGN_LINE, betaOrg, CLIENT]
+      );
+    });
+
+    it('lets the Platform Owner manage organization permissions only inside the workspace', async () => {
+      const role = await baselineRoleId();
+      // Without an active workspace the Platform Owner is denied.
+      await asUser(OWNER, async () => {
+        await expect(
+          db.query(`SELECT public.rbac_manage($1, 'overrides', $2, $3::jsonb)`, [
+            ALPHA,
+            PLATFORM_MEMBER,
+            JSON.stringify({
+              overrides: [{ permission_key: 'inbox.send', effect: 'grant' }],
+            }),
+          ])
+        ).rejects.toThrow(/Permission denied/);
+        await db.query(`SELECT public.platform_enter_org('${ALPHA}')`);
+      });
+
+      await asUser(OWNER, async () => {
+        await db.query(`SELECT public.rbac_manage($1, 'overrides', $2, $3::jsonb)`, [
+          ALPHA,
+          PLATFORM_MEMBER,
+          JSON.stringify({
+            overrides: [{ permission_key: 'inbox.send', effect: 'grant' }],
+          }),
+        ]);
+        await db.query(`SELECT public.rbac_manage($1, 'lines', $2, $3::jsonb)`, [
+          ALPHA,
+          PLATFORM_MEMBER,
+          JSON.stringify({ line_ids: [PLATFORM_LINE] }),
+        ]);
+        // A foreign organization's line is outside the delegation ceiling.
+        await expect(
+          db.query(`SELECT public.rbac_manage($1, 'lines', $2, $3::jsonb)`, [
+            ALPHA,
+            PLATFORM_MEMBER,
+            JSON.stringify({ line_ids: [FOREIGN_LINE] }),
+          ])
+        ).rejects.toThrow(/delegation ceiling/);
+        // Platform-controlled permissions stay on the platform grant path.
+        await expect(
+          db.query(`SELECT public.rbac_manage($1, 'overrides', $2, $3::jsonb)`, [
+            ALPHA,
+            PLATFORM_MEMBER,
+            JSON.stringify({
+              overrides: [
+                { permission_key: 'calls.delete_recordings', effect: 'grant' },
+              ],
+            }),
+          ])
+        ).rejects.toThrow(/delegation ceiling/);
+        // Owner tier: Admin rows can be changed and members renamed.
+        await db.query(`SELECT public.rbac_manage($1, 'role', $2, $3::jsonb)`, [
+          ALPHA,
+          PLATFORM_ADMIN,
+          JSON.stringify({ membership_role: 'member', role_id: role }),
+        ]);
+        await db.query(`SELECT public.rbac_manage($1, 'rename_member', $2, $3::jsonb)`, [
+          ALPHA,
+          PLATFORM_MEMBER,
+          JSON.stringify({ full_name: 'Renamed By Platform' }),
+        ]);
+      });
+
+      const override = await db.query(
+        `SELECT effect FROM public.member_permission_overrides
+         WHERE account_id = $1 AND user_id = $2 AND permission_key = 'inbox.send'`,
+        [ALPHA, PLATFORM_MEMBER]
+      );
+      expect(override.rows).toEqual([{ effect: 'grant' }]);
+      const grant = await db.query(
+        `SELECT 1 FROM public.member_line_grants
+         WHERE account_id = $1 AND user_id = $2 AND whatsapp_config_id = $3`,
+        [ALPHA, PLATFORM_MEMBER, PLATFORM_LINE]
+      );
+      expect(grant.rows).toHaveLength(1);
+      const demoted = await db.query<{ membership_role: string }>(
+        `SELECT membership_role FROM public.account_members WHERE account_id = $1 AND user_id = $2`,
+        [ALPHA, PLATFORM_ADMIN]
+      );
+      expect(demoted.rows[0].membership_role).toBe('member');
+      const renamed = await db.query<{ full_name: string }>(
+        `SELECT full_name FROM public.profiles WHERE user_id = $1`,
+        [PLATFORM_MEMBER]
+      );
+      expect(renamed.rows[0].full_name).toBe('Renamed By Platform');
+      const audit = await db.query<{ actor_kind: string }>(
+        `SELECT actor_kind FROM public.audit_log
+         WHERE account_id = $1 AND action = 'overrides' AND actor_id = $2
+         ORDER BY created_at DESC LIMIT 1`,
+        [ALPHA, OWNER]
+      );
+      expect(audit.rows[0].actor_kind).toBe('platform_owner');
+
+      // Leaving the workspace removes the authority again.
+      await asUser(OWNER, async () => {
+        await db.query(`SELECT public.platform_exit_org()`);
+        await expect(
+          db.query(`SELECT public.rbac_manage($1, 'overrides', $2, $3::jsonb)`, [
+            ALPHA,
+            PLATFORM_MEMBER,
+            JSON.stringify({ overrides: [] }),
+          ])
+        ).rejects.toThrow(/Permission denied/);
+      });
+    });
+
+    it('lets the Platform Owner invite a member who can redeem the invitation', async () => {
+      const role = await baselineRoleId();
+      await asUser(OWNER, async () => {
+        await db.query(`SELECT public.platform_enter_org('${ALPHA}')`);
+        await db.query(`SELECT public.rbac_manage($1, 'invite', NULL, $2::jsonb)`, [
+          ALPHA,
+          JSON.stringify({
+            token_hash: '1'.repeat(64),
+            email: 'platform.invitee@alpha.test',
+            expires_at: new Date(Date.now() + 86400000).toISOString(),
+            membership_role: 'member',
+            role_id: role,
+            line_ids: [PLATFORM_LINE],
+          }),
+        ]);
+        await db.query(`SELECT public.platform_exit_org()`);
+      });
+      await asUser(PLATFORM_INVITEE, async () => {
+        const res = await db.query<{ v: string }>(
+          `SELECT public.redeem_invitation($1) v`,
+          ['1'.repeat(64)]
+        );
+        expect(res.rows[0].v).toBe(ALPHA);
+      });
+      const member = await db.query<{
+        membership_role: string;
+        role_id: string | null;
+        invited_by: string | null;
+      }>(
+        `SELECT membership_role, role_id, invited_by FROM public.account_members
+         WHERE account_id = $1 AND user_id = $2`,
+        [ALPHA, PLATFORM_INVITEE]
+      );
+      expect(member.rows[0]).toEqual({
+        membership_role: 'member',
+        role_id: role,
+        invited_by: OWNER,
+      });
+      const lineGrant = await db.query(
+        `SELECT 1 FROM public.member_line_grants
+         WHERE account_id = $1 AND user_id = $2 AND whatsapp_config_id = $3`,
+        [ALPHA, PLATFORM_INVITEE, PLATFORM_LINE]
+      );
+      expect(lineGrant.rows).toHaveLength(1);
+    });
+  });
 }, 120000);

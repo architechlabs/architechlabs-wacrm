@@ -241,10 +241,9 @@ export function PermissionMatrix() {
   const memberEditable = useCallback(
     (member: MatrixMember) =>
       canAdminister &&
-      !isPlatformOwnerWorkspace &&
       member.membership_role === 'member' &&
       member.user_id !== user?.id,
-    [canAdminister, isPlatformOwnerWorkspace, user?.id]
+    [canAdminister, user?.id]
   );
   const getPlatformGrants = useCallback(
     (member: MatrixMember) =>
@@ -629,7 +628,7 @@ export function PermissionMatrix() {
           <h2 className="font-semibold">Feature permissions</h2>
           <p className="text-sm text-muted-foreground">
             {isPlatformOwnerWorkspace
-              ? 'Platform Owner view: only platform-controlled permissions can be changed here. Organization Admins manage the remaining permissions.'
+              ? 'Platform Owner view: you can manage every permission here. Changes are audited as Platform Owner; platform-controlled permissions are granted from this view too.'
               : 'Select exactly what each User can access. Admins are locked because they automatically have full organization access, except permissions controlled by the Platform Owner.'}
           </p>
         </div>
@@ -872,11 +871,7 @@ function PermissionGroupRows({
                   state={state}
                   disabled={!memberEditable(member) || toggleKeys.length === 0}
                   label={`${state === 'checked' ? 'Clear' : 'Select'} all ${group.label} permissions for ${member.full_name || member.email}`}
-                  title={
-                    isPlatformOwnerWorkspace
-                      ? 'Platform Owner can only change platform-controlled permissions here'
-                      : `${state === 'checked' ? 'Clear' : 'Select'} all in ${group.label}`
-                  }
+                  title={`${state === 'checked' ? 'Clear' : 'Select'} all in ${group.label}`}
                   onToggle={() => toggleMemberModule(member, toggleKeys, state !== 'checked')}
                 />
               )}
