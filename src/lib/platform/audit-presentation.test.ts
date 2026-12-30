@@ -873,6 +873,22 @@ describe('describeAuditEvent', () => {
       'transferred Platform Owner to Archit Gupta'
     );
 
+    const removed = describeAuditEvent(
+      event({
+        action: 'platform.owner_removed',
+        resource: 'platform_owner',
+        account_id: null,
+        account_name: null,
+        target_label: 'Platform Dummy',
+        details: { user_id: 'actor-2' },
+      }),
+      refs
+    );
+    expect(removed.headline).toBe(
+      'removed the Platform Owner role from Platform Dummy'
+    );
+    expect(removed.tone).toBe('warning');
+
     const view = describeAuditEvent(
       event({
         action: 'platform.read',

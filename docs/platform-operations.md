@@ -9,10 +9,26 @@ Read `docs/multi-tenant-organization-plan.md` for the full design rationale.
 
 | Concept | Meaning |
 | --- | --- |
-| Platform Owner | Singleton super-admin (Architech Labs staff identity), stored in `platform_owner`. Not a member of any organization. |
+| Platform Owner | Super-admin (Architech Labs staff identity), stored in `platform_owner` (migration 107 allows more than one owner; each row is a user_id). Not a member of any organization. |
 | Workspace | An audited, database-backed session (`platform_org_session`) that temporarily grants the Platform Owner full operational access inside one organization. |
 | Impersonation context | While a workspace is active, `get_rbac_context` synthesizes a full-permission owner-like membership for the target account. The response carries `impersonating: true`. |
 | Bootstrap invitation | An email-bound invitation (`platform_created = true`) that creates the organization and its first Owner membership when redeemed. |
+
+## Platform Owner accounts
+
+Since migration 107 (`107_multi_platform_owner.sql`) `platform_owner` holds
+one row per owner (primary key `user_id`) instead of a single singleton row.
+Management is service_role-only and audited:
+
+| Function | Effect |
+| --- | --- |
+| `assign_platform_owner(user_id)` | Add an owner (idempotent). Audited as `platform.owner_assigned`. |
+| `transfer_platform_owner(user_id)` | Make this user the **sole** owner (replaces any others). Callable by a Platform Owner or service_role. Audited as `platform.owner_transferred`. |
+| `remove_platform_owner(user_id)` | Remove one owner; refuses to remove the last remaining owner. Audited as `platform.owner_removed`. |
+
+The owner list is enforced per `user_id` by `is_platform_owner()`, so multiple
+owners work everywhere (console, workspace entry, audit trail). Owners are
+excluded from the Pending users list and hold no organization membership.
 
 ## Workspace access
 

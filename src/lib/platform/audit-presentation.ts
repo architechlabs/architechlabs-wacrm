@@ -189,6 +189,7 @@ const CATEGORY_ACTIONS: Record<
     'platform.assign_member',
     'platform.owner_assigned',
     'platform.owner_transferred',
+    'platform.owner_removed',
     'platform.set_platform_permission',
   ],
   organizations: [
@@ -253,6 +254,7 @@ const ACTION_KEYWORDS: Record<string, string> = {
   'platform.waba_provision': 'waba provisioned provisioning numbers whatsapp',
   'platform.owner_assigned': 'platform owner assigned',
   'platform.owner_transferred': 'platform owner transferred',
+  'platform.owner_removed': 'platform owner removed revoked',
   'platform.set_platform_permission':
     'permission granted revoked delete recording recordings calls access',
   'recording.delete': 'deleted recording call recordings audio drive',
@@ -599,6 +601,8 @@ function presentationFor(action: string): {
     case 'platform.owner_assigned':
     case 'platform.owner_transferred':
       return { tone: 'neutral', icon: 'owner' };
+    case 'platform.owner_removed':
+      return { tone: 'warning', icon: 'owner' };
     case 'platform.set_platform_permission':
       return { tone: 'neutral', icon: 'permissions' };
     case 'recording.delete':
@@ -1082,6 +1086,11 @@ export function describeAuditEvent(
     case 'platform.owner_transferred': {
       const target = targetDisplay(row, 'a user');
       headline = `transferred Platform Owner to ${target}`;
+      break;
+    }
+    case 'platform.owner_removed': {
+      const target = targetDisplay(row, 'a user');
+      headline = `removed the Platform Owner role from ${target}`;
       break;
     }
     case 'platform.read': {

@@ -39,6 +39,7 @@ const migrations = [
   '095_call_recordings.sql',
   '099_call_recording_delete.sql',
   '102_linkedin_permissions.sql',
+  '107_multi_platform_owner.sql',
 ];
 
 describe('additive RBAC schema (060-063)', () => {
@@ -272,35 +273,49 @@ describe('additive RBAC schema (060-063)', () => {
     }
   });
 
-  it('requires a singleton owner and allows dual owner/membership identities', async () => {
-    await fails(
-      () =>
-        db.query('INSERT INTO platform_owner(user_id) VALUES ($1)', [pending]),
-      '23505'
-    );
-    await fails(
-      () =>
-        db.query(
-          'INSERT INTO platform_owner(singleton, user_id) VALUES (false, $1)',
-          [pending]
-        ),
-      '23514'
-    );
+  it('allows multiple platform owners and dual owner/membership identities', async () => {
+    const isOwner = async (user: string) =>
+      asUser(
+        user,
+        async () =>
+          (await db.query<{ ok: boolean }>('SELECT is_platform_owner() ok'))
+            .rows[0].ok
+      );
+    // Migration 107: a second owner can be added alongside the first.
+    await db.query('INSERT INTO platform_owner(user_id) VALUES ($1)', [
+      pending,
+    ]);
+    expect(await isOwner(owner)).toBe(true);
+    expect(await isOwner(pending)).toBe(true);
+    // Re-assigning an existing owner is a no-op (idempotent).
+    await db.query('SELECT public.assign_platform_owner($1)', [pending]);
+    expect(
+      (
+        await db.query<{ n: number }>(
+          'SELECT count(*)::int n FROM platform_owner'
+        )
+      ).rows[0].n
+    ).toBe(2);
     // Dual role is allowed: the same account may be Platform Owner and hold
     // an organization membership, in either assignment order.
     await db.query(
       "INSERT INTO account_members(account_id, user_id, membership_role) VALUES ($1, $2, 'admin')",
       [orgA, owner]
     );
-    await db.query('UPDATE platform_owner SET user_id = $1', [memberA]);
-    expect(
-      await asUser(
-        memberA,
-        async () =>
-          (await db.query<{ ok: boolean }>('SELECT is_platform_owner() ok'))
-            .rows[0].ok
-      )
-    ).toBe(true);
+    // Removing one owner leaves the other; the last owner is protected.
+    await db.query('SELECT public.remove_platform_owner($1)', [pending]);
+    expect(await isOwner(pending)).toBe(false);
+    expect(await isOwner(owner)).toBe(true);
+    await fails(
+      () => db.query('SELECT public.remove_platform_owner($1)', [owner]),
+      '22023'
+    );
+    // Transfer replaces the whole owner set with the target (sole owner).
+    await asUser(owner, async () => {
+      await db.query('SELECT public.transfer_platform_owner($1)', [memberA]);
+    });
+    expect(await isOwner(memberA)).toBe(true);
+    expect(await isOwner(owner)).toBe(false);
   });
 
   it('enforces registry descriptions, role shapes, same-organization roles and one membership per user', async () => {

@@ -1577,7 +1577,6 @@ export const voice_calls = pgTable("voice_calls", {
 ]);
 
 export const platform_owner = pgTable("platform_owner", {
-	singleton: boolean().default(true).primaryKey().notNull(),
 	user_id: uuid().notNull(),
 }, (table) => [
 	foreignKey({
@@ -1585,8 +1584,7 @@ export const platform_owner = pgTable("platform_owner", {
 			foreignColumns: [users.id],
 			name: "platform_owner_user_id_fkey"
 		}).onDelete("restrict"),
-	unique("platform_owner_user_id_key").on(table.user_id),
-	check("platform_owner_singleton_check", sql`CHECK (singleton)`),
+	primaryKey({ columns: [table.user_id], name: "platform_owner_pkey"}),
 ]);
 
 export const tags = pgTable("tags", {
