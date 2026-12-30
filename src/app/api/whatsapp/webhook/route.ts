@@ -6,6 +6,7 @@ import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { mirrorInboundMedia } from '@/lib/whatsapp/mirror-inbound-media'
 import { normalizePhone } from '@/lib/whatsapp/phone-utils'
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
+import { composeSyncedContactName } from '@/lib/contacts/name-sync'
 import { reopenClosedConversation } from '@/lib/conversations/reopen'
 import { resolveAndApplyInboundStickyRoute } from '@/lib/whatsapp/sticky-routing'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
@@ -1671,12 +1672,20 @@ async function findOrCreateContact(
   )
 
   if (existingContact) {
-    // Update name if it changed
-    if (name && name !== existingContact.name && normalizePhone(name) !== normalizePhone(phone)) {
-      await supabaseAdmin()
-        .from('contacts')
-        .update({ name, updated_at: new Date().toISOString() })
-        .eq('id', existingContact.id)
+    // Sync the WhatsApp profile name. A contact created from the New
+    // Message dialog carries the optional name in manual_name — keep it
+    // in brackets ("Profile Name (manual name)") instead of overwriting.
+    if (name && normalizePhone(name) !== normalizePhone(phone)) {
+      const desiredName = composeSyncedContactName(
+        name,
+        existingContact.manual_name as string | null | undefined,
+      )
+      if (desiredName !== existingContact.name) {
+        await supabaseAdmin()
+          .from('contacts')
+          .update({ name: desiredName, updated_at: new Date().toISOString() })
+          .eq('id', existingContact.id)
+      }
     }
     // Heal legacy local-format phones: a fuzzy match (stored
     // "9999966633") on an inbound Meta wa_id ("919999966633") rewrites

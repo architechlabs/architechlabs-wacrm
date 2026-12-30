@@ -45,6 +45,12 @@ const h = vi.hoisted(() => ({
       conversation_id: string
       conversations: { account_id: string }
     } | null,
+    existingContact: {
+      id: 'contact-1',
+      name: 'Ada',
+      phone: '15551230000',
+    } as { id: string; name: string; phone: string; manual_name?: string | null },
+    contactUpdates: [] as Record<string, unknown>[],
   },
 }))
 
@@ -197,6 +203,13 @@ vi.mock('@supabase/supabase-js', () => ({
               }
             },
           }
+        case 'contacts':
+          return {
+            update: (row: Record<string, unknown>) => {
+              h.state.contactUpdates.push(row)
+              return { eq: () => Promise.resolve({ error: null }) }
+            },
+          }
         default:
           throw new Error(`unexpected table: ${table}`)
       }
@@ -236,11 +249,7 @@ vi.mock('@/lib/whatsapp/meta-api', () => ({
   downloadMedia: vi.fn(),
 }))
 vi.mock('@/lib/contacts/dedupe', () => ({
-  findExistingContact: vi.fn(async () => ({
-    id: 'contact-1',
-    name: 'Ada',
-    phone: '15551230000',
-  })),
+  findExistingContact: vi.fn(async () => h.state.existingContact),
   isUniqueViolation: () => false,
 }))
 vi.mock('@/lib/whatsapp/webhook-signature', () => ({
@@ -393,6 +402,12 @@ beforeEach(() => {
     conversation_id: 'conv-1',
     conversations: { account_id: 'acc-1' },
   }
+  h.state.existingContact = {
+    id: 'contact-1',
+    name: 'Ada',
+    phone: '15551230000',
+  }
+  h.state.contactUpdates = []
   mockGetMediaUrl.mockResolvedValue({
     url: 'https://lookaside.fbsbx.com/whatsapp/abc',
     mimeType: 'image/jpeg',
@@ -882,5 +897,73 @@ describe('inbound webhook: contact entry without profile', () => {
     for (const cb of h.state.afterCallbacks) await cb()
 
     expect(h.state.upsertCalls).toHaveLength(1)
+  })
+})
+
+describe('inbound webhook: profile name sync with optional manual name', () => {
+  function namedContactRequest(profileName: string) {
+    const body = {
+      entry: [
+        {
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: 'pn-1' },
+                contacts: [{ wa_id: '15551230000', profile: { name: profileName } }],
+                messages: [TEXT_MESSAGE],
+              },
+            },
+          ],
+        },
+      ],
+    }
+    return {
+      text: async () => JSON.stringify(body),
+      headers: { get: () => 'sha256=stub' },
+    } as unknown as Request
+  }
+
+  it('keeps the optional name in brackets when the profile name syncs', async () => {
+    h.state.existingContact = {
+      id: 'contact-1',
+      name: 'Rahul',
+      phone: '15551230000',
+      manual_name: 'Rahul',
+    }
+    await POST(namedContactRequest('Rahul Sharma'))
+    for (const cb of h.state.afterCallbacks) await cb()
+
+    expect(h.state.contactUpdates).toEqual([
+      expect.objectContaining({ name: 'Rahul Sharma (Rahul)' }),
+    ])
+  })
+
+  it('does not rewrite the name when it already matches the composed value', async () => {
+    h.state.existingContact = {
+      id: 'contact-1',
+      name: 'Rahul Sharma (Rahul)',
+      phone: '15551230000',
+      manual_name: 'Rahul',
+    }
+    await POST(namedContactRequest('Rahul Sharma'))
+    for (const cb of h.state.afterCallbacks) await cb()
+
+    expect(h.state.contactUpdates).toEqual([])
+  })
+
+  it('replaces the name with the profile name when there is no manual name', async () => {
+    h.state.existingContact = {
+      id: 'contact-1',
+      name: 'Old Name',
+      phone: '15551230000',
+      manual_name: null,
+    }
+    await POST(namedContactRequest('Rahul Sharma'))
+    for (const cb of h.state.afterCallbacks) await cb()
+
+    expect(h.state.contactUpdates).toEqual([
+      expect.objectContaining({ name: 'Rahul Sharma' }),
+    ])
   })
 })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  composePhoneWithCountryCode,
   countryCodeFromDisplayNumber,
   isRecipientNotAllowedError,
   isValidE164,
@@ -100,6 +101,34 @@ describe("normalizeLocalPhoneInput", () => {
   it("returns an empty string for blank input", () => {
     expect(normalizeLocalPhoneInput("", "91")).toBe("");
     expect(normalizeLocalPhoneInput("abc", "91")).toBe("");
+  });
+});
+
+describe("composePhoneWithCountryCode", () => {
+  it("prefixes the selected country code to a local number", () => {
+    expect(composePhoneWithCountryCode("98765 43210", "91")).toBe("919876543210");
+    expect(composePhoneWithCountryCode("4155550123", "1")).toBe("14155550123");
+    expect(composePhoneWithCountryCode("501234567", "971")).toBe("971501234567");
+  });
+
+  it("keeps an explicit international number (+ prefix) untouched", () => {
+    expect(composePhoneWithCountryCode("+91 98765 43210", "91")).toBe("919876543210");
+    expect(composePhoneWithCountryCode("+1 415 555 0123", "91")).toBe("14155550123");
+  });
+
+  it("does not double-prefix a full number pasted without +", () => {
+    expect(composePhoneWithCountryCode("919876543210", "91")).toBe("919876543210");
+    expect(composePhoneWithCountryCode("14155550123", "1")).toBe("14155550123");
+  });
+
+  it("still prefixes a local number that happens to start with the code", () => {
+    // 10-digit Indian mobile starting 91 — shorter than a full 12-digit number.
+    expect(composePhoneWithCountryCode("9198765432", "91")).toBe("919198765432");
+  });
+
+  it("returns an empty string for blank input", () => {
+    expect(composePhoneWithCountryCode("", "91")).toBe("");
+    expect(composePhoneWithCountryCode("abc", "91")).toBe("");
   });
 });
 

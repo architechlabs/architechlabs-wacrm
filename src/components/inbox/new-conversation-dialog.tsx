@@ -20,6 +20,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { createClient } from '@/lib/supabase/client';
 import { useWhatsAppNumber } from '@/hooks/use-whatsapp-number';
 import { usePermission } from '@/hooks/use-permission';
@@ -30,12 +37,16 @@ import {
   matchContactByPhone,
 } from '@/lib/contacts/dedupe';
 import {
-  countryCodeFromDisplayNumber,
+  composePhoneWithCountryCode,
   formatDisplayPhone,
   isValidE164,
-  normalizeLocalPhoneInput,
   sanitizePhoneForMeta,
 } from '@/lib/whatsapp/phone-utils';
+import {
+  COUNTRY_CODES,
+  DEFAULT_COUNTRY_ISO,
+  dialCodeForIso,
+} from '@/lib/whatsapp/country-codes';
 import {
   RECIPIENT_RETRY_ACKNOWLEDGEMENT_CODE,
   RecipientRetryAcknowledgementRequiredError,
@@ -75,17 +86,6 @@ export function NewConversationDialog({
       null,
     [numbers, whatsappConfigId],
   );
-  // Country code of the selected line — bare local numbers typed below
-  // are prefixed with it (e.g. "9999966633" → "919999966633") so they
-  // don't create a separate contact from the Meta wa_id form.
-  const activeLineCountryCode = useMemo(
-    () =>
-      countryCodeFromDisplayNumber(
-        numbers.find((n) => n.id === whatsappConfigId)?.display_phone_number ??
-          numbers.find((n) => n.is_default)?.display_phone_number
-      ),
-    [numbers, whatsappConfigId],
-  );
   const [mode, setMode] = useState<TargetMode>('existing');
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactsLoading, setContactsLoading] = useState(true);
@@ -96,6 +96,7 @@ export function NewConversationDialog({
   );
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [countryIso, setCountryIso] = useState(DEFAULT_COUNTRY_ISO);
   const [targetError, setTargetError] = useState<string | null>(null);
   const [target, setTarget] = useState<TargetSelection | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
@@ -149,7 +150,10 @@ export function NewConversationDialog({
     );
   }, [contacts, search]);
 
-  const normalizedPhone = normalizeLocalPhoneInput(phone, activeLineCountryCode);
+  const normalizedPhone = composePhoneWithCountryCode(
+    phone,
+    dialCodeForIso(countryIso)
+  );
   const syncedContact = useMemo(() => {
     if (mode !== 'new' || !isValidE164(normalizedPhone)) return null;
     const contact = matchContactByPhone(contacts, normalizedPhone);
@@ -180,6 +184,7 @@ export function NewConversationDialog({
     setSelectedContactId(null);
     setName('');
     setPhone('');
+    setCountryIso(DEFAULT_COUNTRY_ISO);
     setTargetError(null);
     setTarget(null);
     setDirectSendText('');
@@ -486,15 +491,37 @@ export function NewConversationDialog({
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <Label htmlFor="new-contact-phone">{t('whatsappNumber')}</Label>
-                <Input
-                  id="new-contact-phone"
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
-                  inputMode="tel"
-                  maxLength={40}
-                  placeholder="+91 98765 43210"
-                  className="border-border bg-muted"
-                />
+                <div className="flex gap-2">
+                  <Select
+                    value={countryIso}
+                    onValueChange={(value) => {
+                      if (value) setCountryIso(String(value));
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label={t('countryCode')}
+                      className="border-border bg-muted w-[132px] shrink-0"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="z-[100] max-h-72 min-w-[15rem] border-border bg-popover">
+                      {COUNTRY_CODES.map((country) => (
+                        <SelectItem key={country.iso} value={country.iso}>
+                          +{country.dial} {country.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    id="new-contact-phone"
+                    value={phone}
+                    onChange={(event) => setPhone(event.target.value)}
+                    inputMode="tel"
+                    maxLength={40}
+                    placeholder={t('phonePlaceholder')}
+                    className="border-border bg-muted min-w-0 flex-1"
+                  />
+                </div>
                 <p className="text-muted-foreground text-xs">
                   {t('phoneHint')}
                 </p>

@@ -107,6 +107,9 @@ export interface Contact {
   /** Line this contact belongs to. Migration 047. */
   whatsapp_config_id?: string | null;
   name?: string;
+  /** Optional name entered in the New Message dialog, kept in brackets
+   *  after the WhatsApp profile name syncs (migration 108). */
+  manual_name?: string | null;
   email?: string;
   company?: string;
   avatar_url?: string;

@@ -134,7 +134,13 @@ export async function resolveConversationByPhone(
     ) {
       await db
         .from('contacts')
-        .update({ name, updated_at: new Date().toISOString() })
+        .update({
+          name,
+          // Keep the optional name so the webhook can compose
+          // "Profile name (optional name)" once the profile syncs.
+          manual_name: name,
+          updated_at: new Date().toISOString(),
+        })
         .eq('id', existing.id);
     }
   } else {
@@ -145,6 +151,7 @@ export async function resolveConversationByPhone(
         user_id: ownerUserId,
         phone: sanitized,
         name: name || sanitized,
+        manual_name: name || null,
         whatsapp_config_id: config.id ?? null,
       })
       .select('id')

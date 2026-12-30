@@ -79,6 +79,30 @@ export function normalizeLocalPhoneInput(
 }
 
 /**
+ * Compose the full international digits for a number typed next to a
+ * country-code selector: "98765 43210" with +91 → "919876543210".
+ *
+ * A leading "+" means the input is already international and wins
+ * (returned as digits). Without "+", digits that already begin with
+ * the selected country code and are long enough to be a complete
+ * international number are kept as-is (so pasting "919876543210" with
+ * +91 selected is not double-prefixed); anything else is prefixed
+ * with the selected country code.
+ */
+export function composePhoneWithCountryCode(
+  localInput: string,
+  countryCode: string,
+): string {
+  const raw = (localInput ?? '').trim()
+  const digits = sanitizePhoneForMeta(raw)
+  if (!digits) return ''
+  const cc = sanitizePhoneForMeta(countryCode ?? '')
+  if (!cc || raw.startsWith('+')) return digits
+  if (digits.startsWith(cc) && digits.length >= cc.length + 9) return digits
+  return cc + digits
+}
+
+/**
  * Generate plausible phone number variants for retry when Meta's
  * sandbox rejects a number with error #131030 ("not in allowed list").
  *

@@ -1784,6 +1784,7 @@ export const contacts = pgTable("contacts", {
 	account_id: uuid().notNull(),
 	phone_normalized: text().generatedAlwaysAs(sql`regexp_replace(phone, '\D'::text, ''::text, 'g'::text)`),
 	whatsapp_config_id: uuid(),
+	manual_name: text(),
 }, (table) => [
 	index("idx_contacts_account").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
 	uniqueIndex("idx_contacts_account_line_phone").using("btree", table.account_id.asc().nullsLast().op("text_ops"), table.whatsapp_config_id.asc().nullsLast().op("uuid_ops"), table.phone_normalized.asc().nullsLast().op("text_ops")).where(sql`((phone_normalized <> ''::text) AND (whatsapp_config_id IS NOT NULL))`),

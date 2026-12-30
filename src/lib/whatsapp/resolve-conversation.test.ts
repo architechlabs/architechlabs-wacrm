@@ -227,16 +227,18 @@ describe('resolveConversationByPhone', () => {
     expect(updates.filter((entry) => entry.table === 'contacts')).toEqual([
       {
         table: 'contacts',
-        row: expect.objectContaining({ name: 'Jane' }),
+        row: expect.objectContaining({ name: 'Jane', manual_name: 'Jane' }),
       },
     ]);
   });
 
   it('creates contact + conversation when none exist', async () => {
+    const insertedContactRows: Record<string, unknown>[] = [];
     const db = makeDb({
       config: { user_id: 'owner-1' },
       contactCandidates: [],
       insertedContactId: 'c2',
+      insertedContactRows,
       existingConversation: null,
       insertedConversationId: 'cv2',
     });
@@ -252,6 +254,11 @@ describe('resolveConversationByPhone', () => {
       contactCreated: true,
       conversationCreated: true,
     });
+    // The optional name is remembered so the webhook can compose
+    // "Profile name (Jane)" after the WhatsApp profile name syncs.
+    expect(insertedContactRows).toEqual([
+      expect.objectContaining({ name: 'Jane', manual_name: 'Jane' }),
+    ]);
   });
 
   it('uses the phone as the placeholder name when none is provided', async () => {
@@ -271,6 +278,7 @@ describe('resolveConversationByPhone', () => {
       expect.objectContaining({
         phone: '14155550199',
         name: '14155550199',
+        manual_name: null,
       }),
     ]);
   });
