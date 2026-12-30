@@ -107,7 +107,8 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
               Owner — every action is audited.
             </span>
             <button
-              className="font-medium underline"
+              type="button"
+              className="cursor-pointer rounded-md px-2 py-0.5 font-medium underline underline-offset-2 transition-all duration-150 hover:bg-amber-500/20 hover:decoration-transparent active:translate-y-px active:bg-amber-500/30 focus-visible:ring-2 focus-visible:ring-amber-500/60 focus-visible:outline-none"
               onClick={async () => {
                 await fetch('/api/platform/workspace', { method: 'DELETE' });
                 window.location.assign('/platform');
