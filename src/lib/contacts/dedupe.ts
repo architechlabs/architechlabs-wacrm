@@ -53,23 +53,34 @@ export function isPhonePlaceholderName(
  * or null. Pre-filters in SQL by the last-8-digit suffix (so we don't
  * pull every contact), then applies the strict `phonesMatch` in JS on
  * the small candidate set — the exact approach the webhook has used.
+ *
+ * When `whatsappConfigId` is provided the search is scoped to that
+ * WhatsApp line: contacts are one-per-line (migration 047), so an
+ * inbound on line L must never match a contact that belongs to line M —
+ * doing so used to create a conversation for the foreign contact on
+ * the wrong line (duplicate threads for the same person). Omit the
+ * config id to keep the account-wide search (call-identity paths).
  */
 export async function findExistingContact(
   db: SupabaseClient,
   accountId: string,
   phone: string,
-  _whatsappConfigId?: string | null,
+  whatsappConfigId?: string | null,
 ): Promise<ExistingContact | null> {
   const normalized = normalizePhone(phone);
   if (!normalized) return null;
 
   const suffix = normalized.length >= 8 ? normalized.slice(-8) : normalized;
 
-  const { data, error } = await db
+  let query = db
     .from("contacts")
     .select("*")
     .eq("account_id", accountId)
     .like("phone_normalized", `%${suffix}`);
+  if (whatsappConfigId) {
+    query = query.eq("whatsapp_config_id", whatsappConfigId);
+  }
+  const { data, error } = await query.order("created_at", { ascending: true });
 
   if (error || !data) return null;
 

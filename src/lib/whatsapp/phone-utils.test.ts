@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  countryCodeFromDisplayNumber,
   isRecipientNotAllowedError,
   isValidE164,
+  normalizeLocalPhoneInput,
   normalizePhone,
   phoneVariants,
   phonesMatch,
@@ -60,6 +62,44 @@ describe("phonesMatch", () => {
   it("ignores formatting noise on both sides", () => {
     expect(phonesMatch("+370 6 394 9836", "37063949836")).toBe(true);
     expect(phonesMatch("(415) 555-1212", "+1 415-555-1212")).toBe(true);
+  });
+});
+
+describe("countryCodeFromDisplayNumber", () => {
+  it("parses the leading +CC token from Meta display numbers", () => {
+    expect(countryCodeFromDisplayNumber("+91 74282 22333")).toBe("91");
+    expect(countryCodeFromDisplayNumber("+1 555-941-2684")).toBe("1");
+    expect(countryCodeFromDisplayNumber("+852 5722 8299")).toBe("852");
+  });
+
+  it("returns an empty string when no +CC prefix is present", () => {
+    expect(countryCodeFromDisplayNumber("")).toBe("");
+    expect(countryCodeFromDisplayNumber(null)).toBe("");
+    expect(countryCodeFromDisplayNumber("917428222333")).toBe("");
+  });
+});
+
+describe("normalizeLocalPhoneInput", () => {
+  it("prefixes the line's country code to a bare 10-digit local number", () => {
+    expect(normalizeLocalPhoneInput("9999966633", "91")).toBe("919999966633");
+    expect(normalizeLocalPhoneInput("99999 66633", "91")).toBe("919999966633");
+  });
+
+  it("leaves explicitly international input untouched", () => {
+    expect(normalizeLocalPhoneInput("+91 99999 66633", "91")).toBe("919999966633");
+    expect(normalizeLocalPhoneInput("+1 415 555 1212", "91")).toBe("14155551212");
+    // Already prefixed with the country code, typed without "+".
+    expect(normalizeLocalPhoneInput("919999966633", "91")).toBe("919999966633");
+  });
+
+  it("leaves numbers untouched when no country code is known", () => {
+    expect(normalizeLocalPhoneInput("9999966633", null)).toBe("9999966633");
+    expect(normalizeLocalPhoneInput("9999966633", "")).toBe("9999966633");
+  });
+
+  it("returns an empty string for blank input", () => {
+    expect(normalizeLocalPhoneInput("", "91")).toBe("");
+    expect(normalizeLocalPhoneInput("abc", "91")).toBe("");
   });
 });
 

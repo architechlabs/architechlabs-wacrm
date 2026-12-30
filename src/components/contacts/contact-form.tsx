@@ -14,6 +14,10 @@ import {
   type ExistingContact,
 } from '@/lib/contacts/dedupe';
 import {
+  countryCodeFromDisplayNumber,
+  normalizeLocalPhoneInput,
+} from '@/lib/whatsapp/phone-utils';
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -50,7 +54,10 @@ export function ContactForm({
   const t = useTranslations('Contacts.form');
   const supabase = createClient();
   const { accountId } = useAuth();
-  const { selectedId: whatsappConfigId } = useWhatsAppNumber();
+  const { selectedId: whatsappConfigId, selected: selectedLine } = useWhatsAppNumber();
+  const defaultCountryCode = countryCodeFromDisplayNumber(
+    selectedLine?.display_phone_number
+  );
   const isEdit = !!contact;
 
   const [name, setName] = useState('');
@@ -88,7 +95,7 @@ export function ContactForm({
   // Runs on blur so we don't query on every keystroke.
   async function checkDuplicate() {
     if (isEdit || !accountId) return;
-    const value = phone.trim();
+    const value = normalizeLocalPhoneInput(phone.trim(), defaultCountryCode);
     if (!value) {
       setDupMatch(null);
       return;
@@ -141,6 +148,11 @@ export function ContactForm({
 
     setSaving(true);
 
+    // Bare local numbers get the selected line's country code prefixed
+    // so they match the Meta wa_id form ("9999966633" → "919999966633").
+    const normalizedPhone =
+      normalizeLocalPhoneInput(phone.trim(), defaultCountryCode) || phone.trim();
+
     try {
       const {
         data: { session },
@@ -156,7 +168,7 @@ export function ContactForm({
           .from('contacts')
           .update({
             name: name.trim() || null,
-            phone: phone.trim(),
+            phone: normalizedPhone,
             email: email.trim() || null,
             company: company.trim() || null,
             updated_at: new Date().toISOString(),
@@ -170,7 +182,7 @@ export function ContactForm({
             user_id: user.id,
             account_id: accountId,
             name: name.trim() || null,
-            phone: phone.trim(),
+            phone: normalizedPhone,
             email: email.trim() || null,
             company: company.trim() || null,
             whatsapp_config_id: whatsappConfigId,
@@ -210,7 +222,7 @@ export function ContactForm({
           const existing = await findExistingContact(
             supabase,
             accountId,
-            phone.trim(),
+            normalizedPhone,
             whatsappConfigId,
           );
           if (existing) setDupMatch({ contact: existing, exact: true });

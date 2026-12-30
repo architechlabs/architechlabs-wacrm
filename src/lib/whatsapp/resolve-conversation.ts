@@ -27,7 +27,12 @@ import {
 } from '@/lib/contacts/dedupe';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/resolve-config';
-import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
+import {
+  countryCodeFromDisplayNumber,
+  isValidE164,
+  normalizeLocalPhoneInput,
+  sanitizePhoneForMeta,
+} from '@/lib/whatsapp/phone-utils';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
 import { resolveAuditUserId, ContactError } from '@/lib/api/v1/contacts';
 
@@ -55,8 +60,8 @@ export async function resolveConversationByPhone(
   preferredContactId?: string | null,
   whatsappConfigId?: string | null,
 ): Promise<ResolvedConversation> {
-  const sanitized = sanitizePhoneForMeta(phone);
-  if (!isValidE164(sanitized)) {
+  const sanitizedInput = sanitizePhoneForMeta(phone);
+  if (!isValidE164(sanitizedInput)) {
     throw new SendMessageError(
       'bad_request',
       "'to' must be a valid phone number in E.164 format (e.g. +14155550123)",
@@ -71,6 +76,21 @@ export async function resolveConversationByPhone(
     throw new SendMessageError(
       'whatsapp_not_configured',
       'WhatsApp not configured. Please set up your WhatsApp integration first.',
+      400
+    );
+  }
+
+  // Auto-prefix bare local numbers with the line's country code
+  // ("9999966633" → "919999966633") so a manual send doesn't create a
+  // second contact next to the Meta wa_id form of the same number.
+  const sanitized = normalizeLocalPhoneInput(
+    phone,
+    countryCodeFromDisplayNumber(config.display_phone_number)
+  );
+  if (!isValidE164(sanitized)) {
+    throw new SendMessageError(
+      'bad_request',
+      "'to' must be a valid phone number in E.164 format (e.g. +14155550123)",
       400
     );
   }

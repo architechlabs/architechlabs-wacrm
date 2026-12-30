@@ -41,6 +41,44 @@ export function isValidE164(phone: string): boolean {
 }
 
 /**
+ * Extract the country-code digits from a Meta display phone number
+ * (e.g. "+91 74282 22333" → "91", "+1 555-941-2684" → "1").
+ * Returns '' when the string doesn't start with "+CC ".
+ */
+export function countryCodeFromDisplayNumber(
+  displayPhoneNumber: string | null | undefined,
+): string {
+  if (!displayPhoneNumber) return ''
+  const match = displayPhoneNumber.trim().match(/^\+\s*(\d{1,3})(?:\s|$)/)
+  return match ? match[1] : ''
+}
+
+/**
+ * Normalize a phone number typed by a human: strip to digits and, when
+ * the input is a bare local number (10 digits, no leading "+"), prefix
+ * the line's country code so it becomes full international digits
+ * (e.g. "9999966633" on a +91 line → "919999966633").
+ *
+ * Explicitly international input ("+" prefix, or already starting with
+ * the country code) is left untouched — this is what keeps contacts
+ * from splitting into "9999966633" vs "919999966633" duplicates.
+ */
+export function normalizeLocalPhoneInput(
+  phone: string,
+  defaultCountryCode?: string | null,
+): string {
+  const raw = (phone ?? '').trim()
+  const sanitized = sanitizePhoneForMeta(raw)
+  if (!sanitized) return ''
+  const cc = sanitizePhoneForMeta(defaultCountryCode ?? '')
+  if (!cc || raw.startsWith('+')) return sanitized
+  if (sanitized.length === 10 && !sanitized.startsWith(cc)) {
+    return cc + sanitized
+  }
+  return sanitized
+}
+
+/**
  * Generate plausible phone number variants for retry when Meta's
  * sandbox rejects a number with error #131030 ("not in allowed list").
  *

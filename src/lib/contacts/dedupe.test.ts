@@ -105,12 +105,19 @@ describe("isPhonePlaceholderName", () => {
 
 describe("findExistingContact", () => {
   // Minimal SupabaseClient stub: resolves the .from().select().eq().like()
-  // chain to a fixed candidate set.
-  function stubDb(rows: Array<{ id: string; phone: string }>): SupabaseClient {
+  // chain to a fixed candidate set, recording the .eq() filters applied.
+  function stubDb(
+    rows: Array<{ id: string; phone: string }>,
+    filters: Array<[string, unknown]> = [],
+  ): SupabaseClient {
     const builder = {
       select: () => builder,
-      eq: () => builder,
-      like: () => Promise.resolve({ data: rows, error: null }),
+      eq: (column: string, value: unknown) => {
+        filters.push([column, value]);
+        return builder;
+      },
+      like: () => builder,
+      order: () => Promise.resolve({ data: rows, error: null }),
     };
     return { from: () => builder } as unknown as SupabaseClient;
   }
@@ -119,6 +126,23 @@ describe("findExistingContact", () => {
     const db = stubDb([{ id: "c1", phone: "37063949836" }]);
     const hit = await findExistingContact(db, "acct", "+370 063 949 836");
     expect(hit?.id).toBe("c1");
+  });
+
+  it("scopes the lookup to the whatsapp line when a config id is given", async () => {
+    const filters: Array<[string, unknown]> = [];
+    const db = stubDb([{ id: "c1", phone: "919999966633" }], filters);
+    const hit = await findExistingContact(db, "acct", "919999966633", "line-1");
+    expect(hit?.id).toBe("c1");
+    expect(filters).toContainEqual(["account_id", "acct"]);
+    expect(filters).toContainEqual(["whatsapp_config_id", "line-1"]);
+  });
+
+  it("stays account-wide when no config id is given", async () => {
+    const filters: Array<[string, unknown]> = [];
+    const db = stubDb([{ id: "c1", phone: "919999966633" }], filters);
+    await findExistingContact(db, "acct", "919999966633");
+    expect(filters).toContainEqual(["account_id", "acct"]);
+    expect(filters.some(([column]) => column === "whatsapp_config_id")).toBe(false);
   });
 
   it("returns null when no candidate matches", async () => {

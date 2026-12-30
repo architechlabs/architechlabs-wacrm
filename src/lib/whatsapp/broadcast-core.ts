@@ -23,6 +23,8 @@ import { decrypt } from '@/lib/whatsapp/encryption';
 import { shouldPauseBroadcast } from '@/lib/whatsapp/delivery-errors';
 import { resolveWhatsAppConfig, WhatsAppConfigLookupError } from '@/lib/whatsapp/resolve-config';
 import {
+  countryCodeFromDisplayNumber,
+  normalizeLocalPhoneInput,
   sanitizePhoneForMeta,
   isValidE164,
 } from '@/lib/whatsapp/phone-utils';
@@ -181,7 +183,13 @@ export async function createBroadcast(
   const recipientErrors: { index: number; phone: string; reason: string }[] = [];
   const seenPhone = new Set<string>();
   for (const [index, r] of recipients.entries()) {
-    const sanitized = sanitizePhoneForMeta(typeof r.to === 'string' ? r.to : '');
+    // Bare local numbers are prefixed with the broadcast line's country
+    // code ("9999966633" → "919999966633") so they land on the same
+    // contact as the Meta wa_id form instead of a format-variant twin.
+    const sanitized = normalizeLocalPhoneInput(
+      typeof r.to === 'string' ? r.to : '',
+      countryCodeFromDisplayNumber(config.display_phone_number)
+    );
     if (!isValidE164(sanitized)) {
       recipientErrors.push({ index, phone: typeof r.to === 'string' ? r.to : '', reason: 'Invalid phone number; include the country code.' });
       continue;

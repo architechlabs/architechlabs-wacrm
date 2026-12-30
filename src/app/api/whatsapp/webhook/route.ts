@@ -1678,6 +1678,19 @@ async function findOrCreateContact(
         .update({ name, updated_at: new Date().toISOString() })
         .eq('id', existingContact.id)
     }
+    // Heal legacy local-format phones: a fuzzy match (stored
+    // "9999966633") on an inbound Meta wa_id ("919999966633") rewrites
+    // the contact to the canonical international digits so future
+    // lookups exact-match and the UI shows the same number Meta sends.
+    if (normalizePhone(existingContact.phone) !== normalizePhone(phone)) {
+      const { error: healError } = await supabaseAdmin()
+        .from('contacts')
+        .update({ phone, updated_at: new Date().toISOString() })
+        .eq('id', existingContact.id)
+      if (!healError) {
+        existingContact.phone = phone
+      }
+    }
     return { contact: existingContact, wasCreated: false }
   }
 

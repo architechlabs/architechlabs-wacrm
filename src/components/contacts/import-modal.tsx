@@ -3,6 +3,11 @@
 import { useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
+import { useWhatsAppNumber } from '@/hooks/use-whatsapp-number';
+import {
+  countryCodeFromDisplayNumber,
+  normalizeLocalPhoneInput,
+} from '@/lib/whatsapp/phone-utils';
 import {
   dedupeByPhone,
   isUniqueViolation,
@@ -129,6 +134,10 @@ export function ImportModal({
   const t = useTranslations('Contacts.importModal');
   const supabase = createClient();
   const { accountId, canEditSettings } = useAuth();
+  const { selectedId: whatsappConfigId, selected: selectedLine } = useWhatsAppNumber();
+  const defaultCountryCode = countryCodeFromDisplayNumber(
+    selectedLine?.display_phone_number
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
@@ -184,7 +193,15 @@ export function ImportModal({
       return;
     }
 
-    setParsedRows(rows);
+    // Bare local numbers get the selected line's country code prefixed
+    // ("9999966633" → "919999966633") so an imported contact matches the
+    // Meta wa_id form instead of splitting into a duplicate row.
+    setParsedRows(
+      rows.map((row) => ({
+        ...row,
+        phone: normalizeLocalPhoneInput(row.phone, defaultCountryCode) || row.phone,
+      }))
+    );
     setHasTagsColumn(csvHasTags);
     setHasCompanyColumn(csvHasCompany);
 
@@ -226,12 +243,19 @@ export function ImportModal({
       const { unique, duplicates: inFileDupes } = dedupeByPhone(parsedRows);
       skipped += inFileDupes;
 
-      // 2) Skip numbers already in this account. One read of the
+      // 2) Skip numbers already on this line. One read of the
       //    generated `phone_normalized` column (migration 022) → Set.
-      const { data: existingRows } = await supabase
+      //    Scoped to the selected line: contacts are per line (047), so
+      //    a number that exists on another line is a legitimately new
+      //    contact here.
+      let existingQuery = supabase
         .from('contacts')
         .select('phone_normalized')
         .eq('account_id', accountId);
+      if (whatsappConfigId) {
+        existingQuery = existingQuery.eq('whatsapp_config_id', whatsappConfigId);
+      }
+      const { data: existingRows } = await existingQuery;
       const existing = new Set(
         (existingRows ?? [])
           .map(
@@ -278,6 +302,7 @@ export function ImportModal({
           name: row.name || null,
           email: row.email || null,
           company: row.company || null,
+          whatsapp_config_id: whatsappConfigId,
         }));
 
         const { data, error } = await supabase

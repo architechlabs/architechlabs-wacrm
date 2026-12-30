@@ -29,7 +29,13 @@ import {
   isPhonePlaceholderName,
   matchContactByPhone,
 } from '@/lib/contacts/dedupe';
-import { isValidE164, sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
+import {
+  countryCodeFromDisplayNumber,
+  formatDisplayPhone,
+  isValidE164,
+  normalizeLocalPhoneInput,
+  sanitizePhoneForMeta,
+} from '@/lib/whatsapp/phone-utils';
 import {
   RECIPIENT_RETRY_ACKNOWLEDGEMENT_CODE,
   RecipientRetryAcknowledgementRequiredError,
@@ -69,6 +75,17 @@ export function NewConversationDialog({
       null,
     [numbers, whatsappConfigId],
   );
+  // Country code of the selected line — bare local numbers typed below
+  // are prefixed with it (e.g. "9999966633" → "919999966633") so they
+  // don't create a separate contact from the Meta wa_id form.
+  const activeLineCountryCode = useMemo(
+    () =>
+      countryCodeFromDisplayNumber(
+        numbers.find((n) => n.id === whatsappConfigId)?.display_phone_number ??
+          numbers.find((n) => n.is_default)?.display_phone_number
+      ),
+    [numbers, whatsappConfigId],
+  );
   const [mode, setMode] = useState<TargetMode>('existing');
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactsLoading, setContactsLoading] = useState(true);
@@ -96,10 +113,17 @@ export function NewConversationDialog({
 
     void (async () => {
       const supabase = createClient();
-      const { data, error } = await supabase
+      // Scope the picker to the selected line: contacts are per line
+      // (migration 047), and picking another line's contact here would
+      // create a conversation for that foreign contact on this line.
+      let contactsQuery = supabase
         .from('contacts')
         .select('id, user_id, account_id, phone, name, created_at, updated_at')
         .order('name', { ascending: true });
+      if (whatsappConfigId) {
+        contactsQuery = contactsQuery.eq('whatsapp_config_id', whatsappConfigId);
+      }
+      const { data, error } = await contactsQuery;
       if (cancelled) return;
       if (error) {
         setContacts([]);
@@ -113,7 +137,7 @@ export function NewConversationDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, t]);
+  }, [open, t, whatsappConfigId]);
 
   const filteredContacts = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -125,7 +149,7 @@ export function NewConversationDialog({
     );
   }, [contacts, search]);
 
-  const normalizedPhone = sanitizePhoneForMeta(phone);
+  const normalizedPhone = normalizeLocalPhoneInput(phone, activeLineCountryCode);
   const syncedContact = useMemo(() => {
     if (mode !== 'new' || !isValidE164(normalizedPhone)) return null;
     const contact = matchContactByPhone(contacts, normalizedPhone);
@@ -474,6 +498,13 @@ export function NewConversationDialog({
                 <p className="text-muted-foreground text-xs">
                   {t('phoneHint')}
                 </p>
+                {normalizedPhone &&
+                  normalizedPhone !== sanitizePhoneForMeta(phone) &&
+                  isValidE164(normalizedPhone) && (
+                    <p className="text-primary text-xs">
+                      {formatDisplayPhone(normalizedPhone)}
+                    </p>
+                  )}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="new-contact-name">{t('customerName')}</Label>
