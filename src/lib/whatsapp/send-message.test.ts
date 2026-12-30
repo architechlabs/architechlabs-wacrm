@@ -202,8 +202,28 @@ vi.mock('@/lib/flows/admin-client', () => ({
         select: () => builder,
         eq: () => builder,
         in: () => builder,
-        maybeSingle: async () => ({ data: { id: 'admin-row' }, error: null }),
-        single: async () => ({ data: { id: 'admin-row' }, error: null }),
+        maybeSingle: async () =>
+          table === 'whatsapp_config'
+            ? {
+                data: {
+                  id: 'cfg-admin',
+                  phone_number_id: 'pn-admin',
+                  access_token: 'token',
+                },
+                error: null,
+              }
+            : { data: { id: 'admin-row' }, error: null },
+        single: async () =>
+          table === 'whatsapp_config'
+            ? {
+                data: {
+                  id: 'cfg-admin',
+                  phone_number_id: 'pn-admin',
+                  access_token: 'token',
+                },
+                error: null,
+              }
+            : { data: { id: 'admin-row' }, error: null },
         then: (resolve: (r: { data: null; error: null }) => unknown) =>
           resolve({ data: null, error: null }),
       };
@@ -234,11 +254,18 @@ function sendPathDb(
     /** Simulate RLS blocking the caller's own message update (non-manager
      *  under sticky-route policies) — the row writes back zero rows. */
     blockMessageUpdate?: boolean;
+    /** Conversation's line id (set when the caller is a chat-scoped assignee). */
+    conversationLineId?: string;
+    /** Simulate whatsapp_config hidden from the user client by RLS. */
+    hideConfigFromUser?: boolean;
   } = {}
 ): SupabaseClient {
   const conversation = {
     id: 'cv-1',
     contact: { id: 'ct-1', phone: '+15551234567' },
+    ...(options.conversationLineId
+      ? { whatsapp_config_id: options.conversationLineId }
+      : {}),
   };
   const config = {
     id: 'cfg-1',
@@ -272,7 +299,12 @@ function sendPathDb(
         maybeSingle: async () => {
           if (table === 'whatsapp_config') {
             return {
-              data: options.configError || options.missingConfig ? null : config,
+              data:
+                options.configError ||
+                options.missingConfig ||
+                options.hideConfigFromUser
+                  ? null
+                  : config,
               error: options.configError ?? null,
             };
           }
@@ -338,6 +370,27 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
       sendPathDb([], {}, { missingConfig: true }),
       'acct-1', { conversationId: 'cv-1', messageType: 'text', contentText: 'test' },
     )).rejects.toMatchObject({ status: 400, code: 'whatsapp_not_configured' });
+  });
+  it('resolves the line config server-side for a chat-scoped assignee without a line grant', async () => {
+    const captured: CapturedWrites = {};
+    const result = await sendMessageToConversation(
+      sendPathDb([], captured, {
+        conversationLineId: 'cfg-1',
+        hideConfigFromUser: true,
+      }),
+      'acct-1',
+      {
+        conversationId: 'cv-1',
+        messageType: 'text',
+        contentText: 'hello from an assigned chat',
+      }
+    );
+    expect(result.whatsappMessageId).toBe('wamid.text');
+    expect(captured.message).toMatchObject({
+      conversation_id: 'cv-1',
+      content_text: 'hello from an assigned chat',
+      status: 'sent',
+    });
   });
   it('stores the substituted body when the caller sends no text', async () => {
     const captured: CapturedWrites = {};

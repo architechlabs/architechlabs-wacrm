@@ -411,6 +411,16 @@ export async function sendMessageToConversation(
       conversationId,
       contactId: contact?.id,
     })
+    // Chat-scoped assignee (migration 110): the conversation was already
+    // loaded through RLS above (line access or assignment), but the line's
+    // whatsapp_config row is not visible without a line grant — resolve
+    // that line's config with the service-role client.
+    if (!config && conversation.whatsapp_config_id) {
+      config = await resolveWhatsAppConfig(supabaseAdmin(), {
+        accountId,
+        configId: conversation.whatsapp_config_id,
+      })
+    }
   } catch (err) {
     if (err instanceof WhatsAppConfigLookupError) {
       throw new SendMessageError(

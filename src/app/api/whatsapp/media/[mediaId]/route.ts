@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/resolve-config'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 
 export async function GET(
   request: Request,
@@ -56,10 +57,29 @@ export async function GET(
       .limit(1)
       .maybeSingle()
 
-    const config = await resolveWhatsAppConfig(supabase, {
+    let config = await resolveWhatsAppConfig(supabase, {
       accountId,
       conversationId: mediaMessage?.conversation_id ?? null,
     }).catch(() => null)
+
+    // Chat-scoped assignee (migration 110): the message was visible through
+    // RLS, but the line's whatsapp_config row is hidden without a line
+    // grant — resolve that conversation's line server-side.
+    if (!config && mediaMessage?.conversation_id) {
+      const { data: conv } = await supabase
+        .from('conversations')
+        .select('whatsapp_config_id')
+        .eq('id', mediaMessage.conversation_id)
+        .maybeSingle()
+      const lineId = (conv as { whatsapp_config_id?: string | null } | null)
+        ?.whatsapp_config_id
+      if (lineId) {
+        config = await resolveWhatsAppConfig(supabaseAdmin(), {
+          accountId,
+          configId: lineId,
+        }).catch(() => null)
+      }
+    }
 
     if (!config) {
       return NextResponse.json(

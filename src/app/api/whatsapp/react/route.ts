@@ -4,6 +4,7 @@ import { requireConversation } from '@/lib/auth/permissions';
 import { sendReactionMessage } from '@/lib/whatsapp/meta-api';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/resolve-config';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import {
   checkRateLimit,
@@ -71,7 +72,7 @@ export async function POST(request: Request) {
 
     const { data: conversation, error: convError } = await supabase
       .from('conversations')
-      .select('id, account_id, contact:contacts(phone)')
+      .select('id, account_id, whatsapp_config_id, contact:contacts(phone)')
       .eq('id', targetMessage.conversation_id)
       .eq('account_id', accountId)
       .maybeSingle();
@@ -95,10 +96,19 @@ export async function POST(request: Request) {
     }
 
     // WhatsApp config + access token. Account-scoped post-multi-user.
-    const config = await resolveWhatsAppConfig(supabase, {
+    let config = await resolveWhatsAppConfig(supabase, {
       accountId,
       conversationId: conversation.id,
     }).catch(() => null);
+    // Chat-scoped assignee (migration 110): conversation access was
+    // verified above (requireConversation), but the line's config row is
+    // hidden by RLS without a line grant — resolve it server-side.
+    if (!config && conversation.whatsapp_config_id) {
+      config = await resolveWhatsAppConfig(supabaseAdmin(), {
+        accountId,
+        configId: conversation.whatsapp_config_id,
+      }).catch(() => null);
+    }
 
     if (!config) {
       return NextResponse.json(
