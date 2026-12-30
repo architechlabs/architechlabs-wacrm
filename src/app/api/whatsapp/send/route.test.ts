@@ -136,7 +136,7 @@ function makeSupabaseMock() {
     from: vi.fn((table: string) => builder(table)),
     rpc: vi.fn(async (name: string) => ({
       data:
-        name === 'can_access_line'
+        name === 'can_access_line' || name === 'can_access_conversation'
           ? true
           : {
               isPlatformOwner: false,

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useCallback, useEffect, useRef } from "react";
+import { Suspense, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { createClient } from "@/lib/supabase/client";
@@ -53,7 +53,11 @@ function InboxPageInner() {
   const t = useTranslations("Inbox.page");
   const canSendMessages = useCan("send-messages");
   const { user, accountId, profileLoading } = useAuth();
-  const { selectedId: whatsappConfigId, ready: lineReady } = useWhatsAppNumber();
+  const { selectedId: whatsappConfigId, ready: lineReady, numbers } = useWhatsAppNumber();
+  const accessibleLineIds = useMemo(
+    () => new Set(numbers.map((n) => n.id)),
+    [numbers],
+  );
   const userId = user?.id;
   const [connectionCheckFailed, setConnectionCheckFailed] = useState(false);
   const [connectionRetry, setConnectionRetry] = useState(0);
@@ -178,7 +182,8 @@ function InboxPageInner() {
       if (
         whatsappConfigId &&
         fetched.whatsapp_config_id &&
-        fetched.whatsapp_config_id !== whatsappConfigId
+        fetched.whatsapp_config_id !== whatsappConfigId &&
+        fetched.assigned_agent_id !== userId
       ) {
         return;
       }
@@ -201,13 +206,19 @@ function InboxPageInner() {
     } finally {
       hydratingConvIdsRef.current.delete(convId);
     }
-  }, [whatsappConfigId]);
+  }, [whatsappConfigId, userId]);
 
   // Check WhatsApp connection status on mount
   useEffect(() => {
     if (profileLoading) return;
     if (!userId || !accountId) {
       setWhatsappConnected(false);
+      return;
+    }
+    // A member with no accessible line (chat-scoped inbox only) has
+    // nothing to probe — don't show the "WhatsApp not connected" banner.
+    if (lineReady && numbers.length === 0) {
+      setWhatsappConnected(null);
       return;
     }
 
@@ -244,7 +255,7 @@ function InboxPageInner() {
       cancelled = true;
       controller.abort();
     };
-  }, [accountId, profileLoading, userId, connectionRetry, whatsappConfigId]);
+  }, [accountId, profileLoading, userId, connectionRetry, whatsappConfigId, lineReady, numbers.length]);
 
   // Handle realtime message events
   const handleMessageEvent = useCallback(
@@ -322,7 +333,8 @@ function InboxPageInner() {
         if (
           whatsappConfigId &&
           conv.whatsapp_config_id &&
-          conv.whatsapp_config_id !== whatsappConfigId
+          conv.whatsapp_config_id !== whatsappConfigId &&
+          conv.assigned_agent_id !== userId
         ) {
           return;
         }
@@ -367,6 +379,16 @@ function InboxPageInner() {
           hydrateConversation(conv.id);
         }
 
+        // Chat-scoped access ends when the conversation is reassigned
+        // away and the user has no line grant for it — drop the row.
+        if (
+          userId &&
+          conv.assigned_agent_id !== userId &&
+          (!conv.whatsapp_config_id || !accessibleLineIds.has(conv.whatsapp_config_id))
+        ) {
+          setConversations((prev) => prev.filter((c) => c.id !== conv.id));
+        }
+
         // Update active conversation if it changed
         if (activeConversation && conv.id === activeConversation.id) {
           setActiveConversation((prev) =>
@@ -375,7 +397,7 @@ function InboxPageInner() {
         }
       }
     },
-    [activeConversation, hydrateConversation, whatsappConfigId]
+    [activeConversation, hydrateConversation, whatsappConfigId, userId, accessibleLineIds]
   );
 
   // Subscribe to realtime. The `isConnected` flag below feeds the
@@ -700,10 +722,14 @@ function InboxPageInner() {
             whatsappConfigId={whatsappConfigId}
             lineReady={lineReady}
             onNewMessage={
-              canSendMessages ? () => setNewConversationOpen(true) : undefined
+              canSendMessages && numbers.length > 0
+                ? () => setNewConversationOpen(true)
+                : undefined
             }
             onNewGroup={
-              canSendMessages ? () => setCreateGroupOpen(true) : undefined
+              canSendMessages && numbers.length > 0
+                ? () => setCreateGroupOpen(true)
+                : undefined
             }
           />
         </div>

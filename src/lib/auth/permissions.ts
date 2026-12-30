@@ -36,15 +36,14 @@ export async function requireConversation(
   ctx: AccountContext,
   conversationId: string
 ): Promise<void> {
-  const { data, error } = await ctx.supabase
-    .from('conversations')
-    .select('whatsapp_config_id')
-    .eq('id', conversationId)
-    .eq('account_id', ctx.accountId)
-    .maybeSingle();
-  if (error || !data)
+  // Line access OR the conversation's assigned agent (chat-scoped access,
+  // migration 110). Kept as one RPC so the rule lives in the database.
+  const { data, error } = await ctx.supabase.rpc('can_access_conversation', {
+    p_account_id: ctx.accountId,
+    p_conversation_id: conversationId,
+  });
+  if (error || data !== true)
     throw new ForbiddenError('Conversation is not accessible');
-  await requireLine(ctx, data.whatsapp_config_id ?? null);
 }
 
 export async function requirePlatformOwner() {

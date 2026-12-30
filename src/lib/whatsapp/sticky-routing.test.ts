@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   bindStickyRoute,
+  isEligibleConversationUser,
   isEligibleLineUser,
   resolveAndApplyInboundStickyRoute,
 } from './sticky-routing';
@@ -9,6 +10,8 @@ import {
 interface MockState {
   members: Record<string, { role: string }>;
   grants: Set<string>;
+  /** conversation id -> assigned_agent_id (for chat-scoped eligibility). */
+  assignments: Record<string, string>;
   messages: Record<
     string,
     {
@@ -33,11 +36,22 @@ function createMockAdmin(partial: Partial<MockState> = {}): {
   const state: MockState = {
     members: partial.members ?? {},
     grants: partial.grants ?? new Set(),
+    assignments: partial.assignments ?? {},
     messages: partial.messages ?? {},
     broadcasts: partial.broadcasts ?? {},
     stickyRoute: partial.stickyRoute ?? null,
     rpcCalls: [],
     conversationUpdates: [],
+  };
+
+  const hasLineAccess = (uid: string, line: string) => {
+    const member = state.members[uid];
+    return (
+      !!member &&
+      (member.role === 'owner' ||
+        member.role === 'admin' ||
+        state.grants.has(`${uid}:${line}`))
+    );
   };
 
   const admin = {
@@ -48,13 +62,18 @@ function createMockAdmin(partial: Partial<MockState> = {}): {
         // or holds an explicit line grant.
         const uid = String(args.p_user_id ?? '');
         const line = String(args.p_line_id ?? '');
-        const member = state.members[uid];
-        const eligible =
-          !!member &&
-          (member.role === 'owner' ||
-            member.role === 'admin' ||
-            state.grants.has(`${uid}:${line}`));
-        return { data: eligible, error: null };
+        return { data: hasLineAccess(uid, line), error: null };
+      }
+      if (fn === 'can_user_access_conversation') {
+        // Mirror migration 110: line access OR the conversation's
+        // assigned agent (chat-scoped access for members without a grant).
+        const uid = String(args.p_user_id ?? '');
+        const conversation = String(args.p_conversation_id ?? '');
+        const assigned = state.assignments[conversation] === uid;
+        return {
+          data: hasLineAccess(uid, 'line-1') || assigned,
+          error: null,
+        };
       }
       return { data: null, error: null };
     }),
@@ -139,6 +158,47 @@ describe('sticky-routing', () => {
     expect(await isEligibleLineUser(admin, 'acc-1', 'line-1', 'user-a')).toBe(true);
     expect(await isEligibleLineUser(admin, 'acc-1', 'line-1', 'user-b')).toBe(false);
     expect(await isEligibleLineUser(admin, 'acc-1', 'line-1', 'user-removed')).toBe(false);
+  });
+
+  it('treats a chat-scoped assignee without a line grant as eligible for that conversation', async () => {
+    const { admin } = createMockAdmin({
+      members: {
+        'user-a': { role: 'member' },
+        'user-b': { role: 'member' },
+      },
+      grants: new Set(['user-b:line-1']),
+      assignments: { 'conv-1': 'user-a' },
+    });
+
+    // user-a: no line grant, but assigned to conv-1.
+    expect(
+      await isEligibleConversationUser(admin, 'acc-1', 'conv-1', 'user-a')
+    ).toBe(true);
+    // user-b: line grant only, not assigned.
+    expect(
+      await isEligibleConversationUser(admin, 'acc-1', 'conv-1', 'user-b')
+    ).toBe(true);
+    // user-c: neither line access nor assignment.
+    expect(
+      await isEligibleConversationUser(admin, 'acc-1', 'conv-1', 'user-c')
+    ).toBe(false);
+  });
+
+  it('keeps routing to a chat-scoped assignee after the inbound reply', async () => {
+    const { admin, state } = createMockAdmin({
+      members: { 'user-a': { role: 'member' } },
+      grants: new Set(), // no line grant — chat-scoped only
+      assignments: { 'conv-1': 'user-a' },
+      stickyRoute: { user_id: 'user-a', expires_at: null },
+    });
+
+    const res = await resolveAndApplyInboundStickyRoute(admin, {
+      ...baseParams,
+      currentAssignedAgentId: 'user-a',
+    });
+
+    expect(res).toEqual({ userId: 'user-a', reason: 'sticky_route' });
+    expect(state.conversationUpdates).toHaveLength(0);
   });
 
   it('routes to the sender of the quoted/replied message first (reply_context)', async () => {

@@ -126,7 +126,8 @@ export function ConversationList({
     { label: t("filterClosed"), value: "closed" },
   ], [t]);
 
-  const { accountId } = useAuth();
+  const { accountId, user } = useAuth();
+  const userId = user?.id ?? null;
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [loading, setLoading] = useState(true);
@@ -275,9 +276,40 @@ export function ConversationList({
     (async () => {
       setLoadError(false);
       if (!lineReady) return;
+
+      // Conversations assigned to the current user are visible through
+      // conversation-scoped access (migration 110) even when the user
+      // has no grant for that WhatsApp line. Load them alongside the
+      // selected line — and on their own when no line is accessible.
+      const loadAssigned = async (): Promise<Conversation[]> => {
+        if (!userId) return [];
+        const { data: assignedRows, error: assignedError } = await readWithTimeout(signal => supabase
+          .from("conversations")
+          .select(CONVERSATION_SELECT)
+          .eq("assigned_agent_id", userId)
+          .order("last_message_at", { ascending: false })
+          .order("id", { ascending: true })
+          .limit(FIRST_PAGE_SIZE)
+          .abortSignal(signal), controller.signal);
+        if (assignedError) throw new Error('Assigned conversation read failed');
+        return normalizeConversations(assignedRows ?? []);
+      };
+
       if (!whatsappConfigId) {
-        onConversationsLoadedRef.current([]);
-        setLoading(false);
+        if (!userId) {
+          onConversationsLoadedRef.current([]);
+          setLoading(false);
+          return;
+        }
+        try {
+          const assigned = await loadAssigned();
+          if (cancelled) return;
+          onConversationsLoadedRef.current(assigned);
+        } catch {
+          if (!cancelled) setLoadError(true);
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
         return;
       }
 
@@ -299,6 +331,9 @@ export function ConversationList({
       const merge = onConversationsMergeRef.current ?? onConversationsLoadedRef.current;
 
       try {
+        // Assigned chats are fetched in parallel with the line page; a
+        // failure there must not blank the line list.
+        const assignedPromise = loadAssigned().catch(() => [] as Conversation[]);
         // Tier 1: the most recent page only — a ~150KB payload instead
         // of the multi-MB full read this used to be. `id` tiebreak makes
         // the ordering total, which the chunked completion below relies
@@ -318,7 +353,9 @@ export function ConversationList({
           throw new Error('Conversation read failed');
         }
 
-        merge(normalizeConversations(data ?? []));
+        const assigned = await assignedPromise;
+        if (cancelled) return;
+        merge([...normalizeConversations(data ?? []), ...assigned]);
         if (!cancelled) setLoading(false);
 
         // A short first page means the list is already complete.
@@ -372,20 +409,23 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken, retryRead, whatsappConfigId, lineReady, accountId]);
+  }, [resyncToken, retryRead, whatsappConfigId, lineReady, accountId, userId]);
 
   // Mirror the list into the session cache for instant paint on the
-  // next visit. Guards against the line-switch transition frame where
-  // the new line id is active but the rows are still the old line's.
+  // next visit. Only the selected line's rows belong in the line-keyed
+  // cache — the list also carries assigned chats from other lines
+  // (conversation-scoped access). Guards against the line-switch
+  // transition frame where the new line id is active but the rows are
+  // still the old line's.
   useEffect(() => {
     if (!accountId || !whatsappConfigId || conversations.length === 0) return;
-    const foreign = conversations.some(
-      (c) => c.whatsapp_config_id && c.whatsapp_config_id !== whatsappConfigId,
+    const lineRows = conversations.filter(
+      (c) => !c.whatsapp_config_id || c.whatsapp_config_id === whatsappConfigId,
     );
-    if (foreign) return;
+    if (lineRows.length === 0) return;
     writeConversationCache(
       conversationCacheKey(accountId, whatsappConfigId),
-      conversations,
+      lineRows,
     );
   }, [accountId, whatsappConfigId, conversations]);
 

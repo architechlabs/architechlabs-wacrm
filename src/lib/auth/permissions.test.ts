@@ -10,14 +10,17 @@ const h = vi.hoisted(() => ({
   error: null as unknown,
   user: { id: 'member' } as { id: string } | null,
   allowedLine: true,
+  allowedConversation: true,
 }));
 const rpc = vi.fn(async (name: string) => ({
   data:
     name === 'can_access_line'
       ? h.allowedLine
-      : name === 'is_platform_owner'
-        ? false
-        : h.access,
+      : name === 'can_access_conversation'
+        ? h.allowedConversation
+        : name === 'is_platform_owner'
+          ? false
+          : h.access,
   error: h.error,
 }));
 vi.mock('@/lib/supabase/server', () => ({
@@ -28,7 +31,8 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 const { requirePermission, getCurrentAccount, requireRole } =
   await import('./account');
-const { requireLine, requirePlatformOwner } = await import('./permissions');
+const { requireLine, requireConversation, requirePlatformOwner } =
+  await import('./permissions');
 const session = (): RbacSession => ({
   isPlatformOwner: false,
   account: {
@@ -53,6 +57,7 @@ beforeEach(() => {
   h.error = null;
   h.user = { id: 'member' };
   h.allowedLine = true;
+  h.allowedConversation = true;
   rpc.mockClear();
 });
 
@@ -97,6 +102,19 @@ describe('permission guards', () => {
     expect(rpc).toHaveBeenLastCalledWith('can_access_line', {
       target_account_id: 'a',
       line_id: 'line-a',
+    });
+  });
+  it('accepts a conversation via line access or chat-scoped assignment', async () => {
+    const ctx = await getCurrentAccount();
+    h.allowedConversation = false;
+    await expect(requireConversation(ctx, 'conv-1')).rejects.toMatchObject({
+      status: 403,
+    });
+    h.allowedConversation = true;
+    await expect(requireConversation(ctx, 'conv-1')).resolves.toBeUndefined();
+    expect(rpc).toHaveBeenLastCalledWith('can_access_conversation', {
+      p_account_id: 'a',
+      p_conversation_id: 'conv-1',
     });
   });
   it('rejects ordinary members from the platform console', async () => {

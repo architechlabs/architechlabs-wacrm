@@ -71,6 +71,34 @@ export async function isEligibleLineUser(
 }
 
 /**
+ * Conversation-aware eligibility for inbound routing: an active member who
+ * holds access to the line OR is the conversation's assigned agent (a
+ * chat-scoped assignee without a line grant). Delegates to the
+ * `can_user_access_conversation` SECURITY DEFINER function (migration 110).
+ *
+ * Throws on RPC failure rather than returning false — a transient error must
+ * never strip assignments or delete sticky routes.
+ */
+export async function isEligibleConversationUser(
+  admin: SupabaseClient,
+  accountId: string,
+  conversationId: string,
+  userId: string
+): Promise<boolean> {
+  const { data, error } = await admin.rpc('can_user_access_conversation', {
+    p_account_id: accountId,
+    p_conversation_id: conversationId,
+    p_user_id: userId,
+  });
+
+  if (error) {
+    throw new Error(`can_user_access_conversation failed: ${error.message}`);
+  }
+
+  return data === true;
+}
+
+/**
  * Bind (or update) the sticky route for `(accountId, whatsappConfigId, contactId)`
  * and synchronize `conversations.assigned_agent_id`.
  *
@@ -151,8 +179,10 @@ async function resolveMessageSenderUserId(
  *  4. Most recent outbound agent message on this conversation (legacy fallback).
  *  5. Unassigned (`null`) for organic / cold inbound messages.
  *
- * Every candidate is validated against `isEligibleLineUser` so replies never
- * route to a removed member or a user whose line grant was revoked.
+ * Every candidate is validated against `isEligibleConversationUser` (line
+ * access OR assigned to this conversation) so replies never route to a
+ * removed member or a user whose line grant was revoked, while a chat-scoped
+ * assignee without a line grant keeps the thread.
  */
 export async function resolveAndApplyInboundStickyRoute(
   admin: SupabaseClient,
@@ -176,7 +206,7 @@ export async function resolveAndApplyInboundStickyRoute(
     );
     if (
       userId &&
-      (await isEligibleLineUser(admin, accountId, whatsappConfigId, userId))
+      (await isEligibleConversationUser(admin, accountId, conversationId, userId))
     ) {
       await bindStickyRoute(admin, {
         accountId,
@@ -206,7 +236,12 @@ export async function resolveAndApplyInboundStickyRoute(
       sticky.expires_at != null && Date.parse(sticky.expires_at) <= Date.now();
     if (
       !isExpired &&
-      (await isEligibleLineUser(admin, accountId, whatsappConfigId, sticky.user_id))
+      (await isEligibleConversationUser(
+        admin,
+        accountId,
+        conversationId,
+        sticky.user_id
+      ))
     ) {
       if (currentAssignedAgentId !== sticky.user_id) {
         await admin
@@ -225,10 +260,10 @@ export async function resolveAndApplyInboundStickyRoute(
   // 3. Existing conversation assignment
   if (
     currentAssignedAgentId &&
-    (await isEligibleLineUser(
+    (await isEligibleConversationUser(
       admin,
       accountId,
-      whatsappConfigId,
+      conversationId,
       currentAssignedAgentId
     ))
   ) {
@@ -266,10 +301,10 @@ export async function resolveAndApplyInboundStickyRoute(
 
     if (
       fallbackUserId &&
-      (await isEligibleLineUser(
+      (await isEligibleConversationUser(
         admin,
         accountId,
-        whatsappConfigId,
+        conversationId,
         fallbackUserId
       ))
     ) {
