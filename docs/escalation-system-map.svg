@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="800" viewBox="0 0 1440 800" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#374151"/>
+    </marker>
+    <marker id="arrowGray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#9ca3af"/>
+    </marker>
+  </defs>
+
+  <rect width="1440" height="800" fill="#ffffff"/>
+
+  <text x="720" y="34" text-anchor="middle" font-size="20" font-weight="700" fill="#111827">Escalation System — one number, every entry point, routed to departments</text>
+
+  <!-- Column headers -->
+  <text x="150" y="78" text-anchor="middle" font-size="14" font-weight="700" fill="#6b7280">1 · ENTRY POINTS</text>
+  <text x="415" y="78" text-anchor="middle" font-size="14" font-weight="700" fill="#6b7280">2 · ONE NUMBER</text>
+  <text x="725" y="78" text-anchor="middle" font-size="14" font-weight="700" fill="#6b7280">3 · CRM ROUTING</text>
+  <text x="1035" y="78" text-anchor="middle" font-size="14" font-weight="700" fill="#6b7280">4 · DEPARTMENTS</text>
+  <text x="1295" y="78" text-anchor="middle" font-size="14" font-weight="700" fill="#6b7280">5 · ESCALATION</text>
+
+  <!-- ============ Column 1: Entry points ============ -->
+  <rect x="30" y="120" width="240" height="168" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="150" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">WhatsApp click-to-chat</text>
+  <text x="150" y="170" text-anchor="middle" font-size="12.5" fill="#374151">wa.me/917428222333</text>
+  <text x="48" y="198" font-size="12.5" fill="#374151">· Website architechlabs.in</text>
+  <text x="48" y="220" font-size="12.5" fill="#374151">· Instagram @architechlabs.in</text>
+  <text x="48" y="242" font-size="12.5" fill="#374151">· LinkedIn "Architech Labs" page</text>
+  <text x="48" y="264" font-size="12.5" fill="#374151">· Google · QR · ads · email</text>
+
+  <rect x="30" y="330" width="240" height="86" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4"/>
+  <text x="150" y="356" text-anchor="middle" font-size="14" font-weight="700" fill="#4b5563">Instagram DM (native)</text>
+  <text x="150" y="378" text-anchor="middle" font-size="12" fill="#6b7280">separate IG inbox — manual</text>
+  <text x="150" y="396" text-anchor="middle" font-size="12" fill="#6b7280">assignment, no routing today</text>
+
+  <rect x="30" y="446" width="240" height="86" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4"/>
+  <text x="150" y="472" text-anchor="middle" font-size="14" font-weight="700" fill="#4b5563">Website live chat</text>
+  <text x="150" y="494" text-anchor="middle" font-size="12" fill="#6b7280">planned: inbound API endpoint</text>
+  <text x="150" y="512" text-anchor="middle" font-size="12" fill="#6b7280">or embeddable widget</text>
+
+  <!-- ============ Column 2: One number ============ -->
+  <rect x="300" y="150" width="230" height="118" rx="10" fill="#fef9c3" stroke="#eab308" stroke-width="2.4"/>
+  <text x="415" y="188" text-anchor="middle" font-size="17" font-weight="700" fill="#713f12">+91 74282 22333</text>
+  <text x="415" y="214" text-anchor="middle" font-size="12.5" fill="#854d0e">default WhatsApp line</text>
+  <text x="415" y="236" text-anchor="middle" font-size="12" fill="#854d0e">one queue · all entry points</text>
+
+  <!-- ============ Column 3: CRM routing ============ -->
+  <rect x="560" y="100" width="330" height="70" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="725" y="128" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">WhatsApp webhook</text>
+  <text x="725" y="150" text-anchor="middle" font-size="12" fill="#374151">find-or-create contact + conversation</text>
+
+  <rect x="560" y="204" width="330" height="92" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="725" y="230" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">Flow — department menu</text>
+  <text x="725" y="252" text-anchor="middle" font-size="12" fill="#374151">buttons/list: Sales · Support · Product · Engg</text>
+  <text x="725" y="272" text-anchor="middle" font-size="12" fill="#374151">→ set tag → handoff (assign agent)</text>
+
+  <rect x="560" y="320" width="330" height="92" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="725" y="346" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">Automations — keyword routing</text>
+  <text x="725" y="368" text-anchor="middle" font-size="12" fill="#374151">keyword_match → add_tag (department)</text>
+  <text x="725" y="388" text-anchor="middle" font-size="12" fill="#374151">→ assign_conversation · condition · wait</text>
+
+  <rect x="560" y="436" width="330" height="56" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="725" y="460" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1e3a8a">AI auto-reply (optional)</text>
+  <text x="725" y="480" text-anchor="middle" font-size="12" fill="#374151">drafts/answers, hands off to a human</text>
+
+  <rect x="560" y="528" width="330" height="128" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2.4"/>
+  <text x="725" y="556" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">Conversation</text>
+  <text x="725" y="578" text-anchor="middle" font-size="12" fill="#374151">department tag + assigned_agent_id</text>
+  <text x="725" y="598" text-anchor="middle" font-size="12" fill="#374151">sticky routing keeps replies with assignee</text>
+  <text x="725" y="618" text-anchor="middle" font-size="12" fill="#374151">chat-scoped access — no line grant needed</text>
+  <text x="725" y="638" text-anchor="middle" font-size="12" fill="#374151">admins see everything</text>
+
+  <!-- ============ Column 4: Departments ============ -->
+  <rect x="920" y="120" width="230" height="56" rx="10" fill="#fff7ed" stroke="#d97706" stroke-width="2"/>
+  <text x="1035" y="154" text-anchor="middle" font-size="15" font-weight="700" fill="#92400e">Sales</text>
+
+  <rect x="920" y="200" width="230" height="56" rx="10" fill="#fff7ed" stroke="#d97706" stroke-width="2"/>
+  <text x="1035" y="234" text-anchor="middle" font-size="15" font-weight="700" fill="#92400e">Support</text>
+
+  <rect x="920" y="280" width="230" height="56" rx="10" fill="#fff7ed" stroke="#d97706" stroke-width="2"/>
+  <text x="1035" y="314" text-anchor="middle" font-size="15" font-weight="700" fill="#92400e">Product</text>
+
+  <rect x="920" y="360" width="230" height="56" rx="10" fill="#fff7ed" stroke="#d97706" stroke-width="2"/>
+  <text x="1035" y="394" text-anchor="middle" font-size="15" font-weight="700" fill="#92400e">Engineering</text>
+
+  <text x="1035" y="452" text-anchor="middle" font-size="11.5" fill="#6b7280">modeled as tags + assignment today;</text>
+  <text x="1035" y="470" text-anchor="middle" font-size="11.5" fill="#6b7280">real department objects planned</text>
+
+  <!-- ============ Column 5: Escalation (planned) ============ -->
+  <rect x="1180" y="140" width="230" height="84" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4"/>
+  <text x="1295" y="168" text-anchor="middle" font-size="14" font-weight="700" fill="#4b5563">Lvl-1 · first-line agent</text>
+  <text x="1295" y="190" text-anchor="middle" font-size="12" fill="#6b7280">assigned · sticky route</text>
+  <text x="1295" y="208" text-anchor="middle" font-size="12" fill="#6b7280">(assignment exists today)</text>
+
+  <rect x="1180" y="292" width="230" height="76" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4"/>
+  <text x="1295" y="322" text-anchor="middle" font-size="14" font-weight="700" fill="#4b5563">Lvl-2 · senior / lead</text>
+  <text x="1295" y="344" text-anchor="middle" font-size="12" fill="#6b7280">reassigned on SLA breach</text>
+
+  <rect x="1180" y="436" width="230" height="76" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4"/>
+  <text x="1295" y="466" text-anchor="middle" font-size="14" font-weight="700" fill="#4b5563">Lvl-3 · manager / engg</text>
+  <text x="1295" y="488" text-anchor="middle" font-size="12" fill="#6b7280">final escalation + notify</text>
+
+  <text x="1295" y="552" text-anchor="middle" font-size="11.5" fill="#6b7280">planned: SLA timers on the 2-min cron,</text>
+  <text x="1295" y="570" text-anchor="middle" font-size="11.5" fill="#6b7280">auto-reassign L1→L2→L3, notifications</text>
+
+  <!-- ============ Arrows ============ -->
+  <!-- Entry -> number -->
+  <line x1="270" y1="204" x2="296" y2="204" stroke="#374151" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- number -> webhook -->
+  <path d="M 530 209 C 545 209, 545 150, 556 140" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- website chat planned -> webhook -->
+  <path d="M 270 489 L 286 489 L 286 132 L 552 132" fill="none" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowGray)"/>
+
+  <!-- webhook -> engines -->
+  <line x1="725" y1="170" x2="725" y2="200" stroke="#374151" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="725" y1="296" x2="725" y2="316" stroke="#374151" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="725" y1="412" x2="725" y2="432" stroke="#374151" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="725" y1="492" x2="725" y2="524" stroke="#374151" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- conversation -> departments -->
+  <path d="M 890 560 C 905 560, 905 148, 916 148" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M 890 575 C 905 575, 905 228, 916 228" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M 890 590 C 905 590, 905 308, 916 308" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M 890 605 C 905 605, 905 388, 916 388" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- departments -> L1 (assignment today) -->
+  <path d="M 1150 228 C 1165 228, 1165 190, 1176 188" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="1163" y="168" text-anchor="middle" font-size="10.5" fill="#6b7280" transform="rotate(-90 1163 168)"></text>
+
+  <!-- escalation chain (planned) -->
+  <line x1="1295" y1="224" x2="1295" y2="288" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowGray)"/>
+  <text x="1310" y="262" font-size="11.5" fill="#6b7280">no reply / SLA breach</text>
+  <line x1="1295" y1="368" x2="1295" y2="432" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowGray)"/>
+  <text x="1310" y="406" font-size="11.5" fill="#6b7280">still unresolved</text>
+
+  <!-- Legend -->
+  <rect x="30" y="700" width="1380" height="72" rx="10" fill="#f9fafb" stroke="#e5e7eb" stroke-width="1"/>
+  <line x1="60" y1="730" x2="110" y2="730" stroke="#374151" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="120" y="734" font-size="12.5" fill="#374151">live in the CRM today</text>
+  <line x1="330" y1="730" x2="380" y2="730" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowGray)"/>
+  <text x="390" y="734" font-size="12.5" fill="#6b7280">planned / not routed yet</text>
+  <rect x="620" y="718" width="18" height="18" rx="4" fill="#fef9c3" stroke="#eab308" stroke-width="1.6"/>
+  <text x="646" y="732" font-size="12.5" fill="#374151">the single number used everywhere</text>
+  <rect x="950" y="718" width="18" height="18" rx="4" fill="#fff7ed" stroke="#d97706" stroke-width="1.6"/>
+  <text x="976" y="732" font-size="12.5" fill="#374151">departments (tags today, real objects planned)</text>
+</svg>
