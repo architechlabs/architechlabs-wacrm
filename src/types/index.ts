@@ -213,6 +213,8 @@ export interface Conversation {
   group_id?: string | null;
   /** Line this thread belongs to. Migration 047. */
   whatsapp_config_id?: string | null;
+  /** Department this thread is routed to. Migration 111. */
+  department_id?: string | null;
   status: ConversationStatus;
   assigned_agent_id?: string;
   last_message_text?: string;
@@ -348,6 +350,8 @@ export interface VoiceCall {
   whatsapp_config_id?: string;
   /** Set instead of whatsapp_config_id for calls on a phone number. */
   phone_line_id?: string | null;
+  /** Department this call was routed to. Migration 111. */
+  department_id?: string | null;
   conversation_id?: string | null;
   contact_id?: string | null;
   direction: VoiceCallDirection;
@@ -803,6 +807,31 @@ export interface QuickReply {
   content_text?: string | null;
   /** Set when `kind === 'interactive'`. */
   interactive_payload?: InteractiveMessagePayload | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ============================================================
+// Departments — routing groups with escalation levels (migration 111)
+// ============================================================
+
+export type DepartmentLevel = 1 | 2 | 3;
+
+export interface Department {
+  id: string;
+  account_id: string;
+  name: string;
+  slug: string;
+  color?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DepartmentMember {
+  account_id: string;
+  department_id: string;
+  user_id: string;
+  level: DepartmentLevel;
   created_at: string;
   updated_at: string;
 }

@@ -1,4 +1,4 @@
-import { pgTable, index, uniqueIndex, foreignKey, pgPolicy, check, uuid, text, timestamp, integer, boolean, jsonb, unique, date, doublePrecision, bigint, vector, numeric, primaryKey, pgEnum } from "drizzle-orm/pg-core"
+import { pgTable, index, uniqueIndex, foreignKey, pgPolicy, check, uuid, text, timestamp, integer, boolean, jsonb, unique, date, doublePrecision, bigint, vector, numeric, primaryKey, pgEnum, smallint } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
 import { authUsers as users } from "drizzle-orm/supabase"
 export { users as usersInAuth }
@@ -24,6 +24,7 @@ export const conversations = pgTable("conversations", {
 	ai_handoff_summary: text(),
 	whatsapp_config_id: uuid(),
 	group_id: uuid(),
+	department_id: uuid(),
 }, (table) => [
 	index("idx_conversations_account").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
 	uniqueIndex("idx_conversations_account_contact_unassigned").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.contact_id.asc().nullsLast().op("uuid_ops")).where(sql`(whatsapp_config_id IS NULL)`),
@@ -1518,6 +1519,7 @@ export const voice_calls = pgTable("voice_calls", {
 	export_error: text(),
 	exported_at: timestamp({ withTimezone: true, mode: 'string' }),
 	phone_line_id: uuid(),
+	department_id: uuid(),
 }, (table) => [
 	index("idx_voice_calls_account_direction_state").using("btree", table.account_id.asc().nullsLast().op("text_ops"), table.direction.asc().nullsLast().op("uuid_ops"), table.state.asc().nullsLast().op("uuid_ops")).where(sql`(state = 'ringing'::text)`),
 	index("idx_voice_calls_account_state").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.state.asc().nullsLast().op("text_ops")),
@@ -2480,4 +2482,57 @@ export const account_members = pgTable("account_members", {
 	check("account_members_check", sql`((membership_role = ANY (ARRAY['owner'::text, 'admin'::text])) AND (role_id IS NULL)) OR ((membership_role = 'member'::text) AND (role_id IS NOT NULL))`),
 	check("account_members_membership_role_check", sql`membership_role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text])`),
 	check("account_members_status_check", sql`status = ANY (ARRAY['active'::text, 'deactivated'::text])`),
+]);
+
+export const departments = pgTable("departments", {
+	id: uuid().default(sql`gen_random_uuid()`).primaryKey().notNull(),
+	account_id: uuid().notNull(),
+	name: text().notNull(),
+	slug: text().notNull(),
+	color: text(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_departments_account_id").using("btree", table.account_id.asc().nullsLast().op("uuid_ops")),
+	uniqueIndex("departments_account_slug_key").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), sql`lower(slug)`),
+	uniqueIndex("departments_account_name_key").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), sql`lower(name)`),
+	foreignKey({
+			columns: [table.account_id],
+			foreignColumns: [accounts.id],
+			name: "departments_account_id_fkey"
+		}).onDelete("cascade"),
+	unique("departments_account_id_id_key").on(table.account_id, table.id),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"], withCheck: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.view'::text)` }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)`, withCheck: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	check("departments_slug_shape", sql`slug ~ '^[a-z0-9][a-z0-9_-]{0,39}$'::text`),
+]);
+
+export const department_members = pgTable("department_members", {
+	account_id: uuid().notNull(),
+	department_id: uuid().notNull(),
+	user_id: uuid().notNull(),
+	level: smallint().default(1).notNull(),
+	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_department_members_account_department").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.department_id.asc().nullsLast().op("uuid_ops")),
+	index("idx_department_members_account_user").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.user_id.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.account_id, table.department_id],
+			foreignColumns: [departments.account_id, departments.id],
+			name: "department_members_account_id_department_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.account_id, table.user_id],
+			foreignColumns: [account_members.account_id, account_members.user_id],
+			name: "department_members_account_id_user_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.department_id, table.user_id], name: "department_members_pkey"}),
+	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"], withCheck: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.view'::text)` }),
+	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)`, withCheck: sql`has_permission(account_id, 'settings.manage'::text)` }),
+	check("department_members_level_check", sql`level >= 1 AND level <= 3`),
 ]);

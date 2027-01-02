@@ -22,6 +22,7 @@ import {
   LayoutDashboard,
   LogOut,
   MessageSquare,
+  Network,
   Phone,
   Radio,
   Settings,
@@ -88,6 +89,7 @@ interface BottomNavItem extends NavItem {
 
 const bottomNavItems: BottomNavItem[] = [
   { href: '/settings/scopes', labelKey: 'permissionScopes', icon: KeyRound, adminOnly: true },
+  { href: '/departments', labelKey: 'departments', icon: Network, adminOnly: true },
   { href: '/my-permissions', labelKey: 'myPermissions', icon: ShieldCheck, memberOnly: true },
   { href: '/settings', labelKey: 'settings', icon: Settings },
 ];
