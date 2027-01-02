@@ -260,7 +260,9 @@
       "exportSelected": "Export",
       "cancelSelection": "Cancel selection",
       "loadingAll": "Loading all conversations…",
-      "showMore": "Show more ({count} more)"
+      "showMore": "Show more ({count} more)",
+      "department": "Department",
+      "allDepartments": "All departments"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",
@@ -287,7 +289,9 @@
       "yesterday": "Yesterday",
       "exportChat": "Export chat",
       "exportReady": "Chat export downloaded.",
-      "exportFailed": "Export failed"
+      "exportFailed": "Export failed",
+      "department": "Department",
+      "noDepartment": "No department"
     },
     "sessionTimer": {
       "expired": "Expired",
@@ -491,7 +495,8 @@
       "failed": "Call failed",
       "byAgent": "by {name}",
       "recording": "Call recording",
-      "openInDrive": "Open in Google Drive"
+      "openInDrive": "Open in Google Drive",
+      "via": "via {source}"
     }
   },
   "Contacts": {
@@ -1066,7 +1071,8 @@
         "wait": "Wait",
         "condition": "Condition (If/Else)",
         "send_webhook": "Send Webhook",
-        "close_conversation": "Close Conversation"
+        "close_conversation": "Close Conversation",
+        "assign_department": "Assign to department"
       },
       "triggers": {
         "new_message_received": {
@@ -1171,7 +1177,8 @@
         "modeLabel": "Mode",
         "modes": {
           "round_robin": "Round-robin",
-          "specific": "Specific agent"
+          "specific": "Specific agent",
+          "none": "Department only (no agent)"
         },
         "agentLabel": "Agent",
         "fieldLabel": "Field",
@@ -1206,7 +1213,13 @@
         "matchWord": "Whole word",
         "matchWordHint": "Matches the keyword only as a standalone word, so \"k\" no longer fires on \"thanks\". Best for short keywords in space-separated languages; use Contains for languages written without spaces.",
         "matchExact": "Exact",
-        "closeConversationHint": "Sets the conversation status to \"closed\". No configuration needed."
+        "closeConversationHint": "Sets the conversation status to \"closed\". No configuration needed.",
+        "departmentLabel": "Department"
+      },
+      "departments": {
+        "select": "Select a department…",
+        "placeholder": "Department id",
+        "unknown": "{id} (unknown department)"
       }
     }
   },

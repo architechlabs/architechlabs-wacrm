@@ -109,6 +109,21 @@ describe("validateStepsForActivation", () => {
     ]);
   });
 
+  it("validates assign_department requires a department", () => {
+    const valid = validateStepsForActivation([
+      {
+        step_type: "assign_department",
+        step_config: { department_id: "dept-1", mode: "round_robin" },
+      },
+    ]);
+    expect(valid).toEqual([]);
+
+    const missing = validateStepsForActivation([
+      { step_type: "assign_department", step_config: { mode: "none" } },
+    ]);
+    expect(missing.map((i) => i.path)).toEqual(["steps[0].department_id"]);
+  });
+
   it("flags create_deal when required fields are missing", () => {
     const issues = validateStepsForActivation([
       { step_type: "create_deal", step_config: {} },

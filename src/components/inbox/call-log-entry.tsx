@@ -20,6 +20,13 @@ interface CallLogEntryProps {
   call: VoiceCall;
   /** Display name of the agent who placed or answered the call, if known. */
   agentName?: string | null;
+  /**
+   * Department the call was routed to, resolved by the caller from the
+   * RLS-scoped departments list. Null/undefined either means the call has
+   * no department or the viewer can't read it — either way the chip just
+   * doesn't render.
+   */
+  department?: { name: string; color?: string | null } | null;
 }
 
 /**
@@ -28,7 +35,7 @@ interface CallLogEntryProps {
  * voice_calls; a per-second ticker keeps the elapsed time moving while
  * the call is live.
  */
-export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
+export function CallLogEntry({ call, agentName, department }: CallLogEntryProps) {
   const t = useTranslations("Inbox.callLog");
   const canListenRecordings = usePermission("calls.recordings");
   const hasRecording = canListenRecordings && Boolean(call.recording_path);
@@ -121,6 +128,23 @@ export function CallLogEntry({ call, agentName }: CallLogEntryProps) {
             </span>
           </div>
         </div>
+        {(department || call.deeplink_payload) && (
+          <div className="flex items-center gap-1.5">
+            {department ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: department.color ?? "#64748b" }}
+                />
+                {department.name}
+              </span>
+            ) : call.deeplink_payload ? (
+              <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {t("via", { source: call.deeplink_payload })}
+              </span>
+            ) : null}
+          </div>
+        )}
         {hasRecording && (
           <div className="flex items-center gap-1.5">
             <RecordingPlayer

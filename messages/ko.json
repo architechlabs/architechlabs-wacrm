@@ -260,7 +260,9 @@
       "exportSelected": "내보내기",
       "cancelSelection": "선택 취소",
       "loadingAll": "모든 대화를 불러오는 중…",
-      "showMore": "더 보기({count}개 더)"
+      "showMore": "더 보기({count}개 더)",
+      "department": "부서",
+      "allDepartments": "모든 부서"
     },
     "messageThread": {
       "backToConversations": "대화 목록으로 돌아가기",
@@ -287,7 +289,9 @@
       "yesterday": "어제",
       "exportChat": "대화 내보내기",
       "exportReady": "대화 내보내기가 다운로드되었습니다.",
-      "exportFailed": "내보내기에 실패했습니다"
+      "exportFailed": "내보내기에 실패했습니다",
+      "department": "부서",
+      "noDepartment": "부서 없음"
     },
     "sessionTimer": {
       "expired": "만료됨",
@@ -491,7 +495,8 @@
       "failed": "통화 실패",
       "byAgent": "{name}",
       "recording": "통화 녹음",
-      "openInDrive": "Google 드라이브에서 열기"
+      "openInDrive": "Google 드라이브에서 열기",
+      "via": "{source} 경유"
     }
   },
   "Contacts": {
@@ -1066,7 +1071,8 @@
         "wait": "대기",
         "condition": "조건 (If/Else)",
         "send_webhook": "웹훅 보내기",
-        "close_conversation": "대화 닫기"
+        "close_conversation": "대화 닫기",
+        "assign_department": "부서에 배정"
       },
       "triggers": {
         "new_message_received": {
@@ -1171,7 +1177,8 @@
         "modeLabel": "모드",
         "modes": {
           "round_robin": "순차 배정",
-          "specific": "특정 상담원"
+          "specific": "특정 상담원",
+          "none": "부서만 지정 (담당자 없음)"
         },
         "agentLabel": "상담원",
         "fieldLabel": "필드",
@@ -1206,7 +1213,13 @@
         "matchWord": "단어 단위 일치",
         "matchWordHint": "키워드가 독립된 단어일 때만 일치하므로 \"k\"가 \"thanks\"에서 실행되지 않습니다. 공백으로 단어를 구분하는 언어의 짧은 키워드에 적합하며, 공백 없이 표기하는 언어에는 \"포함\"을 사용하세요.",
         "matchExact": "정확히 일치",
-        "closeConversationHint": "대화 상태를 \"닫힘\"으로 설정합니다. 추가 설정이 필요 없습니다."
+        "closeConversationHint": "대화 상태를 \"닫힘\"으로 설정합니다. 추가 설정이 필요 없습니다.",
+        "departmentLabel": "부서"
+      },
+      "departments": {
+        "select": "부서 선택…",
+        "placeholder": "부서 ID",
+        "unknown": "{id} (알 수 없는 부서)"
       }
     }
   },

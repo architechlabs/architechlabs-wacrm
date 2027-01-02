@@ -26,6 +26,7 @@ import {
 import { handleAccountUpdateChange } from '@/lib/whatsapp/account-update-webhook'
 import {
   backfillInboundCallIdentity,
+  backfillInboundCallSource,
   parseMetaCallEvents,
 } from '@/lib/whatsapp/inbound-call-identity'
 import { trySyncWabaNumbers } from '@/lib/whatsapp/waba-number-sync'
@@ -575,6 +576,17 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
           )
           if (result !== 'no-caller') {
             console.info(`[webhook] inbound call identity backfill: ${result}`)
+          }
+          // Deep-link source (`biz_payload` → `deeplink_payload`) rides the
+          // same events but keeps its own idempotency guard — the first
+          // payload-carrying event wins regardless of identity ordering.
+          const sourceResult = await backfillInboundCallSource(
+            supabaseAdmin(),
+            config,
+            call,
+          )
+          if (sourceResult !== 'no-payload') {
+            console.info(`[webhook] inbound call source backfill: ${sourceResult}`)
           }
         }
         continue

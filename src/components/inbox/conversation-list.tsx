@@ -14,9 +14,10 @@ import {
   writeConversationCache,
 } from "@/lib/inbox/conversation-cache";
 import { useAuth } from "@/hooks/use-auth";
+import { useDepartments } from "@/hooks/use-departments";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, Plus, Download, Loader2, Check, Users, RefreshCw } from "lucide-react";
+import { Search, ChevronDown, X, Plus, Download, Loader2, Check, Users, RefreshCw, Network } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -240,6 +241,9 @@ export function ConversationList({
   const [tags, setTags] = useState<InboxTag[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
+  const [departmentFilter, setDepartmentFilter] = useState<string | null>(null);
+  // RLS-scoped: admins see all departments, agents only their own.
+  const { departments, byId: departmentsById } = useDepartments();
 
   // Keep the latest callback in a ref so the fetch effect below can
   // have a stable, empty-dep identity. Previously the fetch useCallback
@@ -491,6 +495,10 @@ export function ConversationList({
       result = result.filter((c) => Boolean(c.group_id));
     }
 
+    if (departmentFilter) {
+      result = result.filter((c) => c.department_id === departmentFilter);
+    }
+
     if (search.trim()) {
       const q = search.toLowerCase();
       result = result.filter((c) => {
@@ -508,7 +516,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, chatKindFilter, search, selectedTagIds, selectedCompany, awaitingReply]);
+  }, [conversations, filter, chatKindFilter, search, selectedTagIds, selectedCompany, departmentFilter, awaitingReply]);
 
   // Render cap: with thousands of conversations the full DOM is the
   // render-cost bottleneck, so only the first chunk mounts; a "show
@@ -737,6 +745,63 @@ export function ConversationList({
             </DropdownMenu>
           )}
 
+          {departments.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                className={cn(
+                  "inline-flex max-w-40 items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                  departmentFilter
+                    ? "text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Network className="h-3 w-3 shrink-0" />
+                <span className="truncate">
+                  {departmentFilter
+                    ? (departmentsById.get(departmentFilter)?.name ?? t("department"))
+                    : t("department")}
+                </span>
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="max-h-64 w-56 border-border bg-popover"
+              >
+                <DropdownMenuItem
+                  onClick={() => setDepartmentFilter(null)}
+                  className={cn(
+                    "text-sm",
+                    departmentFilter === null
+                      ? "text-primary"
+                      : "text-popover-foreground"
+                  )}
+                >
+                  {t("allDepartments")}
+                </DropdownMenuItem>
+                {departments.map((d) => (
+                  <DropdownMenuItem
+                    key={d.id}
+                    onClick={() => setDepartmentFilter(d.id)}
+                    className={cn(
+                      "text-sm",
+                      departmentFilter === d.id
+                        ? "text-primary"
+                        : "text-popover-foreground"
+                    )}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: d.color ?? "#64748b" }}
+                      />
+                      <span className="truncate">{d.name}</span>
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
           {/* Chat export menu — line-wide archive in one click, or entry
               into selection mode for picking specific chats. Rendered only
               once a line is actually selected; the server scopes the
@@ -846,6 +911,11 @@ export function ConversationList({
                 isSelected={selectedIds.has(conv.id)}
                 onToggleSelect={toggleSelected}
                 onEnterSelection={enterSelectionWith}
+                department={
+                  conv.department_id
+                    ? (departmentsById.get(conv.department_id) ?? null)
+                    : null
+                }
                 t={t}
               />
             ))}
@@ -935,6 +1005,8 @@ interface ConversationItemProps {
   onSelect: (conversation: Conversation) => void;
   t: ReturnType<typeof useTranslations>;
   awaitingSince?: string;
+  /** Resolved department for the badge — null when unrouted or unreadable. */
+  department?: { name: string; color?: string | null } | null;
   /** Selection mode active — row clicks toggle selection instead of opening. */
   selectionMode?: boolean;
   isSelected?: boolean;
@@ -953,6 +1025,7 @@ function ConversationItem({
   isSelected = false,
   onToggleSelect,
   onEnterSelection,
+  department,
 }: ConversationItemProps) {
   const contact = conversation.contact;
   const group = conversation.group;
@@ -1068,6 +1141,15 @@ function ConversationItem({
             />
           </div>
         </div>
+        {department && (
+          <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: department.color ?? "#64748b" }}
+            />
+            <span className="truncate">{department.name}</span>
+          </p>
+        )}
         {awaitingSince && <p className="mt-1 text-[11px] text-amber-400">No reply · {formatDistanceToNow(new Date(awaitingSince))}</p>}
       </div>
     </button>

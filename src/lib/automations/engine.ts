@@ -17,6 +17,7 @@ import type {
   WaitStepConfig,
   CreateDealStepConfig,
   AssignConversationStepConfig,
+  AssignDepartmentStepConfig,
 } from '@/types'
 import { supabaseAdmin } from './admin-client'
 import { addContactTagIfAbsent } from '@/lib/contacts/tag-write'
@@ -24,6 +25,7 @@ import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from '@/lib/contacts/tag-chain'
 import { engineSendText, engineSendTemplate, engineSendInteractive } from './meta-send'
 import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
 import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
+import { applyDepartmentToConversation } from '@/lib/departments/assign'
 
 // ------------------------------------------------------------
 // Public API
@@ -502,6 +504,25 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         .eq('account_id', args.automation.account_id)
         .eq('contact_id', args.contactId)
       return `assigned to ${agentId}`
+    }
+
+    case 'assign_department': {
+      const cfg = step.step_config as AssignDepartmentStepConfig
+      if (!cfg.department_id) throw new Error('assign_department needs a department_id')
+      if (!args.context.conversation_id && !args.contactId) {
+        return 'no conversation or contact to route'
+      }
+      const result = await applyDepartmentToConversation(db, {
+        accountId: args.automation.account_id,
+        departmentId: cfg.department_id,
+        mode: cfg.mode ?? 'round_robin',
+        conversationId: args.context.conversation_id ?? null,
+        contactId: args.contactId,
+      })
+      if (!result) return 'department not found in this account'
+      return result.assignedAgentId
+        ? `routed to department ${cfg.department_id}, assigned to ${result.assignedAgentId}`
+        : `routed to department ${cfg.department_id} (no agent)`
     }
 
     case 'update_contact_field': {

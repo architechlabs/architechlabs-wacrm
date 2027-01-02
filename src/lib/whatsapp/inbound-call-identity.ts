@@ -33,6 +33,15 @@ export interface MetaCallEvent {
   event?: string;
   timestamp?: string;
   direction?: string;
+  /**
+   * `biz_payload` from the wa.me/call deep link the caller tapped, echoed
+   * back on connect/terminate events (WhatsApp client 2.25.27+). Doubles
+   * as the call's source label and — when it exactly matches a department
+   * slug — its department routing key.
+   */
+  deeplink_payload?: string;
+  /** Same idea for click-to-WhatsApp-ad originated calls. */
+  cta_payload?: string;
 }
 
 /** Defensively extract the calls[] entries from a webhook change value. */
@@ -157,4 +166,86 @@ export async function backfillInboundCallIdentity(
   if (updateError) return 'error';
   if (!count) return 'no-row'; // lost the race to another event — fine
   return contactId ? 'linked' : 'linked-unresolved-contact';
+}
+export type CallSourceResult =
+  | 'saved'
+  | 'no-payload'
+  | 'no-row'
+  | 'error';
+
+/**
+ * Backfill the deep-link source payload onto the matching inbound
+ * voice_calls row, and — when the payload exactly matches a department
+ * slug (case-insensitive) — link the call to that department.
+ *
+ * Deliberately separate from backfillInboundCallIdentity: Meta's connect
+ * and terminate events can each carry identity but no payload (or vice
+ * versa, and in either order), so the two concerns keep independent
+ * idempotency guards — this one on deeplink_payload IS NULL, the
+ * identity one on from_number='Unknown'. Whichever event carries the
+ * payload writes it exactly once.
+ */
+export async function backfillInboundCallSource(
+  db: SupabaseClient,
+  config: { id: string; account_id: string },
+  call: MetaCallEvent,
+): Promise<CallSourceResult> {
+  const payload = (call.deeplink_payload ?? call.cta_payload ?? '').trim();
+  if (!payload) return 'no-payload';
+
+  const eventMs = call.timestamp
+    ? Number(call.timestamp) * 1000
+    : Date.now();
+  if (!Number.isFinite(eventMs)) return 'no-payload';
+
+  const sinceIso = new Date(eventMs - BACKFILL_WINDOW_BEFORE_MS).toISOString();
+  const untilIso = new Date(eventMs + BACKFILL_WINDOW_AFTER_MS).toISOString();
+
+  const { data: rows, error } = await db
+    .from('voice_calls')
+    .select('id, created_at')
+    .eq('whatsapp_config_id', config.id)
+    .eq('direction', 'inbound')
+    .is('deeplink_payload', null)
+    .gte('created_at', sinceIso)
+    .lte('created_at', untilIso)
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  if (error) return 'error';
+  const row = rows?.[0];
+  if (!row) return 'no-row';
+
+  // Department resolution: exact slug match, case-insensitive. The
+  // payload is NOT slug-normalised — a non-slug payload ("instagram")
+  // is still recorded as the source label but links no department.
+  // Departments per account are few, so a plain JS compare beats
+  // fighting ilike wildcard escaping.
+  const { data: departments } = await db
+    .from('departments')
+    .select('id, slug')
+    .eq('account_id', config.account_id);
+  const lowered = payload.toLowerCase();
+  const department = (departments ?? []).find(
+    (d: { id: string; slug: string }) => d.slug.toLowerCase() === lowered,
+  );
+
+  const { error: updateError, count } = await db
+    .from('voice_calls')
+    .update(
+      {
+        deeplink_payload: payload,
+        department_id: department?.id ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { count: 'exact' },
+    )
+    .eq('id', row.id)
+    // The guard that makes repeated events idempotent: the first event
+    // to write the payload wins, later ones no-op.
+    .is('deeplink_payload', null);
+
+  if (updateError) return 'error';
+  if (!count) return 'no-row'; // lost the race to another event — fine
+  return 'saved';
 }

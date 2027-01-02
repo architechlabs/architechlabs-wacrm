@@ -6,6 +6,9 @@ const h = vi.hoisted(() => ({
   state: {
     owned: null as { id: string } | null,
     ownedCustomField: null as { id: string } | null,
+    ownedDepartment: null as { id: string } | null,
+    deptMembers: [] as { user_id: string; level: number; last_assigned_at: string | null; created_at: string }[],
+    activeMembers: [] as { user_id: string }[],
     automations: [] as Record<string, unknown>[],
     steps: [] as Record<string, unknown>[],
     fromCalls: [] as string[],
@@ -58,6 +61,26 @@ vi.mock("./admin-client", () => {
       return { data: { steps_executed: [], status: "success" }, error: null };
     }
     if (table === "automation_steps") return { data: state.steps, error: null };
+    if (table === "departments") {
+      return { data: state.ownedDepartment, error: null };
+    }
+    if (table === "department_members") {
+      if (type === "update") {
+        state.updateCalls.push({ table, filters: ops.filters });
+        return { data: null, error: null };
+      }
+      return { data: state.deptMembers, error: null };
+    }
+    if (table === "account_members") {
+      return { data: state.activeMembers, error: null };
+    }
+    if (table === "conversations") {
+      if (type === "update") {
+        state.updateCalls.push({ table, filters: ops.filters });
+        return { data: null, error: null };
+      }
+      return { data: null, error: null };
+    }
     return { data: null, error: null };
   }
 
@@ -112,6 +135,9 @@ const ACCOUNT = "acct-1";
 beforeEach(() => {
   h.state.owned = null;
   h.state.ownedCustomField = null;
+  h.state.ownedDepartment = null;
+  h.state.deptMembers = [];
+  h.state.activeMembers = [];
   h.state.automations = [];
   h.state.steps = [];
   h.state.fromCalls = [];
@@ -347,6 +373,84 @@ function customStep(field: string, value: string) {
     step_config: { field, value },
   };
 }
+
+describe("assign_department step", () => {
+  function deptStep(config: Record<string, unknown>) {
+    return {
+      id: "s1",
+      automation_id: "a1",
+      step_type: "assign_department",
+      position: 0,
+      parent_step_id: null,
+      step_config: config,
+    };
+  }
+
+  it("round_robin routes the conversation and assigns the rotating member", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.ownedDepartment = { id: "dept-1" };
+    h.state.deptMembers = [
+      { user_id: "u-old", level: 1, last_assigned_at: "2026-01-02T00:00:00Z", created_at: "2026-01-01T00:00:00Z" },
+      { user_id: "u-new", level: 1, last_assigned_at: "2026-01-05T00:00:00Z", created_at: "2026-01-01T00:00:00Z" },
+    ];
+    h.state.activeMembers = [{ user_id: "u-old" }, { user_id: "u-new" }];
+    h.state.automations = [automationWithUpdateStep()];
+    h.state.steps = [deptStep({ department_id: "dept-1", mode: "round_robin" })];
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: { conversation_id: "conv-1" },
+    });
+
+    const convWrite = h.state.updateCalls.find((u) => u.table === "conversations");
+    expect(convWrite).toBeTruthy();
+    expect(convWrite!.filters).toContainEqual(["eq", "id", "conv-1"]);
+    expect(convWrite!.filters).toContainEqual(["eq", "account_id", ACCOUNT]);
+    // The round-robin cursor gets stamped on the winner.
+    const stamp = h.state.updateCalls.find((u) => u.table === "department_members");
+    expect(stamp).toBeTruthy();
+    expect(stamp!.filters).toContainEqual(["eq", "user_id", "u-old"]);
+  });
+
+  it("mode none sets the department without touching the cursor", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.ownedDepartment = { id: "dept-1" };
+    h.state.deptMembers = [
+      { user_id: "u-1", level: 1, last_assigned_at: null, created_at: "2026-01-01T00:00:00Z" },
+    ];
+    h.state.activeMembers = [{ user_id: "u-1" }];
+    h.state.automations = [automationWithUpdateStep()];
+    h.state.steps = [deptStep({ department_id: "dept-1", mode: "none" })];
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: { conversation_id: "conv-1" },
+    });
+
+    expect(h.state.updateCalls.some((u) => u.table === "conversations")).toBe(true);
+    expect(h.state.updateCalls.some((u) => u.table === "department_members")).toBe(false);
+  });
+
+  it("writes nothing when the department is not in the account", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.ownedDepartment = null;
+    h.state.automations = [automationWithUpdateStep()];
+    h.state.steps = [deptStep({ department_id: "dept-foreign", mode: "round_robin" })];
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: { conversation_id: "conv-1" },
+    });
+
+    expect(h.state.updateCalls.some((u) => u.table === "conversations")).toBe(false);
+  });
+});
 
 describe("triggerMatches — interactive_reply", () => {
   function automation(reply_ids: string[]): Automation {

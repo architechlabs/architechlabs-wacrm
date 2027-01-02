@@ -88,6 +88,11 @@ function validateOne(step: StepLike, path: string, issues: ValidationIssue[]): v
         })
       }
       break
+    case 'assign_department':
+      if (!nonEmpty(c.department_id)) {
+        issues.push({ path: `${path}.department_id`, message: 'department is required' })
+      }
+      break
     case 'update_contact_field':
       if (!nonEmpty(c.field)) {
         issues.push({ path: `${path}.field`, message: 'field name is required' })

@@ -352,6 +352,13 @@ export interface VoiceCall {
   phone_line_id?: string | null;
   /** Department this call was routed to. Migration 111. */
   department_id?: string | null;
+  /**
+   * Raw `biz_payload` from the wa.me/call deep link the caller tapped,
+   * echoed by Meta's Calling API as `deeplink_payload`. Doubles as the
+   * call's source label; when it matches a department slug the backfill
+   * also sets department_id. Migration 112.
+   */
+  deeplink_payload?: string | null;
   conversation_id?: string | null;
   contact_id?: string | null;
   direction: VoiceCallDirection;
@@ -605,6 +612,7 @@ export type AutomationStepType =
   | 'add_tag'
   | 'remove_tag'
   | 'assign_conversation'
+  | 'assign_department'
   | 'update_contact_field'
   | 'create_deal'
   | 'wait'
@@ -678,6 +686,17 @@ export interface AssignConversationStepConfig {
   agent_id?: string;
 }
 
+export interface AssignDepartmentStepConfig {
+  /** Department to route the conversation into (departments.id). */
+  department_id: string;
+  /**
+   * `round_robin` also assigns the next rotating member of the department
+   * (lowest populated level first, oldest last_assigned_at cursor);
+   * `none` only sets the department. Migration 112.
+   */
+  mode: 'round_robin' | 'none';
+}
+
 export interface UpdateContactFieldStepConfig {
   /**
    * Either a built-in contact column (`name` | `email` | `company`) or a
@@ -730,6 +749,7 @@ export type AutomationStepConfig =
   | SendTemplateStepConfig
   | TagStepConfig
   | AssignConversationStepConfig
+  | AssignDepartmentStepConfig
   | UpdateContactFieldStepConfig
   | CreateDealStepConfig
   | WaitStepConfig
@@ -832,6 +852,8 @@ export interface DepartmentMember {
   department_id: string;
   user_id: string;
   level: DepartmentLevel;
+  /** Round-robin cursor — last time this member was auto-assigned. Migration 112. */
+  last_assigned_at?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -33,6 +33,7 @@ import {
   ArrowUp,
   MousePointerClick,
   List,
+  Network,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -114,6 +115,7 @@ const STEP_META: Record<AutomationStepType, StepMeta> = {
   add_tag: { label: "add_tag", icon: Tag, border: "border-l-primary" },
   remove_tag: { label: "remove_tag", icon: TagIcon, border: "border-l-primary" },
   assign_conversation: { label: "assign_conversation", icon: UserCheck, border: "border-l-primary" },
+  assign_department: { label: "assign_department", icon: Network, border: "border-l-primary" },
   update_contact_field: { label: "update_contact_field", icon: PencilLine, border: "border-l-primary" },
   create_deal: { label: "create_deal", icon: Briefcase, border: "border-l-primary" },
   wait: { label: "wait", icon: Hourglass, border: "border-l-border" },
@@ -130,6 +132,7 @@ const ADDABLE_STEPS: AutomationStepType[] = [
   "add_tag",
   "remove_tag",
   "assign_conversation",
+  "assign_department",
   "update_contact_field",
   "create_deal",
   "wait",
@@ -188,6 +191,8 @@ function blankConfig(type: AutomationStepType): Record<string, unknown> {
       return { tag_id: "" }
     case "assign_conversation":
       return { mode: "round_robin" }
+    case "assign_department":
+      return { department_id: "", mode: "round_robin" }
     case "update_contact_field":
       return { field: "name", value: "" }
     case "create_deal":
@@ -222,6 +227,14 @@ interface AutomationResources {
   customFields: CustomField[]
   pipelines: PipelineOption[]
   stages: PipelineStageOption[]
+  departments: DepartmentOption[]
+}
+
+interface DepartmentOption {
+  id: string
+  name: string
+  slug: string
+  color: string | null
 }
 
 interface PipelineOption {
@@ -243,6 +256,7 @@ const ResourcesContext = createContext<AutomationResources>({
   customFields: [],
   pipelines: [],
   stages: [],
+  departments: [],
 })
 
 function useResources(): AutomationResources {
@@ -256,6 +270,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
   const [customFields, setCustomFields] = useState<CustomField[]>([])
   const [pipelines, setPipelines] = useState<PipelineOption[]>([])
   const [stages, setStages] = useState<PipelineStageOption[]>([])
+  const [departments, setDepartments] = useState<DepartmentOption[]>([])
 
   useEffect(() => {
     let cancelled = false
@@ -266,7 +281,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
     // actually be sent (anything else 400s at send time), matching the
     // broadcast picker.
     void (async () => {
-      const [tagsRes, templatesRes, customFieldsRes, pipelinesRes, stagesRes] =
+      const [tagsRes, templatesRes, customFieldsRes, pipelinesRes, stagesRes, departmentsRes] =
         await Promise.all([
           supabase.from("tags").select("*").order("name"),
           supabase
@@ -280,6 +295,9 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
             .from("pipeline_stages")
             .select("id, name, pipeline_id, position")
             .order("position"),
+          // RLS-scoped (migration 112): admins see every department,
+          // agents only the ones they belong to.
+          supabase.from("departments").select("id, name, slug, color").order("name"),
         ])
       if (cancelled) return
       setTags((tagsRes.data as TagRecord[] | null) ?? [])
@@ -287,6 +305,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
       setCustomFields((customFieldsRes.data as CustomField[] | null) ?? [])
       setPipelines((pipelinesRes.data as PipelineOption[] | null) ?? [])
       setStages((stagesRes.data as PipelineStageOption[] | null) ?? [])
+      setDepartments((departmentsRes.data as DepartmentOption[] | null) ?? [])
     })()
 
     // Members go through the API so we inherit its email-visibility
@@ -310,7 +329,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
 
   return (
     <ResourcesContext.Provider
-      value={{ tags, members, templates, customFields, pipelines, stages }}
+      value={{ tags, members, templates, customFields, pipelines, stages, departments }}
     >
       {children}
     </ResourcesContext.Provider>
@@ -408,6 +427,49 @@ function ContactFieldSelect({
       )}
       {customValue && !knownCustom && (
         <option value={customValue}>{t("fields.unknown", { id: customValue })}</option>
+      )}
+    </select>
+  )
+}
+
+/** Department dropdown by name, storing the department id. Falls back
+ *  to a raw id input when the member can't read any departments (RLS:
+ *  admins see all, agents only their own). */
+function DepartmentSelect({
+  value,
+  onChange,
+  t,
+}: {
+  value: string
+  onChange: (v: string) => void
+  t: ReturnType<typeof useTranslations>
+}) {
+  const { departments } = useResources()
+  if (departments.length === 0) {
+    return (
+      <Input
+        placeholder={t("departments.placeholder")}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="bg-muted text-foreground"
+      />
+    )
+  }
+  const selected = departments.find((d) => d.id === value)
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={SELECT_CLASS}
+    >
+      <option value="">{t("departments.select")}</option>
+      {departments.map((d) => (
+        <option key={d.id} value={d.id}>
+          {d.name}
+        </option>
+      ))}
+      {value && !selected && (
+        <option value={value}>{t("departments.unknown", { id: value })}</option>
       )}
     </select>
   )
@@ -1371,6 +1433,28 @@ function StepEditor({
               />
             </FieldBlock>
           )}
+        </>
+      )
+    case "assign_department":
+      return (
+        <>
+          <FieldBlock label={t("config.departmentLabel")}>
+            <DepartmentSelect
+              value={(cfg.department_id as string) ?? ""}
+              onChange={(v) => set({ department_id: v })}
+              t={t}
+            />
+          </FieldBlock>
+          <FieldBlock label={t("config.modeLabel")}>
+            <select
+              value={(cfg.mode as string) ?? "round_robin"}
+              onChange={(e) => set({ mode: e.target.value })}
+              className="w-full rounded-md border border-border bg-muted px-2 py-1.5 text-sm text-foreground"
+            >
+              <option value="round_robin">{t("config.modes.round_robin")}</option>
+              <option value="none">{t("config.modes.none")}</option>
+            </select>
+          </FieldBlock>
         </>
       )
     case "update_contact_field":

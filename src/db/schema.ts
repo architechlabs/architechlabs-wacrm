@@ -1520,6 +1520,7 @@ export const voice_calls = pgTable("voice_calls", {
 	exported_at: timestamp({ withTimezone: true, mode: 'string' }),
 	phone_line_id: uuid(),
 	department_id: uuid(),
+	deeplink_payload: text(),
 }, (table) => [
 	index("idx_voice_calls_account_direction_state").using("btree", table.account_id.asc().nullsLast().op("text_ops"), table.direction.asc().nullsLast().op("uuid_ops"), table.state.asc().nullsLast().op("uuid_ops")).where(sql`(state = 'ringing'::text)`),
 	index("idx_voice_calls_account_state").using("btree", table.account_id.asc().nullsLast().op("uuid_ops"), table.state.asc().nullsLast().op("text_ops")),
@@ -2504,7 +2505,7 @@ export const departments = pgTable("departments", {
 	unique("departments_account_id_id_key").on(table.account_id, table.id),
 	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)` }),
 	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"], withCheck: sql`has_permission(account_id, 'settings.manage'::text)` }),
-	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.view'::text)` }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"], using: sql`(has_permission(account_id, 'settings.view'::text) OR is_department_member(account_id, id))` }),
 	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)`, withCheck: sql`has_permission(account_id, 'settings.manage'::text)` }),
 	check("departments_slug_shape", sql`slug ~ '^[a-z0-9][a-z0-9_-]{0,39}$'::text`),
 ]);
@@ -2514,6 +2515,7 @@ export const department_members = pgTable("department_members", {
 	department_id: uuid().notNull(),
 	user_id: uuid().notNull(),
 	level: smallint().default(1).notNull(),
+	last_assigned_at: timestamp({ withTimezone: true, mode: 'string' }),
 	created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updated_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 }, (table) => [
@@ -2532,7 +2534,7 @@ export const department_members = pgTable("department_members", {
 	primaryKey({ columns: [table.department_id, table.user_id], name: "department_members_pkey"}),
 	pgPolicy("rbac_delete", { as: "permissive", for: "delete", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)` }),
 	pgPolicy("rbac_insert", { as: "permissive", for: "insert", to: ["authenticated"], withCheck: sql`has_permission(account_id, 'settings.manage'::text)` }),
-	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.view'::text)` }),
+	pgPolicy("rbac_select", { as: "permissive", for: "select", to: ["authenticated"], using: sql`(has_permission(account_id, 'settings.view'::text) OR is_department_member(account_id, department_id))` }),
 	pgPolicy("rbac_update", { as: "permissive", for: "update", to: ["authenticated"], using: sql`has_permission(account_id, 'settings.manage'::text)`, withCheck: sql`has_permission(account_id, 'settings.manage'::text)` }),
 	check("department_members_level_check", sql`level >= 1 AND level <= 3`),
 ]);

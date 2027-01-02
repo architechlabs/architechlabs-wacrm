@@ -4,6 +4,7 @@ import {
   inBackfillWindow,
   selectLinkableConversation,
   backfillInboundCallIdentity,
+  backfillInboundCallSource,
   BACKFILL_WINDOW_BEFORE_MS,
   BACKFILL_WINDOW_AFTER_MS,
 } from './inbound-call-identity';
@@ -81,6 +82,7 @@ function mockDb(fixtures: {
   voiceRows?: Array<{ id: string; created_at: string }>;
   contacts?: Array<{ id: string; phone: string }>;
   conversations?: Array<{ id: string; whatsapp_config_id: string | null }>;
+  departments?: Array<{ id: string; slug: string }>;
   updateCount?: number;
   voiceError?: boolean;
 }) {
@@ -108,6 +110,9 @@ function mockDb(fixtures: {
                 }
                 if (table === 'conversations') {
                   return resolve({ data: fixtures.conversations ?? [], error: null });
+                }
+                if (table === 'departments') {
+                  return resolve({ data: fixtures.departments ?? [], error: null });
                 }
                 return resolve({ data: [], error: null });
               };
@@ -210,5 +215,117 @@ describe('backfillInboundCallIdentity', () => {
       timestamp: ts,
     });
     expect(result).toBe('no-row');
+  });
+});
+
+describe('backfillInboundCallSource', () => {
+  const config = { id: 'cfg-1', account_id: 'acc-1' };
+  const ts = String(Math.floor(new Date('2026-12-19T06:36:10Z').getTime() / 1000));
+
+  it('stores the payload and links the department on an exact slug match', async () => {
+    const { db, updates } = mockDb({
+      voiceRows: [{ id: 'vc-1', created_at: '2026-12-19T06:36:04Z' }],
+      departments: [
+        { id: 'dept-sales', slug: 'sales' },
+        { id: 'dept-support', slug: 'support' },
+      ],
+    });
+    const result = await backfillInboundCallSource(db, config, {
+      event: 'connect',
+      timestamp: ts,
+      direction: 'USER_INITIATED',
+      deeplink_payload: 'sales',
+    });
+    expect(result).toBe('saved');
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      deeplink_payload: 'sales',
+      department_id: 'dept-sales',
+    });
+  });
+
+  it('matches slugs case-insensitively', async () => {
+    const { db, updates } = mockDb({
+      voiceRows: [{ id: 'vc-1', created_at: '2026-12-19T06:36:04Z' }],
+      departments: [{ id: 'dept-sales', slug: 'sales' }],
+    });
+    const result = await backfillInboundCallSource(db, config, {
+      timestamp: ts,
+      deeplink_payload: 'Sales',
+    });
+    expect(result).toBe('saved');
+    expect(updates[0].department_id).toBe('dept-sales');
+    // The stored payload keeps its original casing.
+    expect(updates[0].deeplink_payload).toBe('Sales');
+  });
+
+  it('stores unmapped payloads with no department link', async () => {
+    const { db, updates } = mockDb({
+      voiceRows: [{ id: 'vc-1', created_at: '2026-12-19T06:36:04Z' }],
+      departments: [{ id: 'dept-sales', slug: 'sales' }],
+    });
+    const result = await backfillInboundCallSource(db, config, {
+      timestamp: ts,
+      deeplink_payload: 'instagram',
+    });
+    expect(result).toBe('saved');
+    expect(updates[0]).toMatchObject({
+      deeplink_payload: 'instagram',
+      department_id: null,
+    });
+  });
+
+  it('falls back to cta_payload when deeplink_payload is absent', async () => {
+    const { db, updates } = mockDb({
+      voiceRows: [{ id: 'vc-1', created_at: '2026-12-19T06:36:04Z' }],
+    });
+    const result = await backfillInboundCallSource(db, config, {
+      timestamp: ts,
+      cta_payload: 'support',
+    });
+    expect(result).toBe('saved');
+    expect(updates[0].deeplink_payload).toBe('support');
+  });
+
+  it('no-payload when neither field carries anything', async () => {
+    const { db, updates } = mockDb({
+      voiceRows: [{ id: 'vc-1', created_at: '2026-12-19T06:36:04Z' }],
+    });
+    expect(await backfillInboundCallSource(db, config, { timestamp: ts })).toBe('no-payload');
+    expect(
+      await backfillInboundCallSource(db, config, { timestamp: ts, deeplink_payload: '   ' })
+    ).toBe('no-payload');
+    expect(updates).toHaveLength(0);
+  });
+
+  it('no-row when no payload-less inbound row exists in the window', async () => {
+    const { db, updates } = mockDb({ voiceRows: [] });
+    const result = await backfillInboundCallSource(db, config, {
+      timestamp: ts,
+      deeplink_payload: 'sales',
+    });
+    expect(result).toBe('no-row');
+    expect(updates).toHaveLength(0);
+  });
+
+  it('no-row when the update guard loses the race (count 0)', async () => {
+    const { db } = mockDb({
+      voiceRows: [{ id: 'vc-1', created_at: '2026-12-19T06:36:04Z' }],
+      updateCount: 0,
+    });
+    const result = await backfillInboundCallSource(db, config, {
+      timestamp: ts,
+      deeplink_payload: 'sales',
+    });
+    expect(result).toBe('no-row');
+  });
+
+  it('error propagates as a result, never a throw', async () => {
+    const { db } = mockDb({ voiceError: true });
+    const result = await backfillInboundCallSource(db, config, {
+      timestamp: ts,
+      deeplink_payload: 'sales',
+    });
+    expect(result).toBe('error');
   });
 });

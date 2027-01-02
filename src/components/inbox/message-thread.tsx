@@ -26,6 +26,7 @@ import {
   groupTimelineByDate,
 } from "@/lib/inbox/call-timeline";
 import { CallLogEntry } from "./call-log-entry";
+import { useDepartments } from "@/hooks/use-departments";
 import {
   MessageSquare,
   ChevronDown,
@@ -39,6 +40,7 @@ import {
   FileDown,
   Loader2,
   Phone,
+  Network,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useTranslations } from "next-intl";
@@ -97,6 +99,12 @@ interface MessageThreadProps {
   onAssignChange: (
     conversationId: string,
     assignedAgentId: string | null,
+  ) => void;
+  /** Manual department routing (migration 112). Optional so existing
+      callers keep working; the header dropdown only renders when wired. */
+  onDepartmentChange?: (
+    conversationId: string,
+    departmentId: string | null,
   ) => void;
   /**
    * On mobile, the thread is shown full-screen with the conversation list
@@ -167,6 +175,7 @@ export function MessageThread({
   onUpdateMessage,
   onStatusChange,
   onAssignChange,
+  onDepartmentChange,
   onBack,
   resyncToken = 0,
   onRefresh,
@@ -183,6 +192,9 @@ export function MessageThread({
   const canMakeCalls = usePermission("calls.make");
   const { getPresence, getRow, now } = usePresence();
   const { numbers: whatsappNumbers, selectedId: whatsappConfigId } = useWhatsAppNumber();
+  // RLS-scoped: admins see all departments, agents only their own — a
+  // missing entry just means the chip/dropdown row doesn't render.
+  const { departments, byId: departmentsById } = useDepartments();
   // Templates are per-WABA on Meta's side: the picker may only offer what
   // the thread's own line can actually send.
   const threadWabaId = useMemo(() => {
@@ -1037,6 +1049,27 @@ export function MessageThread({
     [conversation, canAssignInbox, onAssignChange],
   );
 
+  const handleDepartmentChange = useCallback(
+    async (departmentId: string | null) => {
+      if (!conversation || !canAssignInbox) return;
+
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("conversations")
+        .update({ department_id: departmentId })
+        .eq("id", conversation.id);
+
+      if (error) {
+        console.error("Failed to update department:", error);
+        toast.error("Failed to update department");
+        return;
+      }
+
+      onDepartmentChange?.(conversation.id, departmentId);
+    },
+    [conversation, canAssignInbox, onDepartmentChange],
+  );
+
   // Empty state — same WhatsApp-style doodle background as the active
   // thread below, so swapping between empty/selected doesn't change the
   // pattern under the user's eye.
@@ -1069,6 +1102,10 @@ export function MessageThread({
   const assignLabel = assignedAgentId
     ? (currentAssignee?.full_name ?? t("assigned"))
     : t("assign");
+  const currentDepartment = conversation.department_id
+    ? (departmentsById.get(conversation.department_id) ?? null)
+    : null;
+  const departmentLabel = currentDepartment?.name ?? t("department");
 
   return (
     // `min-w-0` is load-bearing: the page already puts min-w-0 on the
@@ -1319,6 +1356,60 @@ export function MessageThread({
             </DropdownMenuContent>
           </DropdownMenu>
           )}
+
+          {/* Department dropdown — manual routing into a department.
+              Visibility is RLS-scoped: agents only see their own
+              departments, admins see all (migration 112). */}
+          {canAssignInbox && onDepartmentChange && departments.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className={cn(
+                "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                currentDepartment ? "text-primary" : "text-muted-foreground"
+              )}
+            >
+              <Network className="h-3 w-3" />
+              <span className="hidden sm:inline">{departmentLabel}</span>
+              <ChevronDown className="h-3 w-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="border-border bg-popover"
+            >
+              {departments.map((d) => {
+                const isSelected = d.id === conversation.department_id;
+                return (
+                  <DropdownMenuItem
+                    key={d.id}
+                    onClick={() => handleDepartmentChange(d.id)}
+                    className={cn(
+                      "text-sm",
+                      isSelected ? "text-primary" : "text-popover-foreground"
+                    )}
+                  >
+                    <span
+                      className="mr-2 h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: d.color ?? "#64748b" }}
+                    />
+                    <span className="flex-1">{d.name}</span>
+                    {isSelected && <Check className="ml-2 h-3 w-3" />}
+                  </DropdownMenuItem>
+                );
+              })}
+              {conversation.department_id && (
+                <>
+                  <DropdownMenuSeparator className="bg-border" />
+                  <DropdownMenuItem
+                    onClick={() => handleDepartmentChange(null)}
+                    className="text-sm text-muted-foreground"
+                  >
+                    {t("noDepartment")}
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          )}
         </div>
       </div>
 
@@ -1367,6 +1458,11 @@ export function MessageThread({
                           agentName={
                             agentUserId
                               ? (agentNameByUserId.get(agentUserId) ?? null)
+                              : null
+                          }
+                          department={
+                            call.department_id
+                              ? (departmentsById.get(call.department_id) ?? null)
                               : null
                           }
                         />

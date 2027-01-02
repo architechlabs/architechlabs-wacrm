@@ -8,6 +8,8 @@ const h = vi.hoisted(() => ({
   dispatchWebhookEvent: vi.fn(),
   handleAccountUpdateChange: vi.fn(),
   trySyncWabaNumbers: vi.fn(),
+  backfillInboundCallIdentity: vi.fn(),
+  backfillInboundCallSource: vi.fn(),
   state: {
     // Result the message upsert's .select() resolves to. A genuine insert
     // returns the row; a replayed delivery conflicts and returns [].
@@ -274,6 +276,15 @@ vi.mock('@/lib/webhooks/deliver', () => ({
 vi.mock('@/lib/whatsapp/account-update-webhook', () => ({
   handleAccountUpdateChange: h.handleAccountUpdateChange,
 }))
+vi.mock('@/lib/whatsapp/inbound-call-identity', async (importActual) => {
+  const actual = await importActual<typeof import('@/lib/whatsapp/inbound-call-identity')>()
+  return {
+    ...actual,
+    backfillInboundCallIdentity: h.backfillInboundCallIdentity,
+    backfillInboundCallSource: h.backfillInboundCallSource,
+  }
+})
+
 vi.mock('@/lib/whatsapp/waba-number-sync', () => ({
   trySyncWabaNumbers: h.trySyncWabaNumbers,
 }))
@@ -418,6 +429,8 @@ beforeEach(() => {
     contentType: 'image/jpeg',
   })
   h.dispatchInboundToFlows.mockResolvedValue({ consumed: false })
+  h.backfillInboundCallIdentity.mockResolvedValue('no-row')
+  h.backfillInboundCallSource.mockResolvedValue('no-payload')
   h.dispatchInboundToAiReply.mockResolvedValue(undefined)
   h.dispatchWebhookEvent.mockResolvedValue(undefined)
   h.handleAccountUpdateChange.mockResolvedValue(undefined)
@@ -965,5 +978,71 @@ describe('inbound webhook: profile name sync with optional manual name', () => {
     expect(h.state.contactUpdates).toEqual([
       expect.objectContaining({ name: 'Rahul Sharma' }),
     ])
+  })
+})
+
+describe('calling webhook events', () => {
+  function callsRequest(call: Record<string, unknown>) {
+    const body = {
+      entry: [
+        {
+          changes: [
+            {
+              field: 'calls',
+              value: {
+                metadata: { phone_number_id: 'pn-1' },
+                calls: [call],
+              },
+            },
+          ],
+        },
+      ],
+    }
+    return {
+      text: async () => JSON.stringify(body),
+      headers: { get: () => 'sha256=stub' },
+    } as unknown as Request
+  }
+
+  it('runs identity + source backfills for USER_INITIATED call events', async () => {
+    const res = await POST(
+      callsRequest({
+        id: 'wacid.CALL1',
+        from: '919876543210',
+        to: '917428222333',
+        event: 'connect',
+        timestamp: '1700000000',
+        direction: 'USER_INITIATED',
+        deeplink_payload: 'sales',
+      })
+    )
+    for (const callback of h.state.afterCallbacks) await callback()
+    expect(res).toBeTruthy()
+    expect(h.backfillInboundCallIdentity).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ account_id: 'acc-1' }),
+      expect.objectContaining({ from: '919876543210', deeplink_payload: 'sales' })
+    )
+    expect(h.backfillInboundCallSource).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ account_id: 'acc-1' }),
+      expect.objectContaining({ deeplink_payload: 'sales' })
+    )
+  })
+
+  it('skips BUSINESS_INITIATED call events entirely', async () => {
+    await POST(
+      callsRequest({
+        id: 'wacid.CALL2',
+        from: '917428222333',
+        to: '919876543210',
+        event: 'connect',
+        timestamp: '1700000000',
+        direction: 'BUSINESS_INITIATED',
+      })
+    )
+    for (const callback of h.state.afterCallbacks) await callback()
+    expect(h.backfillInboundCallIdentity).not.toHaveBeenCalled()
+    expect(h.backfillInboundCallSource).not.toHaveBeenCalled()
   })
 })
